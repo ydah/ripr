@@ -5,10 +5,15 @@ require_relative "../core/analyzer"
 module Ripr
   module Reporters
     module ComparisonInputs
-      def self.enrich(results, sources)
+      def self.enrich(results, sources, string_samples: {})
         candidates = results.select { |entry| entry["status"] == "not_reached" && entry.fetch("subject").end_with?("#<=>") }
         return results if candidates.empty?
 
+        methods = { :<=> => Value::VALUE_COMPARATORS.fetch(String).fetch(:<=>), :dump => Value::STRING_DUMP }
+        native_strings = !string_samples.empty? && methods.all? do |name, method|
+          method && method.source_location.nil? && method.original_name == name
+        end
+        sample_sets = native_strings ? [nil, string_samples] : [nil]
         records = results.to_h { |entry| [entry.fetch("full_id"), entry] }
         suggestions = {}
         candidates.group_by { |entry| entry.fetch("location").fetch("file") }.each do |path, entries|
@@ -35,15 +40,18 @@ module Ripr
             next unless steps
 
             selected = selected_steps(variant, definition, steps)
-            selected.each do |_statement, _predicate, field|
-              pair = numeric_pair(analysis.fetch(:sites), records, definitions, equality_subject, field)
-              next unless pair
+            sample_sets.each do |strings|
+              selected.each do |_statement, _predicate, field|
+                pair = observed_pair(analysis.fetch(:sites), records, definitions, equality_subject, field, strings)
+                next unless pair
 
-              suggestions[entry.fetch("full_id")] = {
-                "left" => field.fetch(:left), "right" => field.fetch(:right), "values" => pair,
-                "zero_comparisons" => steps.filter_map { |step| step.last.fetch(:comparison) unless step.last == field }
-              }
-              break
+                suggestions[entry.fetch("full_id")] = {
+                  "left" => field.fetch(:left), "right" => field.fetch(:right), "values" => pair,
+                  "zero_comparisons" => steps.filter_map { |step| step.last.fetch(:comparison) unless step.last == field }
+                }
+                break
+              end
+              break if suggestions.key?(entry.fetch("full_id"))
             end
           end
         end
@@ -51,7 +59,7 @@ module Ripr
 
         results.map do |entry|
           suggestion = suggestions[entry.fetch("full_id")]
-          suggestion ? entry.merge("comparison_inputs" => suggestion) : entry
+          suggestion ? entry.merge(comparison_inputs: suggestion) : entry
         end
       end
 
@@ -136,9 +144,10 @@ module Ripr
         node.is_a?(Prism::CallNode) && node.name == name && node.arguments.nil? && node.block.nil? && !node.safe_navigation?
       end
 
-      def self.numeric_pair(sites, records, definitions, subject, expected_field)
+      def self.observed_pair(sites, records, definitions, subject, expected_field, strings)
         sites.each do |site|
           next unless site.fetch(:operator) == "comparison"
+          next if strings && !site.fetch(:pure)
 
           variant = site.fetch(:variants).first
           next unless variant.fetch(:subject) == subject
@@ -152,8 +161,10 @@ module Ripr
           record = records[variant.fetch(:full_id)]
           next unless matches?(record, variant)
 
-          values = record.fetch("observed", []).select do |pair|
-            pair.size == 2 && pair.all? { |value| Value::CLASS_OF.bind_call(value) == Integer }
+          samples = strings ? strings.fetch(site.fetch(:key), []) : record.fetch("observed", [])
+          klass = strings ? String : Integer
+          values = samples.select do |pair|
+            pair.size == 2 && pair.all? { |value| Value::CLASS_OF.bind_call(value) == klass }
           end.flatten.uniq.take(2)
           return values if values.size == 2
         end
@@ -172,7 +183,7 @@ module Ripr
         variant[:start_offset] == node.location.start_offset && variant[:end_offset] == node.location.end_offset
       end
 
-      private_class_method :selected_steps, :method_nodes, :parameter, :chain, :field, :plain_call?, :numeric_pair, :matches?, :span?
+      private_class_method :selected_steps, :method_nodes, :parameter, :chain, :field, :plain_call?, :observed_pair, :matches?, :span?
     end
     private_constant :ComparisonInputs
   end

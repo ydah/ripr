@@ -22,6 +22,11 @@ module Ripr
     ARRAY_PUSH = Array.instance_method(:<<)
     ARRAY_PACK = Array.instance_method(:pack)
     STRING_EQ = String.instance_method(:==)
+    STRING_DUMP = String.instance_method(:dump)
+    STRING_SAMPLE_ACCESSORS = %i[encoding length valid_encoding?].to_h { |name| [name, String.instance_method(name)] }.freeze
+    STRING_SAMPLES_NATIVE = STRING_SAMPLE_ACCESSORS.merge(:== => STRING_EQ).all? do |name, method|
+      method.source_location.nil? && method.original_name == name
+    end
     INTEGER_EQ = Integer.instance_method(:==)
     FLOAT_NAN = Float.instance_method(:nan?)
     HASH_IDENTITY = Hash.instance_method(:compare_by_identity)
@@ -146,6 +151,24 @@ module Ripr
       when "Symbol", "Rational" then value.to_s
       when "Float" then value < Float::INFINITY && value > -Float::INFINITY ? value : value.to_s
       else value
+      end
+    end
+
+    def string_sample?(value, sample)
+      CLASS_OF.bind_call(value) == String && STRING_SAMPLES_NATIVE &&
+        IDENTITY.bind_call(STRING_SAMPLE_ACCESSORS.fetch(:encoding).bind_call(value), Encoding::UTF_8) && STRING_EQ.bind_call(value, sample)
+    end
+
+    def string_samples?(samples, observed)
+      samples.is_a?(Hash) && (samples.empty? || STRING_SAMPLES_NATIVE) && samples.all? do |site, pairs|
+        site.is_a?(String) && pairs.is_a?(Array) && pairs.size.between?(1, 3) && pairs.all? do |pair|
+          pair.is_a?(Array) && pair.size == 2 && pair.all? do |value|
+            CLASS_OF.bind_call(value) == String &&
+              IDENTITY.bind_call(STRING_SAMPLE_ACCESSORS.fetch(:encoding).bind_call(value), Encoding::UTF_8) &&
+              STRING_SAMPLE_ACCESSORS.fetch(:length).bind_call(value) <= 32 &&
+              STRING_SAMPLE_ACCESSORS.fetch(:valid_encoding?).bind_call(value)
+          end && observed.fetch(site, []).include?(pair)
+        end
       end
     end
 
@@ -311,6 +334,7 @@ module Ripr
       @reach = {}
       @infect = {}
       @samples = {}
+      @string_samples = {}
       @load_reached = []
       @mutex = Mutex.new
     end
@@ -369,8 +393,10 @@ module Ripr
 
     def snapshot
       @mutex.synchronize do
-        { "reach" => @reach.transform_values(&:dup), "infect" => @infect.transform_values(&:dup),
-          "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.dup }
+        data = { "reach" => @reach.transform_values(&:dup), "infect" => @infect.transform_values(&:dup),
+                 "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.dup }
+        data["string_samples"] = @string_samples.transform_values { |pairs| pairs.map(&:dup) } unless @string_samples.empty?
+        data
       end
     end
 
@@ -397,6 +423,10 @@ module Ripr
       pairs = (@samples[site] ||= [])
       pair = [Value::FREEZE.bind_call(Value.sample(left)), Value::FREEZE.bind_call(Value.sample(right))]
       pairs << pair unless pairs.include?(pair)
+      return if @string_samples[site]&.include?(pair)
+      return unless Value.string_sample?(left, pair.first) && Value.string_sample?(right, pair.last)
+
+      (@string_samples[site] ||= []) << pair
     end
   end
 

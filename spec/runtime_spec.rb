@@ -516,6 +516,37 @@ RSpec.describe "mutation runtime" do
     expect(Ripr::R.probe.snapshot.fetch("samples").fetch(site)).to eq([%w[20 18]])
   end
 
+  it "keeps exact String evidence separate from formatted and lossy operands" do
+    start_probe
+    long = "a" * 40
+    [%i[ready other], [long, "b"], ["\xff".b.force_encoding("UTF-8"), "b"],
+     ["a".encode("UTF-16LE"), "b".encode("UTF-16LE")]].each do |left, right|
+      Ripr::R.bin(site, left, right) { |l, r, k| k.zero? ? l == r : l != r }
+      expect(Ripr::R.probe.snapshot.fetch("string_samples", {})).to be_empty
+      start_probe
+    end
+    left = +"a"
+    Ripr::R.bin(site, left, "b") { |l, r, k| k.zero? ? l == r : l != r }
+    left.replace("changed")
+    snapshot = Ripr::R.probe.snapshot
+    expect(snapshot.fetch("string_samples")).to eq(site => [%w[a b]])
+    expect(Ripr::Value.string_samples?(snapshot.fetch("string_samples"), snapshot.fetch("samples"))).to be(true)
+    snapshot.fetch("string_samples").fetch(site).clear
+    expect(Ripr::R.probe.snapshot.fetch("string_samples")).to eq(site => [%w[a b]])
+  end
+
+  it "validates exact String samples without calling later accessor overrides" do
+    snapshot = { site => [%w[a b]] }
+    methods = %i[length valid_encoding?].to_h { |name| [name, String.instance_method(name)] }
+    begin
+      methods.each_key { |name| String.define_method(name) { raise "called a project String accessor" } }
+      valid = Ripr::Value.string_samples?(snapshot, snapshot)
+    ensure
+      methods.each { |name, method| String.define_method(name, method) }
+    end
+    expect(valid).to be(true)
+  end
+
   it "copies string operands even when the class name is overridden" do
     allow(String).to receive(:name).and_return("RenamedString")
     start_probe
@@ -557,6 +588,7 @@ RSpec.describe "mutation runtime" do
     start_probe(samples: false)
     observe(20, 18)
     expect(Ripr::R.probe.snapshot.fetch("samples")).to be_empty
+    expect(Ripr::R.probe.snapshot.fetch("string_samples", {})).to be_empty
     expect(Ripr::R.probe.snapshot.fetch("reach")).to have_key(site)
   end
 

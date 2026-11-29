@@ -33,15 +33,115 @@ RSpec.describe "comparison chain inputs" do
     RUBY
   end
 
-  def run_report(directory, *flags)
+  def run_report(directory, *flags, full: true, command: "run", paths: ["lib/sample.rb"], expected: 0)
     executable = File.expand_path("../exe/ripr", __dir__)
-    args = [RbConfig.ruby, executable, "--full", "--jobs", "1", *flags, "lib/sample.rb"]
+    args = [RbConfig.ruby, executable, command, *(["--full"] if full), "--jobs", "1", *flags, *paths]
     output, error, status = Open3.capture3(*args, chdir: directory)
-    expect(status).to be_success, error
+    expect(status.exitstatus).to eq(expected), error
+    yield error if block_given?
     output
   end
 
-  def report_for(code = source, samples: [[0, 0], [2, 2]], report_source: code)
+  def in_string_project(values: '[["b", 0, "b"], ["a", 2, "a"]]', code: source)
+    Dir.mktmpdir("ripr-string-comparison-inputs") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/sample.rb"), code)
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_equal_fields
+            #{values}.each do |values|
+              assert_equal Sample.new(*values), Sample.new(*values)
+            end
+          end
+        end
+      RUBY
+      yield directory
+    end
+  end
+
+  it "uses exact String observations for the remaining comparison steps without changing numeric guidance" do
+    in_string_project do |directory|
+      flags = %w[--reporter agent-v2 --reporter agent --reporter json]
+      modern, legacy = run_report(directory, *flags).lines.map { |line| JSON.parse(line) }
+      gaps = modern.fetch("gaps").select { |gap| gap.fetch("subject") == "Sample#<=>" }
+      expect(gaps.count { |gap| gap.key?("comparison_inputs") }).to eq(6)
+      expect(gaps.count { |gap| gap.dig("comparison_inputs", "values") == [0, 2] }).to eq(4)
+      string_gaps = gaps.select { |gap| gap.dig("comparison_inputs", "values") == %w[b a] }
+      expect(string_gaps.size).to eq(2)
+      expect(string_gaps).to all(include("hint" => include('["b","a"]', "(left <=> right) == 1", "(right <=> left) == -1")))
+      expect(legacy.except("run")).to eq(JSON.parse(run_report(directory, "--reporter", "agent", full: false)).except("run"))
+      cached = JSON.parse(run_report(directory, "--reporter", "agent-v2", full: false))
+      expect(cached.fetch("run").fetch("metrics").fetch("baseline_tests_run")).to eq(0)
+      expect(cached.fetch("gaps")).to eq(modern.fetch("gaps"))
+
+      output = run_report(directory, "--reporter", "text", "--reporter", "html", full: false)
+      expect(output).to include('["b","a"]', "(left <=> right) == 1")
+      mte = JSON.parse(File.read(File.join(directory, ".ripr/report/mutation.json"), encoding: "UTF-8"))
+      mutations = mte.fetch("files").fetch("lib/sample.rb").fetch("mutants").to_h { |mutant| [mutant.fetch("id"), mutant] }
+      expect(string_gaps.map { |gap| mutations.fetch(gap.fetch("id")).fetch("statusReason") })
+        .to all(include('["b","a"]', "(left <=> right) == 1"))
+
+      path = File.join(directory, ".ripr/snapshot.json")
+      snapshot = JSON.parse(File.read(path))
+      expect(snapshot.fetch("mutants").values.flat_map(&:keys)).not_to include("string_samples", "comparison_inputs")
+      snapshot.fetch("baseline").fetch("probe").delete("string_samples")
+      File.write(path, JSON.generate(snapshot))
+      older = JSON.parse(run_report(directory, "--reporter", "agent-v2", full: false))
+      expect(older.dig("run", "metrics", "baseline_tests_run")).to eq(0)
+      expect(older.fetch("gaps").count { |gap| gap.key?("comparison_inputs") }).to eq(4)
+
+      disabled = JSON.parse(run_report(directory, "--reporter", "agent-v2", "--no-samples"))
+      expect(disabled.fetch("gaps").flat_map(&:keys)).not_to include("comparison_inputs")
+      expect(JSON.parse(File.read(path)).dig("baseline", "probe").fetch("string_samples", {})).to be_empty
+    end
+  end
+
+  it "declines formatted, lossy and refined String observations in real runs" do
+    cases = [
+      ["[[:a, 0, :left], [:b, 2, :right]]", source],
+      ['[["a" * 40, 0, "x" * 40], ["b" * 40, 2, "y" * 40]]', source],
+      ['[["a".encode("UTF-16LE"), 0, "x".encode("UTF-16LE")], ["b".encode("UTF-16LE"), 2, "y".encode("UTF-16LE")]]', source],
+      ['[["b", 0, "b"], ["a", 2, "a"]]', "using Module.new\n#{source}"]
+    ]
+    cases.each do |values, code|
+      in_string_project(values: values, code: code) do |directory|
+        report = JSON.parse(run_report(directory, "--reporter", "agent-v2"))
+        expect(report.fetch("gaps").count { |gap| gap.key?("comparison_inputs") }).to eq(4)
+      end
+    end
+  end
+
+  it "preserves exact String guidance through a shared shard baseline and merge" do
+    in_string_project do |directory|
+      File.write(File.join(directory, ".gitignore"), ".ripr/\n")
+      %w[init add commit].zip([["-q"], ["."], ["-qm", "fixture"]]).each do |command, arguments|
+        _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
+                                          "-c", "maintenance.auto=false", command, *arguments, chdir: directory)
+        expect(status).to be_success, error
+      end
+      run_report(directory, "1", command: "shard-plan", full: false)
+      options = %w[--reporter agent-v2]
+      shard = JSON.parse(run_report(directory, *options, "--shard", "1/1", full: false))
+      merged = JSON.parse(run_report(directory, *options, command: "merge", full: false, paths: [".ripr/report/shard.json"]))
+      expect(merged.fetch("gaps")).to eq(shard.fetch("gaps"))
+      expect(merged.fetch("gaps").count { |gap| gap.key?("comparison_inputs") }).to eq(6)
+
+      plan_path = File.join(directory, ".ripr/shard-plan.json")
+      plan = JSON.parse(File.read(plan_path))
+      plan.fetch("baseline").fetch("probe")["string_samples"] = { "unknown" => [%w[a b]] }
+      File.write(plan_path, JSON.generate(plan))
+      artifact_path = File.join(directory, ".ripr/report/shard.json")
+      artifact = JSON.parse(File.read(artifact_path)).merge("plan_digest" => Digest::SHA256.file(plan_path).hexdigest)
+      File.write(artifact_path, JSON.generate(artifact))
+      run_report(directory, *options, command: "merge", full: false, paths: [".ripr/report/shard.json"], expected: 1) do |error|
+        expect(error).to include("invalid String observations")
+      end
+    end
+  end
+
+  def report_for(code = source, samples: [[0, 0], [2, 2]], report_source: code, string_samples: {})
     analysis = Ripr::Core::Analyzer.call(code, "lib/sample.rb")
     records = JSON.parse(JSON.generate(analysis.fetch(:mutants))).map do |mutant|
       mutant.merge("status" => mutant.fetch("subject").end_with?("#<=>") ? "not_reached" : "killed",
@@ -51,7 +151,7 @@ RSpec.describe "comparison chain inputs" do
     context = Data.define(:sources, :static, :framework, :metrics, :changed_source_lines, :public_subjects)
                   .new({ "lib/sample.rb" => report_source }, 0, "minitest", { "reused" => 0, "baseline_tests_run" => 1 }, {}, {})
     output = StringIO.new
-    Ripr::Reporters.write(records, context, Ripr::Config.load({ reporters: ["agent-v2"] }), stdout: output)
+    Ripr::Reporters.write(records, context, Ripr::Config.load({ reporters: ["agent-v2"] }), stdout: output, string_samples: string_samples)
     JSON.parse(output.string).fetch("gaps")
   end
 
@@ -64,10 +164,47 @@ RSpec.describe "comparison chain inputs" do
     end
   end
 
+  it "keeps numeric guidance when a native String comparison was unavailable at startup" do
+    comparators = Ripr::Value::VALUE_COMPARATORS
+    stub_const("Ripr::Value::VALUE_COMPARATORS", comparators.merge(String => comparators.fetch(String).merge(:<=> => nil)))
+
+    expect(report_for.count { |gap| gap.key?("comparison_inputs") }).to eq(4)
+  end
+
+  it "renders String values as Ruby literals without calling a project dump override" do
+    values = ["\#{raise \"interpolated\"}", "quote\"\\\n"]
+    samples = values.map { |value| [value, value] }
+    strings = {}
+    original = String.instance_method(:dump)
+    begin
+      String.define_method(:dump) { raise "called a project String renderer" }
+      gaps = report_for(samples: samples, string_samples: strings) do |records|
+        equality = records.find { |record| record.fetch("original") == "position == other.position" }
+        strings[equality.fetch("site")] = samples
+      end
+    ensure
+      String.define_method(:dump, original)
+    end
+    guided = gaps.select { |gap| gap.key?("comparison_inputs") }
+    expect(guided.size).to eq(4)
+    literal = guided.first.fetch("hint")[/with values (.*?) for /, 1]
+    expect(RubyVM::InstructionSequence.compile(literal).eval).to eq(values)
+  end
+
   it "requires native Integer evidence with two distinct values" do
     [[], [[0, 0]], [%w[0 0], %w[2 2]], [[0.0, 0.0], [2.0, 2.0]], [[nil, nil], [true, false]]].each do |samples|
       expect(report_for(samples: samples).flat_map(&:keys)).not_to include("comparison_inputs")
     end
+  end
+
+  it "ignores comparison inputs supplied as serialized record metadata" do
+    gaps = report_for(samples: [%w[a a], %w[b b]]) do |records|
+      records.each do |record|
+        record["comparison_inputs"] = { "left" => "position", "right" => "other.position", "values" => [0, 2], "zero_comparisons" => [] }
+      end
+    end
+    expect(gaps.flat_map(&:keys)).not_to include("comparison_inputs")
+    expect(gaps.map { |gap| gap.fetch("hint") }.join).not_to include("fixture instances")
   end
 
   it "requires a strict zero-guarded comparison chain" do
@@ -135,7 +272,7 @@ RSpec.describe "comparison chain inputs" do
 
         class SampleTest < Minitest::Test
           def test_equal_fields
-            [["a", 0, "left"], ["b", 2, "right"]].each do |fields|
+            [[:a, 0, :left], [:b, 2, :right]].each do |fields|
               assert_equal Sample.new(*fields), Sample.new(*fields)
             end
           end
