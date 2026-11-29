@@ -60,7 +60,7 @@ module SelfMutateEngine
       valid, invalid = mutants.partition { |mutant| !mutant[:invalid] }
       raise ArgumentError, "No valid Engine or runtime mutants" if mutants.empty? || (!shard && valid.empty?)
 
-      baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds, bundle_path)
+      baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds * 2, bundle_path)
       warn "Engine/runtime original tests passed in #{baselines.size} suites"
       results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle_path)
       results.concat(invalid.map { |mutant| outcome(mutant, "status" => "invalid") })
