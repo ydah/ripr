@@ -18,6 +18,7 @@ module SelfMutateEngine
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
+  RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   SUITES = {
     "baseline_cache.rb" => ["spec/baseline_cache_spec.rb", *CACHE_TESTS],
     "baseline_stability.rb" => %w[spec/baseline_stability_cli_spec.rb],
@@ -138,6 +139,7 @@ module SelfMutateEngine
     method = mutant.fetch(:subject).delete_prefix("Ripr::Engine::Runner#")
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
+    return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
