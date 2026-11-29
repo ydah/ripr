@@ -189,11 +189,20 @@ RSpec.describe Ripr::Engine::BootContext do
     write("helper.rb", "true\n")
     operations = ["RubyVM::InstructionSequence.of(method(:puts))", "TracePoint.new(:call) {}.enable {}",
                   "Thread.current.set_trace_func(nil)", "RubyVM::AbstractSyntaxTree.parse_file('helper.rb')",
-                  "Prism.parse_file('helper.rb')", "RubyVM::InstructionSequence.compile('true').disasm"]
+                  "Prism.parse_file('helper.rb')", "RubyVM::InstructionSequence.compile('true').disasm",
+                  "RubyVM::InstructionSequence.compile('true').to_binary"]
     operations.each do |code|
       write("setup.rb", "#{code}\n")
       expect(fingerprint).to be_nil
     end
+  end
+
+  it "refuses boot code that registers a global method tracer" do
+    write("setup.rb", "set_trace_func(proc {})\n")
+
+    expect(fingerprint).to be_nil
+  ensure
+    set_trace_func(nil)
   end
 
   it "keeps graph-managed methods out of the boot digest until boot executes them" do
