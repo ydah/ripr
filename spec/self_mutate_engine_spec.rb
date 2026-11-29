@@ -78,6 +78,39 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "allows original suites more time while keeping the mutant deadline" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-baseline-deadline") do |directory|
+      %w[Gemfile Gemfile.lock ripr.gemspec lib/ripr.rb lib/ripr/version.rb spec/spec_helper.rb].each do |path|
+        source = File.join(root, path)
+        destination = File.join(directory, path)
+        next unless File.exist?(source)
+
+        FileUtils.mkdir_p(File.dirname(destination))
+        FileUtils.cp(source, destination)
+      end
+      FileUtils.mkdir_p(File.join(directory, "lib/ripr/engine"))
+      File.write(File.join(directory, "lib/ripr/engine/child.rb"), "module Fixture; def self.value; 1; end; end\n")
+      File.write(File.join(directory, "spec/engine_spec.rb"), <<~RUBY)
+        require_relative "../lib/ripr/engine/child"
+        RSpec.describe "slow original" do
+          it "passes after the mutant deadline" do
+            sleep 3.2
+            expect(Fixture.value).to eq(1)
+          end
+        end
+      RUBY
+      mutants = SelfMutateEngine.analyze(directory).fetch("lib/ripr/engine/child.rb").fetch(:mutants)
+      mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == %w[1 2] }
+
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 3, only: [mutant.fetch(:id)])
+
+      expect(report.fetch("baselines").fetch("spec/engine_spec.rb")).to include("status" => "passed", "examples" => 1)
+      expect(report.fetch("mutants").map { |result| result.fetch("status") }).to eq(["timeout"])
+    end
+  end
+
   it "distinguishes an example failure, an error loading specs, a crashed process, and a timeout" do
     require_relative "../script/self_mutate_engine"
 
