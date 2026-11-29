@@ -32,6 +32,19 @@ RSpec.describe "Engine and runtime self-mutation" do
       expect(SelfMutateEngine.suite(mutant)).to eq(%w[spec/shard_cli_spec.rb spec/shard_merge_cli_spec.rb])
     end
   end
+
+  it "uses the merge specifications for merged result-cache mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/result_cache.rb" }
+    %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].each do |subject|
+      mutant = { location: location, subject: subject }
+      expect(SelfMutateEngine.suite(mutant)).to eq(%w[spec/shard_merge_cli_spec.rb])
+    end
+    mutant = { location: location, subject: "Ripr::Engine::ResultCache#write" }
+    expect(SelfMutateEngine.suite(mutant)).to include("spec/result_cache_spec.rb", "spec/cache_cli_spec.rb")
+  end
+
   it "runs known Engine and runtime variants with the same suites as their original sources" do
     options = ["--jobs", "2", "--only", "9b991da16a", "--only", "fca8dc001e"]
     output, error, status = Open3.capture3(RbConfig.ruby, script, *options, chdir: root)
