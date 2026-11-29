@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "../core/analyzer"
+require_relative "../literal_products"
 
 module Ripr
   module Reporters
@@ -17,6 +18,14 @@ module Ripr
 
         records = results.to_h { |entry| [entry["full_id"], entry] }
         suggestions = {}
+        LiteralProducts.targets(candidates, sources).each do |id, target|
+          entry = records.fetch(id)
+          next unless entry.key?("literal_product") && LiteralProducts.valid_proof?(entry)
+          next unless entry.fetch("literal_product").fetch("parent") == target.parent
+
+          suggestion = product_suggestion(entry, target)
+          suggestions[id] = suggestion if suggestion
+        end
         candidates.group_by { |entry| entry.dig("location", "file") }.each do |path, entries|
           source = sources[path]
           next unless source
@@ -104,7 +113,28 @@ module Ripr
         nil
       end
 
-      private_class_method :matches?, :suggestion
+      def self.product_suggestion(entry, target)
+        native = LiteralProducts::MULTIPLY
+        return unless Integer.instance_method(:*) == native && native.source_location.nil? && native.original_name == :*
+        return unless Value.scalar?(target.value)
+
+        replacement = Integer(entry.fetch("replacement"), 10)
+        return unless Value.scalar?(replacement)
+
+        pair = [3, target.value]
+        original = native.bind_call(*pair)
+        mutated = native.bind_call(3, replacement)
+        return if Value::IDENTITY.bind_call(original, mutated)
+
+        reason = "The changed literal fed native Integer multiplication with a zero left operand in the matched diagnostic trials; " \
+                 "the parent product stayed zero in every covering test. " \
+                 "Make #{target.input} evaluate to 3 (Integer) in #{target.expression.inspect}. " \
+                 "The original product returns #{original}; replacing #{entry.fetch('original')} with " \
+                 "#{entry.fetch('replacement')} returns #{mutated}."
+        { inputs: [pair], reason: reason }
+      end
+
+      private_class_method :matches?, :suggestion, :product_suggestion
     end
     private_constant :LiteralInputs
   end

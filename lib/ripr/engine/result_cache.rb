@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require "time"
 require_relative "../snapshot"
+require_relative "../literal_products"
 require_relative "../core/reuse_planner"
 
 module Ripr
@@ -62,6 +63,7 @@ module Ripr
         result.delete("branch_condition") unless mutant.key?("branch_condition")
         if !exact && Core::Classifier::PROPAGATION.include?(result["status"])
           result.delete("propagation")
+          result.delete("literal_product")
           result["status"] = "not_detected"
         end
         result
@@ -170,6 +172,7 @@ module Ripr
 
       def valid_record?(record)
         return false unless record.is_a?(Hash) && samples?(record["observed"]) && record["covering_tests"].is_a?(Array)
+        return false unless LiteralProducts.valid_proof?(record)
         return false if record["status"] == "not_revealed" && !valid_propagation?(record["propagation"])
 
         record["covering_tests"].all? do |test|
