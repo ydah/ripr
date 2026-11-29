@@ -78,7 +78,7 @@ RSpec.describe "comparison chain inputs" do
 
       output = run_report(directory, "--reporter", "text", "--reporter", "html", full: false)
       expect(output).to include('["b","a"]', "(left <=> right) == 1")
-      mte = JSON.parse(File.read(File.join(directory, ".ripr/report/mutation.json")))
+      mte = JSON.parse(File.read(File.join(directory, ".ripr/report/mutation.json"), encoding: "UTF-8"))
       mutations = mte.fetch("files").fetch("lib/sample.rb").fetch("mutants").to_h { |mutant| [mutant.fetch("id"), mutant] }
       expect(string_gaps.map { |gap| mutations.fetch(gap.fetch("id")).fetch("statusReason") })
         .to all(include('["b","a"]', "(left <=> right) == 1"))
