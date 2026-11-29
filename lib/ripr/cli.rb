@@ -149,7 +149,8 @@ module Ripr
                 end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
       report_started = runner.profile&.now
-      summary = Reporters.write(results, runner, config, stdout: @stdout)
+      summary = Reporters.write(results, runner, config, stdout: @stdout,
+                                                         string_samples: runner.baseline&.dig("probe", "string_samples") || {})
       runner.profile&.phase("report", report_started)
       runner.profile&.write(config[:report_dir], results.length, runner.metrics, runner.baseline)
       return 0 if config[:dry_run] || command == "list"

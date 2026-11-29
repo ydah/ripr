@@ -57,6 +57,28 @@ RSpec.describe Ripr::Engine::BaselineCache do
     expect(baseline.combine(nil).fetch("tests")).to eq({})
   end
 
+  it "retains exact String evidence only for displayed pairs after partial reuse" do
+    probe = previous.fetch("probe")
+    probe["samples"] = { "a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[old old]] }
+    probe["string_samples"] = probe.fetch("samples").transform_values(&:dup)
+    baseline = cache(test_hashes: hashes.merge("spec/b_spec.rb" => "b2"))
+    fresh = { "tests" => { "b" => tests.last },
+              "probe" => { "reach" => { "a" => ["b"], "shared" => ["b"] }, "infect" => {},
+                           "samples" => { "a" => [%w[d d]], "shared" => [%w[new new]] },
+                           "string_samples" => { "a" => [%w[d d]], "shared" => [%w[new new]] }, "load_reached" => [] } }
+    result = baseline.combine(fresh).fetch("probe")
+    expect(result.fetch("string_samples")).to eq("a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[new new]])
+    expect(Ripr::Value.string_samples?(result.fetch("string_samples"), result.fetch("samples"))).to be(true)
+  end
+
+  it "rejects malformed String evidence instead of treating legacy strings as proof" do
+    probe = previous.fetch("probe")
+    [nil, [], { "a" => [["x", 2]] }, { "a" => [%w[missing pair]] }, { "unknown" => [] }].each do |invalid|
+      probe["string_samples"] = invalid
+      expect(cache.test_ids).to be_nil
+    end
+  end
+
   it "requires a complete baseline when an observation contains more than three samples" do
     previous.fetch("probe").fetch("samples").fetch("a") << [4, 5]
 

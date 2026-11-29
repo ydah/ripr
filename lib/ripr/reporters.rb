@@ -45,7 +45,7 @@ module Ripr
         hint += " Observed operands: #{JSON.generate(observed)}." if status == "not_infected" && !observed.empty?
         suggestion = Core::InputSuggestions.for(mutant)
         hint += " #{suggestion_message(suggestion)}" if suggestion
-        comparison = mutant["comparison_inputs"] if triage
+        comparison = mutant[:comparison_inputs] if triage
         hint += " #{comparison_message(mutant)}" if comparison
         hint += " #{load_note(mutant)}" if mutant["load_reached"]
         flags = ""
@@ -89,7 +89,7 @@ module Ripr
           reason = mutant["accepted"] || mutant["invalid_reason"] || mutant["error"] || mutant.fetch("status")
           suggestion = Core::InputSuggestions.for(mutant)
           reason += ". #{suggestion_message(suggestion)}" if suggestion
-          reason += ". #{comparison_message(mutant)}" if mutant["comparison_inputs"]
+          reason += ". #{comparison_message(mutant)}" if mutant[:comparison_inputs]
           reason += ". #{propagation_message(mutant)}" if mutant["propagation"]
           if (condition = branch_condition(mutant))
             reason += ". #{branch_hint(condition)}"
@@ -107,9 +107,11 @@ module Ripr
       { "schemaVersion" => "2", "thresholds" => thresholds.slice("high", "low"), "files" => files }
     end
 
-    def self.write(results, runner, config, stdout: $stdout)
+    def self.write(results, runner, config, stdout: $stdout, string_samples: {})
       reporters = config[:reporters]
-      results = ComparisonInputs.enrich(results, runner.sources) if reporters.intersect?(%w[text agent-v2 json html])
+      if reporters.intersect?(%w[text agent-v2 json html])
+        results = ComparisonInputs.enrich(results, runner.sources, string_samples: string_samples)
+      end
       summary = Core::Classifier.summary(results)
       summary["static"] += runner.static
       run = { "since" => config[:since], "scope" => config[:scope], "framework" => runner.framework, "metrics" => runner.metrics }
@@ -189,7 +191,7 @@ module Ripr
         stdout.puts "  suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}"
         stdout.puts "  #{suggestion[:reason]}" if suggestion[:reason]
       end
-      stdout.puts "  #{comparison_message(mutant)}" if mutant["comparison_inputs"]
+      stdout.puts "  #{comparison_message(mutant)}" if mutant[:comparison_inputs]
       stdout.puts "  #{load_note(mutant)}" if mutant["load_reached"]
     end
 
@@ -211,10 +213,13 @@ module Ripr
     end
 
     def self.comparison_message(mutant)
-      inputs = mutant.fetch("comparison_inputs")
+      inputs = mutant.fetch(:comparison_inputs)
       subject = mutant.fetch("subject")
-      sign = Value::VALUE_COMPARATORS.fetch(Integer).fetch(:<=>).bind_call(*inputs.fetch("values"))
-      "Use fixture instances for #{subject} with values #{JSON.generate(inputs.fetch('values'))} for " \
+      values = inputs.fetch("values")
+      klass = Value::CLASS_OF.bind_call(values.first)
+      sign = Value::VALUE_COMPARATORS.fetch(klass).fetch(:<=>).bind_call(*values)
+      display = klass == String ? "[#{values.map { |value| Value::STRING_DUMP.bind_call(value) }.join(',')}]" : JSON.generate(values)
+      "Use fixture instances for #{subject} with values #{display} for " \
         "#{inputs.fetch('left')} <=> #{inputs.fetch('right')} and make #{inputs.fetch('zero_comparisons').join(' and ')} return zero. " \
         "Assert (left <=> right) == #{sign} and (right <=> left) == #{-sign}. " \
         "Field values were sampled independently in #{subject.delete_suffix('#<=>')}#==."

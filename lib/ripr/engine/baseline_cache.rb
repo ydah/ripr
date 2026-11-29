@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../runtime"
+
 module Ripr
   module Engine
     class BaselineCache
@@ -31,6 +33,13 @@ module Ripr
           "samples" => samples.merge(fresh.fetch("probe").fetch("samples")) { |_site, old, current| (old + current).uniq.take(3) },
           "load_reached" => (old_probe.fetch("load_reached") + fresh.fetch("probe").fetch("load_reached") + load_reached).uniq
         }
+        strings = old_probe.fetch("string_samples", {}).select { |site, _pairs| samples.key?(site) }
+                           .merge(fresh.fetch("probe").fetch("string_samples", {})) { |_site, old, current| (old + current).uniq }
+        strings = strings.filter_map do |site, pairs|
+          retained = pairs & probe.fetch("samples").fetch(site, [])
+          [site, retained] unless retained.empty?
+        end.to_h
+        probe["string_samples"] = strings unless strings.empty?
         { "success" => true, "failures" => [], "tests" => @retained.merge(fresh.fetch("tests")), "probe" => probe,
           "env_hash" => @env_hash, "source_hash" => @source_hash, "test_hashes" => @test_hashes }
       end
@@ -71,7 +80,8 @@ module Ripr
           end
         end
 
-        probe["samples"].is_a?(Hash) && probe["samples"].all? { |site, pairs| site.is_a?(String) && samples?(pairs) }
+        probe["samples"].is_a?(Hash) && probe["samples"].all? { |site, pairs| site.is_a?(String) && samples?(pairs) } &&
+          Value.string_samples?(probe.fetch("string_samples", {}), probe.fetch("samples"))
       end
       public :valid?
 

@@ -24,7 +24,11 @@ module Ripr
         cache = cache_context(plan)
         inputs = verified_inputs(identity) if cache
         check_output_paths(config, [plan_path, *paths], cache: !cache.nil?)
-        summary = Reporters.write(results, context, report_config, stdout: stdout)
+        probe = plan.fetch("baseline").fetch("probe")
+        strings = probe.fetch("string_samples", {})
+        raise ArgumentError, "shard plan has invalid String observations" unless Value.string_samples?(strings, probe.fetch("samples"))
+
+        summary = Reporters.write(results, context, report_config, stdout: stdout, string_samples: strings)
         ResultCache.write_merged(cache, results, plan.fetch("baseline"), context.metrics, inputs:) if cache
         summary
       rescue KeyError, TypeError => e
