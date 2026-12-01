@@ -709,15 +709,15 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
-  [false, true].each do |wrapped|
-    it "runs the full baseline after a #{wrapped ? 'wrapped' : 'built-in'} directory listing changes" do
-      tests = minitest.sub("class SampleTest < Minitest::Test", "INPUTS = Dir['inputs/*.txt']\nclass SampleTest < Minitest::Test")
+  { "[]" => "Dir['inputs/*.txt']", "glob" => "Dir.glob('inputs/*.txt')" }.to_a.product([false, true]).each do |(method, call), wrapped|
+    it "runs the full baseline after a #{wrapped ? 'wrapped' : 'built-in'} Dir.#{method} listing changes" do
+      tests = minitest.sub("class SampleTest < Minitest::Test", "INPUTS = #{call}\nclass SampleTest < Minitest::Test")
                       .sub("assert(Sample.positive?)", "assert_includes(INPUTS, 'inputs/first.txt')")
       files = { ".gitignore" => "/.ripr/\n/inputs/\n", "inputs/first.txt" => "", "test/sample_test.rb" => tests }
       if wrapped
         files["wrap-dir.rb"] = <<~RUBY
           Dir.singleton_class.prepend(Module.new do
-            def [](*)
+            def #{method}(...)
               super
             end
           end)
