@@ -71,6 +71,21 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(SelfMutateEngine.suite(mutant)).to include("spec/result_cache_spec.rb", "spec/cache_cli_spec.rb")
   end
 
+  it "adds the disjoint shard CLI example to the selection and cost suites" do
+    require_relative "../script/self_mutate_engine"
+
+    subjects = { "runner.rb" => "Ripr::Engine::Runner#execute_selection", "scheduler.rb" => "Ripr::Engine::Scheduler#shard_costs" }
+    subjects.each do |file, subject|
+      mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: subject }
+      suite = SelfMutateEngine.suite(mutant)
+      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch(file))
+      path, line = suite.last.split(":")
+      expect(path).to eq("spec/shard_cli_spec.rb")
+      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
+        .to include('it "plans one baseline and runs disjoint slices without replacing the ordinary snapshot"')
+    end
+  end
+
   it "runs known Engine and runtime variants with the same suites as their original sources" do
     options = ["--jobs", "2", "--only", "9b991da16a", "--only", "fca8dc001e"]
     output, error, status = Open3.capture3(RbConfig.ruby, script, *options, chdir: root)
