@@ -53,9 +53,9 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
-  def capture(directory, *arguments, loader: nil, environment: {}, ruby_args: [])
+  def capture(directory, *arguments, command: "reach-map", loader: nil, environment: {}, ruby_args: [])
     env = { "RIPR_LOADER" => loader, "REACH_MAP_TEST_SECRET" => "fixture-input" }.merge(environment)
-    Open3.capture3(env, RbConfig.ruby, *ruby_args, executable, "reach-map", *arguments, chdir: directory)
+    Open3.capture3(env, RbConfig.ruby, *ruby_args, executable, command, *arguments, chdir: directory)
   end
 
   def artifact(directory)
@@ -153,6 +153,88 @@ RSpec.describe "ripr reach-map" do
       map = JSON.parse(File.read(artifact(directory)))
       expect(map).to include("opaque_load" => true, "unresolved_files" => ["lib/sample.rb"])
       expect(map.fetch("deferred_methods").map { |key| key.split(":").last }).to eq(["deferred"])
+    end
+  end
+
+  it "marks runtime source inspection and tracing as opaque only for the tests that use them" do
+    application = source.sub("def self.unused = false", "def self.enable = true")
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+      class SampleTest < Minitest::Test
+        def test_inspection
+          instruction = RubyVM::InstructionSequence.of(Sample.method(:calculate))
+          assert_instance_of RubyVM::InstructionSequence, instruction
+        end
+
+        def test_trace_point
+          TracePoint.new(:call) {}.enable { assert(Sample.positive?) }
+        end
+
+        def test_trace_function
+          Thread.current.set_trace_func(nil)
+          assert_equal 3, Sample.calculate
+        end
+
+        def test_application_enable
+          assert Sample.enable
+        end
+      end
+    RUBY
+    with_project("lib/sample.rb" => application, "test/sample_test.rb" => tests) do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      expect(map).to include("opaque_load" => false,
+                             "opaque_tests" => %w[SampleTest#test_inspection SampleTest#test_trace_function SampleTest#test_trace_point])
+      expect(map.fetch("reach").transform_keys { |key| key.split(":").last }).to include("enable" => ["SampleTest#test_application_enable"])
+    end
+  end
+
+  it "declines a shared shard plan when a test enables an execution tracer" do
+    tests = test_code.sub("assert_equal(3, Sample.calculate)", "TracePoint.new(:call) {}.enable { assert_equal(3, Sample.calculate) }")
+    with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
+      _, error, status = capture(directory, "2", command: "shard-plan")
+      expect(status.exitstatus).to eq(4), error
+      expect(error).to include("shard plan cannot verify test inputs")
+      expect(File).not_to exist(File.join(directory, ".ripr/shard-plan.json"))
+    end
+  end
+
+  it "ignores its own tracing setup when ripr is inside the project" do
+    program = <<~RUBY
+      require "ripr/config"
+      require "ripr/runtime"
+      require "ripr/engine/reach_map"
+
+      sources = { "lib/ripr/version.rb" => File.read("lib/ripr/version.rb") }
+      config = Ripr::Config.load
+      ordinary = Ripr::Engine::ReachMap.new(sources, config)
+      traced = Ripr::Engine::ReachMap.new(sources, config)
+      value = ordinary.capture(methods: false) { 23 }
+      traced.capture(methods: false) { TracePoint.new(:call) {}.enable {} }
+      puts JSON.generate([value, ordinary.observations.fetch("opaque_load"), traced.observations.fetch("opaque_load")])
+    RUBY
+    root = File.expand_path("..", __dir__)
+    output, error, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-e", program, chdir: root)
+    expect(status.exitstatus).to eq(0), error
+    expect(JSON.parse(output)).to eq([23, false, true])
+  end
+
+  it "runs the full baseline for a reach map recorded before tracing was observed" do
+    with_project(".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code) do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      map.fetch("runtime").delete("reach_observer")
+      File.write(artifact(directory), JSON.generate(map))
+      File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
+
+      output, error, status = capture(directory, "--since", map.fetch("base"), "--reach-map", artifact(directory),
+                                      "--reporter", "agent", "--jobs", "1", command: "run")
+      expect(status.exitstatus).to eq(0), error
+      expect(error).to include("reach-map fallback: project structure or boot inputs changed")
+      expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(2)
     end
   end
 
