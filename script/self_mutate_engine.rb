@@ -18,6 +18,7 @@ module SelfMutateEngine
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
+  SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   # shortcut: run one Rails example to bound runtime, update its line when the example moves.
@@ -147,7 +148,8 @@ module SelfMutateEngine
 
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
-    method = mutant.fetch(:subject).delete_prefix("Ripr::Engine::Runner#")
+    subject = mutant.fetch(:subject)
+    method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
       # shortcut: the line filter bounds the declaration matrix runtime, update it when that example moves.
       return ["spec/baseline_stability_cli_spec.rb", "spec/reach_selection_cli_spec.rb:212", "spec/shard_cli_spec.rb",
@@ -161,7 +163,11 @@ module SelfMutateEngine
       tests << RAILS_BASELINE_SPEC if gemfile == RAILS_GEMFILE
       return tests
     end
-    return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))
+    if SHARD_SELECTION_SUBJECTS.include?(subject)
+      # shortcut: run one shard example to bound runtime, update its line when the example moves.
+      return [*SUITES.fetch(file), "spec/shard_cli_spec.rb:68"]
+    end
+    return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
