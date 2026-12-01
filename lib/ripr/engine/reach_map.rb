@@ -26,6 +26,7 @@ module Ripr
       end.freeze
       FILE_PATH = File.instance_method(:path)
       INSTANCE_OF = Object.instance_method(:instance_of?)
+      DIRECTORY_QUERIES = %i[[] glob].freeze
       NON_SCALAR_FILE_METHODS = %i[open new write binwrite syswrite pwrite copy_stream foreach
                                    each each_line each_byte each_char each_child].freeze
       FILE_READS = (FILE_METHODS - NON_SCALAR_FILE_METHODS).to_h { |name| [name, true] }.freeze
@@ -72,7 +73,7 @@ module Ripr
       end
 
       def capture(loading: true, methods: true, &)
-        directory_returns = start_directory_return_trace(loading)
+        directory_returns = start_directory_return_traces(loading)
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
@@ -81,7 +82,7 @@ module Ripr
         end
         trace.enable(&)
       ensure
-        directory_returns&.disable
+        directory_returns&.reverse_each(&:disable)
       end
 
       def observations
@@ -175,18 +176,22 @@ module Ripr
         end
       end
 
-      def start_directory_return_trace(loading)
-        query = Dir.method(:[])
-        return unless query.source_location&.first == "<internal:dir>"
+      def start_directory_return_traces(loading)
+        queries = DIRECTORY_QUERIES.map { |name| Dir.method(name) }
+        return unless queries.all? { |query| query.source_location&.first == "<internal:dir>" }
 
         owner_thread = Thread.current
-        trace = TracePoint.new(:return) do |event|
-          observe_effect(event, loading) if Thread.current.equal?(owner_thread)
+        traces = []
+        queries.each do |query|
+          trace = TracePoint.new(:return) do |event|
+            observe_effect(event, loading) if Thread.current.equal?(owner_thread)
+          end
+          traces << trace
+          trace.enable(target: query)
         end
-        trace.enable(target: query)
-        trace
+        traces
       rescue ArgumentError, NameError
-        trace&.disable
+        traces&.reverse_each(&:disable)
         nil
       end
 
@@ -210,7 +215,7 @@ module Ripr
       end
 
       def builtin_directory_query?(event)
-        event.defined_class == Dir.singleton_class && event.method_id == :[] && event.path == "<internal:dir>"
+        event.defined_class == Dir.singleton_class && DIRECTORY_QUERIES.include?(event.method_id) && event.path == "<internal:dir>"
       end
 
       def observe_file(event, loading)

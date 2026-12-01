@@ -181,6 +181,20 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  {
+    "yields a match" => "Dir.glob('input.txt') { break ['value'] }",
+    "returns too many matches" => "Dir.glob(['input.txt'] * 1_025)"
+  }.each do |operation, glob|
+    it "marks a boot glob that #{operation} as opaque" do
+      files = { "boot.rb" => "#{glob}\n", "input.txt" => "", "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
+      with_project(files) do |directory|
+        _, error, status = capture(directory, "--boot", "boot.rb")
+        expect(status.exitstatus).to eq(0), error
+        expect(JSON.parse(File.read(artifact(directory))).fetch("opaque_load")).to be(true)
+      end
+    end
+  end
+
   it "attributes runtime directory reads on the recording thread" do
     tests = <<~RUBY
       require "minitest/autorun"
