@@ -585,7 +585,10 @@ RSpec.describe "ripr reach-map selection" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("7 + 1", "8 + 1"))
-      expect(baseline_count(select_report(directory, base))).to eq(2)
+      fallback = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: a relevant method has unattributed reach or deferred execution")
+      end
+      expect(baseline_count(fallback)).to eq(2)
     end
   end
 
@@ -602,7 +605,10 @@ RSpec.describe "ripr reach-map selection" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
-      expect(baseline_count(select_report(directory, base, environment: { "RIPR_SELECT_TEST_ENV" => "changed" }))).to eq(2)
+      fallback = select_report(directory, base, environment: { "RIPR_SELECT_TEST_ENV" => "changed" }) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: project structure or boot inputs changed")
+      end
+      expect(baseline_count(fallback)).to eq(2)
     end
   end
 
@@ -628,7 +634,10 @@ RSpec.describe "ripr reach-map selection" do
 
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       File.write(artifact, JSON.generate(original.merge("base" => "stale")))
-      expect(baseline_count(select_report(directory, base))).to eq(2)
+      stale = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: artifact base or project does not match")
+      end
+      expect(baseline_count(stale)).to eq(2)
       File.write(artifact, JSON.generate(original.merge("test_order" => ["stranger"])))
       expect(baseline_count(select_report(directory, base))).to eq(2)
     end
@@ -651,21 +660,66 @@ RSpec.describe "ripr reach-map selection" do
       reach = map.fetch("reach")
       tests = map.fetch("tests")
       changes = {
-        "unsupported format" => { "version" => map.fetch("version") + 1 },
-        "opaque load" => { "opaque_load" => true },
-        "unknown database inputs" => { "database_inputs" => nil },
-        "stale test location" => { "tests" => tests.merge(calculation => tests.fetch(calculation).merge("line" => 3)) },
-        "incomplete test order" => { "test_order" => [calculation] },
-        "obsolete test ID" => { "reach" => reach.merge(reach.key([positive]) => ["SampleTest#test_removed"]) },
-        "truncated method digest" => { "method_hashes" => map.fetch("method_hashes").merge(reach.key([calculation]) => "truncated") },
-        "stale source digest" => { "sources" => map.fetch("sources").merge("lib/sample.rb" => "0" * 64) }
+        "unsupported format" => [{ "version" => map.fetch("version") + 1 }, "artifact version is unsupported"],
+        "opaque load" => [{ "opaque_load" => true }, "boot or test loading made an opaque observation"],
+        "unknown database inputs" => [{ "database_inputs" => nil }, "Rails database inputs changed or are unknown"],
+        "stale test location" => [{ "tests" => tests.merge(calculation => tests.fetch(calculation).merge("line" => 3)) },
+                                  "discovered tests changed"],
+        "incomplete test order" => [{ "test_order" => [calculation] }, "artifact has invalid reach or test IDs"],
+        "obsolete test ID" => [{ "reach" => reach.merge(reach.key([positive]) => ["SampleTest#test_removed"]) },
+                               "artifact has invalid reach or test IDs"],
+        "truncated method digest" => [{ "method_hashes" => map.fetch("method_hashes").merge(reach.key([calculation]) => "truncated") },
+                                      "source or method inventory changed"],
+        "stale source digest" => [{ "sources" => map.fetch("sources").merge("lib/sample.rb" => "0" * 64) },
+                                  "recorded source content does not match the base"]
       }
-      changes.each do |label, overrides|
+      changes.each do |label, (overrides, reason)|
         aggregate_failures(label) do
           File.write(artifact, JSON.generate(map.merge(overrides)))
-          result = select_report(directory, base)
+          result = select_report(directory, base) do |diagnostic|
+            expect(diagnostic).to include("reach-map fallback: #{reason}")
+          end
           expect(baseline_count(result)).to eq(2), "Expected a full baseline for #{label}, got #{baseline_count(result)} tests"
           expect(result.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        end
+      end
+    end
+  end
+
+  it "runs the full baseline when a requested reach map is missing" do
+    with_project("test/sample_test.rb" => minitest) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+      expect(baseline_count(select_report(directory, base))).to eq(1)
+
+      File.unlink(File.join(directory, ".ripr/reach-map.json"))
+      fallback = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
+      end
+      expect(baseline_count(fallback)).to eq(2)
+    end
+  end
+
+  it "runs the full baseline for static, test-diff, and explicit mutation selection" do
+    with_project("test/sample_test.rb" => minitest) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 >= 2", "4 >= 2"))
+      selected = select_report(directory, base)
+      expect(baseline_count(selected)).to eq(1)
+      id = selected.fetch("gaps").first.fetch("id")
+      snapshot = File.join(directory, ".ripr/snapshot.json")
+
+      [["--static"], ["--include-tests-diff"], ["--only", id]].each do |options|
+        aggregate_failures(options.first) do
+          FileUtils.rm_f(snapshot)
+          fallback = select_report(directory, base, *options) do |diagnostic|
+            expect(diagnostic).to include("reach-map fallback: run options require the full baseline")
+          end
+          expect(baseline_count(fallback)).to eq(2)
+
+          FileUtils.rm_f(snapshot)
+          full = report(directory, base, *options)
+          expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
         end
       end
     end
