@@ -74,7 +74,7 @@ RSpec.describe "ripr profiling" do
       expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
       expect(stats.fetch("schema")).to eq("ripr.profile/v1")
       expect(stats.fetch("phases_ms").keys).to contain_exactly("plan", "instrument", "boot", "baseline", "mutation", "report")
-      expect(stats.fetch("phases_ms").values).to all(be >= 0.0)
+      expect(stats.fetch("phases_ms").values).to all(be > 0.0)
       expect(stats.fetch("baseline")).to include("tests_run" => 2, "tests_reused" => 0)
       expect(stats.fetch("mutations")).to include("attempted" => 7, "probe_skipped" => 5, "cached" => 0, "tests_run" => 7,
                                                   "tests_per_mutation" => 1.0, "skipped_fraction" => be_within(0.0001).of(5.0 / 12))
