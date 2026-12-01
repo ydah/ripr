@@ -181,6 +181,47 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  {
+    "yields a match" => "Dir.glob('input.txt') { break ['value'] }",
+    "returns too many matches" => "Dir.glob(['input.txt'] * 1_025)"
+  }.each do |operation, glob|
+    it "marks a boot glob that #{operation} as opaque" do
+      files = { "boot.rb" => "#{glob}\n", "input.txt" => "", "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
+      with_project(files) do |directory|
+        _, error, status = capture(directory, "--boot", "boot.rb")
+        expect(status.exitstatus).to eq(0), error
+        expect(JSON.parse(File.read(artifact(directory))).fetch("opaque_load")).to be(true)
+      end
+    end
+  end
+
+  it "attributes runtime directory reads on the recording thread" do
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+      class SampleTest < Minitest::Test
+        def test_calculate
+          assert_equal(["input.txt"], Dir["input.*"])
+          assert_equal(3, Sample.calculate)
+        end
+
+        def test_positive
+          assert_equal(["input.txt"], Thread.new { Dir["input.*"] }.value)
+          assert(Sample.positive?)
+        end
+      end
+    RUBY
+    with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests, "input.txt" => "") do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      expect(map).to include("opaque_load" => false, "opaque_tests" => ["SampleTest#test_calculate"])
+      expect(map.fetch("reach").transform_keys { |key| key.split(":").last }).to eq(
+        "positive?" => ["SampleTest#test_positive"], "calculate" => ["SampleTest#test_calculate"]
+      )
+    end
+  end
+
   it "fingerprints scalar boot reads without publishing their contents" do
     boot = <<~RUBY
       raise unless File.size?('empty.txt').nil?

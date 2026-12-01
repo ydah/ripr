@@ -36,7 +36,8 @@ RSpec.describe "agent diagnosis and triage" do
     expected_gaps = current.fetch("gaps").to_h do |gap|
       stage = gap.fetch("stage")
       kind = stages.include?(stage) ? "not_detected" : stage
-      [gap.fetch("full_id"), [kind, *gap.values_at("suggested_inputs", "propagation")]]
+      suggested_inputs = stage == "not_infected" ? gap["suggested_inputs"] : nil
+      [gap.fetch("full_id"), [kind, suggested_inputs, gap["propagation"]]]
     end
     legacy_gaps = legacy.fetch("gaps").to_h { |gap| [gap.fetch("full_id"), gap.values_at("kind", "suggested_inputs", "propagation")] }
     expect(legacy_gaps).to eq(expected_gaps)

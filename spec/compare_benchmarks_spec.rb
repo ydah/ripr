@@ -326,9 +326,16 @@ RSpec.describe "end-to-end benchmark script" do
   it "returns an owned KILL denial without implicitly waiting for the unkillable child" do
     Dir.mktmpdir("ripr-denied-owned-kill") do |directory|
       File.write(File.join(directory, "source.rb"), "42\n")
-      code = 'File.write("owned.pid", Process.pid); $stdout.sync = true; puts "owned child ready"; sleep 60'
       bootstrap = File.join(directory, "deny-owned-kill.rb")
       File.write(bootstrap, <<~RUBY)
+        require "open3"
+
+        Open3.singleton_class.prepend(Module.new do
+          def popen3(...)
+            super.tap { |streams| File.write("owned.pid", streams.last.pid) }
+          end
+        end)
+
         module DeniedOwnedKill
           def kill(signal, pid)
             owned = Integer(File.read("owned.pid")) if File.file?("owned.pid")
@@ -339,7 +346,7 @@ RSpec.describe "end-to-end benchmark script" do
         end
         Process.singleton_class.prepend(DeniedOwnedKill)
       RUBY
-      command = [RbConfig.ruby, "-e", code]
+      command = [RbConfig.ruby, "-e", "sleep 60"]
       config = { "project" => "denied-owned", "tool" => "ripr", "directory" => directory,
                  "file" => "source.rb", "before" => "42", "after" => "(42)", "caches" => [],
                  "full" => command, "incremental" => command, "format" => "ripr", "timeout_seconds" => 0.4 }

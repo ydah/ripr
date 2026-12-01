@@ -18,7 +18,12 @@ module SelfMutateEngine
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
+  SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
+  RAILS_GEMFILE = "gemfiles/rails.gemfile"
+  # shortcut: run one Rails example to bound runtime, update its line when the example moves.
+  RAILS_BASELINE_SPEC = "spec/rails_integration_spec.rb:138"
+  RAILS_BASELINE_EXAMPLE = "Rails integration restores the same Rails test database and worker identity on repeated baselines"
   SUITES = {
     "baseline_cache.rb" => ["spec/baseline_cache_spec.rb", *CACHE_TESTS],
     "baseline_stability.rb" => %w[spec/baseline_stability_cli_spec.rb],
@@ -43,14 +48,20 @@ module SelfMutateEngine
     "worker_memory.rb" => %w[spec/worker_memory_spec.rb]
   }.freeze
   PROJECT_FILES = %w[Gemfile Gemfile.lock ripr.gemspec README.md CHANGELOG.md LICENSE.txt
+                     gemfiles/rails.gemfile gemfiles/rails.gemfile.lock
                      {exe,lib,schema,skills,spec,test}/**/*].freeze
   STATUSES = %w[killed not_detected timeout error invalid].freeze
 
   module_function
 
   def run(root, jobs:, timeout_seconds:, only:, shard: nil)
+    selected = ENV.fetch("BUNDLE_GEMFILE", "")
+    selected_path = File.expand_path(selected) unless selected.empty?
+    gemfile = selected_path == File.expand_path(RAILS_GEMFILE, root) ? RAILS_GEMFILE : "Gemfile"
     configured_path = Bundler.settings[:path]
-    bundle_path = File.expand_path(configured_path, root) if configured_path
+    bundle_root = selected_path ? File.dirname(selected_path) : root
+    bundle_path = File.expand_path(configured_path, bundle_root) if configured_path
+    bundle = { gemfile: gemfile, bundle_path: bundle_path }
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Dir.mktmpdir("ripr-self-mutate") do |workspace|
       project = File.join(workspace, "original")
@@ -62,9 +73,9 @@ module SelfMutateEngine
       valid, invalid = mutants.partition { |mutant| !mutant[:invalid] }
       raise ArgumentError, "No valid Engine or runtime mutants" if mutants.empty? || (!shard && valid.empty?)
 
-      baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds * 2, bundle_path)
+      baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds * 2, bundle)
       warn "Engine/runtime original tests passed in #{baselines.size} suites"
-      results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle_path)
+      results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle)
       results.concat(invalid.map { |mutant| outcome(mutant, "status" => "invalid") })
       report(analyses, baselines, results, seconds: (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
     end
@@ -135,22 +146,41 @@ module SelfMutateEngine
     end
   end
 
-  def suite(mutant)
+  def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
-    method = mutant.fetch(:subject).delete_prefix("Ripr::Engine::Runner#")
+    subject = mutant.fetch(:subject)
+    method = subject.delete_prefix("Ripr::Engine::Runner#")
+    if file == "runner.rb" && method == "prepare_baseline"
+      # shortcut: the line filter bounds the declaration matrix runtime, update it when that example moves.
+      return ["spec/baseline_stability_cli_spec.rb", "spec/reach_selection_cli_spec.rb:212", "spec/shard_cli_spec.rb",
+              *SUITES.fetch(file)]
+    end
+    if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
+      return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
+    end
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
-    return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))
+
+    if file == "runner.rb" && method == "run_project"
+      tests = [*SUITES.fetch(file), "spec/shard_cli_spec.rb"]
+      tests << RAILS_BASELINE_SPEC if gemfile == RAILS_GEMFILE
+      return tests
+    end
+    if SHARD_SELECTION_SUBJECTS.include?(subject)
+      # shortcut: run one shard example to bound runtime, update its line when the example moves.
+      return [*SUITES.fetch(file), "spec/shard_cli_spec.rb:68"]
+    end
+    return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
 
-  def run_baselines(project, workspace, mutants, jobs, timeout_seconds, bundle_path)
-    suites = mutants.map { |mutant| suite(mutant) }.uniq
+  def run_baselines(project, workspace, mutants, jobs, timeout_seconds, bundle)
+    suites = mutants.map { |mutant| suite(mutant, gemfile: bundle.fetch(:gemfile)) }.uniq
     results = Ripr::Engine::Child.batch(suites, jobs: jobs, timeout: ->(_) { (timeout_seconds + 10) * 1000 }) do |tests, _|
       Dir.mktmpdir("baseline-", workspace) do |directory|
         copy_project(project, directory)
-        run_specs(directory, tests, timeout_seconds: timeout_seconds, bundle_path: bundle_path)
+        run_specs(directory, tests, timeout_seconds: timeout_seconds, **bundle)
       end
     end
     results.to_h do |tests, result|
@@ -163,7 +193,7 @@ module SelfMutateEngine
     end
   end
 
-  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle_path)
+  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle)
     completed = 0
     progress = lambda do |_, _, _|
       completed += 1
@@ -176,7 +206,7 @@ module SelfMutateEngine
         copy_project(project, directory)
         source = analyses.fetch(path).fetch(:source)
         File.binwrite(File.join(directory, path), Ripr::Core::Instrumenter.mutate(source, mutant))
-        run_specs(directory, suite(mutant), timeout_seconds: timeout_seconds, bundle_path: bundle_path)
+        run_specs(directory, suite(mutant, gemfile: bundle.fetch(:gemfile)), timeout_seconds: timeout_seconds, **bundle)
       end
     end
     runs.map { |mutant, result| outcome(mutant, result) }
@@ -187,21 +217,24 @@ module SelfMutateEngine
     fields.transform_keys(&:to_s).merge(result)
   end
 
-  def run_specs(directory, tests, timeout_seconds:, bundle_path:)
+  def run_specs(directory, tests, timeout_seconds:, bundle_path:, gemfile: "Gemfile")
+    rails = tests.include?(RAILS_BASELINE_SPEC)
+    gemfile = "Gemfile" unless rails
     report = File.join(directory, "rspec-report.json")
     log = File.join(directory, "rspec-output.log")
     tmp = File.join(directory, "tmp")
     FileUtils.mkdir_p(tmp)
     FileUtils.rm_f(report)
-    environment = { "BUNDLE_GEMFILE" => File.join(directory, "Gemfile"), "BUNDLE_PATH" => bundle_path,
+    environment = { "BUNDLE_GEMFILE" => File.join(directory, gemfile), "BUNDLE_LOCKFILE" => nil, "BUNDLE_PATH" => bundle_path,
                     "RUBYLIB" => nil, "RUBYOPT" => "-rbundler/setup", "SPEC_OPTS" => nil, "TMPDIR" => tmp }
+    environment["RIPR_TEST_RAILS"] = gemfile == RAILS_GEMFILE ? "1" : nil
     command = [RbConfig.ruby, "-S", "rspec", "--options", File::NULL, "--require", "./spec/spec_helper",
                "--format", "json", "--out", report, "--failure-exit-code", "1", "--error-exit-code", "2", "--fail-fast", *tests]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     pid = Process.spawn(environment, *command, chdir: directory, pgroup: true, out: log, err: %i[child out])
     result = begin
       _, status = Timeout.timeout(timeout_seconds) { Process.wait2(pid) }
-      classify(status, report, log)
+      classify(status, report, log, rails: rails)
     rescue Timeout::Error
       cleanup_error = stop_processes(pid)
       Process.wait(pid)
@@ -210,10 +243,15 @@ module SelfMutateEngine
     result.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
   end
 
-  def classify(status, report, log)
+  def classify(status, report, log, rails:)
     return { "status" => "error", "error" => "RSpec terminated by signal #{status.termsig}" } if status.signaled?
 
     data = JSON.parse(File.read(report))
+    if status.success? && rails
+      example = data.fetch("examples").find { |entry| entry.fetch("full_description") == RAILS_BASELINE_EXAMPLE }
+      return { "status" => "error", "error" => "RSpec did not pass the Rails baseline example" } unless example&.fetch("status") == "passed"
+    end
+
     summary = data.fetch("summary")
     fields = { "examples" => summary.fetch("example_count"), "failures" => summary.fetch("failure_count") }
     if summary.fetch("errors_outside_of_examples_count").zero? && fields.fetch("examples").positive?

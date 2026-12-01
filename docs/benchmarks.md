@@ -1,6 +1,6 @@
 # Benchmark corpus
 
-The corpus benchmarks one file per project with comparison mutations and one ripr worker. The Rails case boots Fizzy with its SQLite test databases and runs three upstream model test files.
+The timing benchmark covers one file per project with comparison mutations and one ripr worker. The Rails case boots Fizzy with its SQLite test databases and runs three upstream model test files.
 
 | Project | Pinned revision | Mutated file | Tests |
 | --- | --- | --- | --- |
@@ -56,6 +56,17 @@ On CRuby 3.3.12 and 4.0.9, all 695 valid dynamic variants from the four pinned f
 
 Run `bundle exec ruby script/measure_tce.rb FILE ...` on the four files above to reproduce the counts. This measurement covers bytecode identity. Ripr uses test observations to report whether a mutation changes a method's behavior.
 
+### Diagnostic guidance
+
+On Ruby 4.0.10, the mean guidance rate across the four pinned projects was **71.43%**. The run used the default mutation operators and two ripr workers. A surviving mutation counts toward the rate when the v2 report identifies where it stopped and provides concrete operands, comparison values, a branch pattern, or an observed difference at the method exit. Each project's rate uses all of its survivors as the denominator. [Measured revision `9287b08`](https://github.com/ydah/ripr/commit/9287b0822d69701bbdc6f8d0f99b215e05fa8ca7)
+
+| Project | Survivors with guidance | All survivors |
+| --- | ---: | ---: |
+| diff-lcs | 31 | 39 |
+| tzinfo | 9 | 16 |
+| hashdiff | 5 | 10 |
+| Fizzy | 1 | 1 |
+
 ## Reproduce
 
 Use Ruby 4.0.10, Bundler, Git, curl, tar, and the Fizzy system libraries listed in the [benchmark workflow](../.github/workflows/benchmark.yml). The runner downloads the archived revisions into temporary directories, installs dependencies, and writes wall-time samples, mutation counts, and ripr profiles to JSON.
@@ -63,7 +74,10 @@ Use Ruby 4.0.10, Bundler, Git, curl, tar, and the Fizzy system libraries listed 
 ```sh
 ruby script/benchmark_corpus.rb run /tmp/ripr-benchmarks.json
 ruby script/benchmark_corpus.rb trend /tmp/ripr-benchmarks.json
+ruby script/benchmark_corpus.rb diagnostics /tmp/ripr-diagnostics.json
 ```
+
+The diagnostics report includes the project revisions, baseline test counts, and individual v2 gaps used to compute the rate.
 
 On macOS with Homebrew OpenSSL 4 as the default, set `BUNDLE_BUILD__OPENSSL=--with-openssl-dir=$(brew --prefix openssl@3)` for Fizzy's locked OpenSSL gem.
 

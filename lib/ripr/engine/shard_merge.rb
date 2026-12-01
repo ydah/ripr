@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "shard_plan"
+require_relative "../literal_products"
 require_relative "../core/classifier"
 
 module Ripr
@@ -79,6 +80,7 @@ module Ripr
       end
 
       def valid_record?(record)
+        return false unless LiteralProducts.valid_proof?(record)
         return false unless Core::Classifier::STATUSES.include?(record["status"]) && valid_location?(record["location"])
         return false unless record.values_at("id", "site", "subject", "method_hash", "operator", "original", "mutated").all?(String)
         return false unless record.values_at("accepted", "invalid_reason", "error").all? { |value| value.nil? || value.is_a?(String) }

@@ -123,6 +123,27 @@ RSpec.describe "ripr command" do
     expect(boundary.fetch("kind")).to eq("not_infected")
   end
 
+  it "runs RSpec without its metagem" do
+    Dir.mktmpdir("ripr-rspec-core") do |directory|
+      FileUtils.cp_r(File.join(fixture.sub("minitest_basic", "rspec_basic"), "."), directory)
+      File.write(File.join(directory, "boot.rb"), <<~RUBY)
+        Kernel.prepend(Module.new do
+          private
+
+          def require(path)
+            raise LoadError, "cannot load such file -- rspec" if path == "rspec"
+
+            super
+          end
+        end)
+      RUBY
+
+      output, error, status = command("--full", "--boot", "boot.rb", "--reporter", "agent", directory: directory)
+      expect(status.success?).to be(true), error
+      expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to be_positive
+    end
+  end
+
   it "observes mutations through load_iseq when test setup starts Bootsnap with a warm compile cache" do
     Dir.mktmpdir("ripr-bootsnap") do |directory|
       FileUtils.cp_r(File.join(fixture, "."), directory)

@@ -345,6 +345,22 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(result.fetch("propagation")).to include("call" => 2, "original" => ["not_called"], "mutant" => returned(1))
   end
 
+  it "uses a repeatable known exit even when other calls are unknown" do
+    ambiguous = described_class::AMBIGUOUS_EXIT
+    original = { "test" => [ambiguous, returned(true), ambiguous], "unfinished" => [nil, returned(true)] }
+    repeated = { "test" => [ambiguous, returned(true), ambiguous], "unfinished" => [nil, returned(true)] }
+    stable = described_class.stable({ "Sample" => original }, { "Sample" => repeated })
+
+    expect(stable).to eq("Sample" => { "test" => original.fetch("test") })
+    unchanged = { "test" => [returned(false), returned(true), returned(3)] }
+    expect(described_class.compare(stable.fetch("Sample"), unchanged, ["test"])).to be_nil
+    changed = { "test" => [returned(false), returned(false), returned(3)] }
+    expect(described_class.compare(stable.fetch("Sample"), changed, ["test"])).to eq(
+      "status" => "not_revealed",
+      "propagation" => { "test_id" => "test", "call" => 2, "original" => returned(true), "mutant" => returned(false) }
+    )
+  end
+
   it "keeps observations immutable" do
     instance = subject_class.new
     targets = { "Sample#compute" => instance.method(:compute) }
@@ -369,6 +385,7 @@ RSpec.describe Ripr::Engine::MethodExits do
           instance.compute(first)
           (count - 1).times { instance.compute(false) }
         end
+        as_test("later") { instance.compute(false) }
       end.last
     end
 
@@ -378,6 +395,7 @@ RSpec.describe Ripr::Engine::MethodExits do
     changed = JSON.parse(JSON.generate(capture.call(true, limit + 1))).fetch("Sample#compute")
     shorter = capture.call(false, limit - 1).fetch("Sample#compute")
 
+    expect(stable.fetch("later")).to eq([returned(false)])
     expect(described_class.compare(stable, changed, ["large"])).to eq(
       "status" => "not_revealed",
       "propagation" => { "test_id" => "large", "call" => 1, "original" => returned(false), "mutant" => returned(true) }
@@ -471,7 +489,7 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(exits.compare(stable, observations.fetch("value"), %w[0 overflow])).to be_nil
   end
 
-  it "removes recursive frames after overflow and keeps another subject observable" do
+  it "removes recursive frames after overflow and keeps later tests observable" do
     instance = Class.new do
       def recursive(depth)
         recursive(depth - 1) if depth.positive?
@@ -481,8 +499,11 @@ RSpec.describe Ripr::Engine::MethodExits do
       def other = 2
     end.new
     _, observations = Ripr::Engine::MethodExits.observe("recursive" => instance.method(:recursive), "other" => instance.method(:other)) do
+      as_test("overflow") do
+        Fiber.new { instance.recursive(33) }.resume
+        instance.recursive(1)
+      end
       as_test("small") { Fiber.new { instance.recursive(1) }.resume }
-      as_test("overflow") { Fiber.new { instance.recursive(33) }.resume }
       as_test("other") { instance.other }
     end
 
@@ -510,5 +531,42 @@ RSpec.describe Ripr::Engine::MethodExits do
     stable = exits.stable(observations, observations).fetch("value")
     expect(stable.keys).to contain_exactly("complete", "overflow")
     expect(exits.compare(stable, observations.fetch("value"), ["overflow"])).to be_nil
+  end
+
+  it "rejects a tracked call that resumes under a capped test" do
+    instance = Class.new do
+      def value(number)
+        yield if block_given?
+        number
+      end
+
+      def helper
+        yield if block_given?
+      end
+    end.new
+    targets = { "value" => instance.method(:value), "helper" => instance.method(:helper) }
+    limit = described_class::MAX_CALLS_PER_TEST
+
+    [limit, limit + 1].each do |count|
+      pending = Fiber.new do
+        instance.value(1) do
+          instance.helper do
+            Fiber.yield
+            instance.value(2) { Fiber.yield }
+            Fiber.yield
+          end
+        end
+      end
+
+      _, observations = described_class.observe(targets) do
+        as_test("overflow") { count.times { instance.value(0) } }
+        as_test("pending") { pending.resume }
+        as_test("overflow") { pending.resume }
+        instance.helper
+        as_test("pending") { pending.resume }
+      end
+
+      expect(observations).to eq("value" => nil, "helper" => nil)
+    end
   end
 end

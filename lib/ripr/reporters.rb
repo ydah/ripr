@@ -10,6 +10,7 @@ require_relative "core/operators"
 require_relative "reporters/html"
 require_relative "reporters/triage"
 require_relative "reporters/comparison_inputs"
+require_relative "reporters/literal_inputs"
 
 module Ripr
   module Reporters
@@ -33,6 +34,7 @@ module Ripr
     def self.agent(results, run, summary = Core::Classifier.summary(results), config: nil, triage: nil)
       gaps = (triage ? triage.gaps : results).filter_map do |mutant|
         status = mutant.fetch("status")
+        status = "not_detected" if !triage && status == "not_propagated" && mutant.key?("literal_product")
         diagnosed = Core::Classifier::PROPAGATION.include?(status)
         kind = diagnosed && !triage ? "not_detected" : status
         next unless ACTIONS.key?(kind)
@@ -40,10 +42,14 @@ module Ripr
         id = mutant.fetch("id")
         equivalence = equivalence_hint(mutant) if triage
         condition = branch_condition(mutant) if triage
-        hint = condition ? branch_hint(condition) : equivalence || HINTS.fetch(status)
+        hint = if triage && mutant.key?("literal_product")
+                 "Try inputs that change the parent expression's value."
+               else
+                 condition ? branch_hint(condition) : equivalence || HINTS.fetch(status)
+               end
         observed = mutant.fetch("observed", [])
         hint += " Observed operands: #{JSON.generate(observed)}." if status == "not_infected" && !observed.empty?
-        suggestion = Core::InputSuggestions.for(mutant)
+        suggestion = triage ? input_suggestion(mutant) : Core::InputSuggestions.for(mutant)
         hint += " #{suggestion_message(suggestion)}" if suggestion
         comparison = mutant[:comparison_inputs] if triage
         hint += " #{comparison_message(mutant)}" if comparison
@@ -87,7 +93,7 @@ module Ripr
         mutants = results.select { |m| m.fetch("location").fetch("file") == path }.map do |mutant|
           location = mutant.fetch("location")
           reason = mutant["accepted"] || mutant["invalid_reason"] || mutant["error"] || mutant.fetch("status")
-          suggestion = Core::InputSuggestions.for(mutant)
+          suggestion = input_suggestion(mutant)
           reason += ". #{suggestion_message(suggestion)}" if suggestion
           reason += ". #{comparison_message(mutant)}" if mutant[:comparison_inputs]
           reason += ". #{propagation_message(mutant)}" if mutant["propagation"]
@@ -111,6 +117,7 @@ module Ripr
       reporters = config[:reporters]
       if reporters.intersect?(%w[text agent-v2 json html])
         results = ComparisonInputs.enrich(results, runner.sources, string_samples: string_samples)
+        results = LiteralInputs.enrich(results, runner.sources)
       end
       summary = Core::Classifier.summary(results)
       summary["static"] += runner.static
@@ -187,7 +194,7 @@ module Ripr
       end
       equivalence = equivalence_hint(mutant)
       stdout.puts "  #{equivalence}" if equivalence
-      if (suggestion = Core::InputSuggestions.for(mutant))
+      if (suggestion = input_suggestion(mutant))
         stdout.puts "  suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}"
         stdout.puts "  #{suggestion[:reason]}" if suggestion[:reason]
       end
@@ -229,8 +236,13 @@ module Ripr
       ["Try operand pairs #{JSON.generate(suggestion.fetch(:inputs))}.", suggestion[:reason]].compact.join(" ")
     end
 
+    def self.input_suggestion(mutant)
+      mutant[:literal_suggestion] || Core::InputSuggestions.for(mutant)
+    end
+
     def self.equivalence_hint(mutant)
       return unless mutant.fetch("status") == "not_propagated"
+      return if mutant.key?("literal_product")
 
       count = mutant.fetch("covering_tests", []).uniq { |test| test.fetch("id") }.size
       return if count < 3
@@ -260,8 +272,8 @@ module Ripr
       end
     end
 
-    private_class_method :comparison_message, :suggestion_message, :equivalence_hint, :propagation_message, :describe_exit,
-                         :write_text, :write_gap
+    private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
+                         :describe_exit, :write_text, :write_gap
 
     def self.html(report)
       HTML.render(report)

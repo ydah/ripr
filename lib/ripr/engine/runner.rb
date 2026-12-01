@@ -353,7 +353,7 @@ module Ripr
         static_run = StaticRun.new(worker_config, @paths, boot_ms: boot_ms, &method(:static_plan))
         scheduler = Scheduler.new(worker_config, @baseline, @table, @cache, targets: method(:method_targets), warnings: @warnings,
                                                                             metrics: @metrics, rails: @rails,
-                                                                            static_run: static_run, profile: @profile,
+                                                                            static_run: static_run, profile: @profile, sources: @sources,
                                                                             priority_test_ids: diff_test_priorities)
         if @sharding
           return write_shard_plan(selected, scheduler.shard_costs(selected), @shard_boot) unless @sharding.document
