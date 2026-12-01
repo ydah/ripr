@@ -209,6 +209,8 @@ module SelfMutateEngine
   end
 
   def run_specs(directory, tests, timeout_seconds:, bundle_path:, gemfile: "Gemfile")
+    rails = tests.include?(RAILS_BASELINE_SPEC)
+    gemfile = "Gemfile" unless rails
     report = File.join(directory, "rspec-report.json")
     log = File.join(directory, "rspec-output.log")
     tmp = File.join(directory, "tmp")
@@ -216,14 +218,14 @@ module SelfMutateEngine
     FileUtils.rm_f(report)
     environment = { "BUNDLE_GEMFILE" => File.join(directory, gemfile), "BUNDLE_LOCKFILE" => nil, "BUNDLE_PATH" => bundle_path,
                     "RUBYLIB" => nil, "RUBYOPT" => "-rbundler/setup", "SPEC_OPTS" => nil, "TMPDIR" => tmp }
-    environment["RIPR_TEST_RAILS"] = "1" if gemfile == RAILS_GEMFILE
+    environment["RIPR_TEST_RAILS"] = gemfile == RAILS_GEMFILE ? "1" : nil
     command = [RbConfig.ruby, "-S", "rspec", "--options", File::NULL, "--require", "./spec/spec_helper",
                "--format", "json", "--out", report, "--failure-exit-code", "1", "--error-exit-code", "2", "--fail-fast", *tests]
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     pid = Process.spawn(environment, *command, chdir: directory, pgroup: true, out: log, err: %i[child out])
     result = begin
       _, status = Timeout.timeout(timeout_seconds) { Process.wait2(pid) }
-      classify(status, report, log, rails: tests.include?(RAILS_BASELINE_SPEC))
+      classify(status, report, log, rails: rails)
     rescue Timeout::Error
       cleanup_error = stop_processes(pid)
       Process.wait(pid)

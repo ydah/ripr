@@ -175,6 +175,12 @@ RSpec.describe "Engine and runtime self-mutation" do
       RUBY
       expect(SelfMutateEngine.run_specs(directory, [file], **config)).to include("status" => "not_detected", "examples" => 1)
 
+      rails_gemfile = File.join(directory, SelfMutateEngine::RAILS_GEMFILE)
+      FileUtils.mkdir_p(File.dirname(rails_gemfile))
+      File.write(rails_gemfile, 'eval_gemfile "../Gemfile"')
+      ordinary = SelfMutateEngine.run_specs(directory, [file], gemfile: SelfMutateEngine::RAILS_GEMFILE, **config)
+      expect(ordinary).to include("status" => "not_detected", "examples" => 1)
+
       File.write(absolute, 'RSpec.describe("fixture") { it("fails") { expect(1).to eq(2) } }')
       failure = SelfMutateEngine.run_specs(directory, [file], **config)
       expect(failure).to include("status" => "killed", "examples" => 1)
