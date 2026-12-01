@@ -238,4 +238,28 @@ RSpec.describe Ripr::Engine::BootContext do
       expect(fingerprint(rails: true, snapshots: snapshots)).not_to eq(second)
     end
   end
+
+  it "declines reuse when boot uses socket classes or a socket instance" do
+    require "socket"
+
+    write("setup.rb", "Class.new { def self.start = :ready }.start\n")
+    expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+
+    [Addrinfo, Socket].each do |type|
+      write("setup.rb", "#{type}.getaddrinfo('127.0.0.1', 1, :INET, :STREAM, 0, Socket::AI_NUMERICHOST)\n")
+      expect(fingerprint).to be_nil
+    end
+
+    write("setup.rb", "true\n")
+    context = described_class.new(boot: "setup.rb", rails: false)
+    Socket.pair(:UNIX, :STREAM, 0) do |writer, reader|
+      sent = context.observe do
+        load File.expand_path("setup.rb")
+        writer.send("x", 0)
+      end
+      expect(sent).to eq(1)
+      expect(reader.recv_nonblock(1)).to eq("x")
+    end
+    expect(context.fingerprint).to be_nil
+  end
 end
