@@ -23,6 +23,15 @@ module SelfMutateEngine
   # shortcut: run one Rails example to bound runtime, update its line when the example moves.
   RAILS_BASELINE_SPEC = "spec/rails_integration_spec.rb:138"
   RAILS_BASELINE_EXAMPLE = "Rails integration restores the same Rails test database and worker identity on repeated baselines"
+  # shortcut: select focused examples to bound runtime, update the line filters when those examples move.
+  RUNNER_BASELINE_SPECS = {
+    "call" => %w[spec/shard_cli_spec.rb:68 spec/reach_selection_cli_spec.rb:273],
+    "load_project" => [RAILS_BASELINE_SPEC],
+    "load_tests" => %w[spec/reach_selection_cli_spec.rb:273 spec/reach_selection_cli_spec.rb:484],
+    "run_baseline" => %w[spec/reach_map_cli_spec.rb:96],
+    "run_baseline_tests" => ["spec/baseline_stability_cli_spec.rb:45", "spec/shard_cli_spec.rb:134", RAILS_BASELINE_SPEC],
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC]
+  }.freeze
   SUITES = {
     "baseline_cache.rb" => ["spec/baseline_cache_spec.rb", *CACHE_TESTS],
     "baseline_stability.rb" => %w[spec/baseline_stability_cli_spec.rb],
@@ -159,9 +168,9 @@ module SelfMutateEngine
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
 
-    if file == "runner.rb" && method == "run_project"
-      tests = [*SUITES.fetch(file), "spec/shard_cli_spec.rb"]
-      tests << RAILS_BASELINE_SPEC if gemfile == RAILS_GEMFILE
+    if file == "runner.rb" && RUNNER_BASELINE_SPECS.key?(method)
+      tests = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)]
+      tests.delete(RAILS_BASELINE_SPEC) unless gemfile == RAILS_GEMFILE
       return tests
     end
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))

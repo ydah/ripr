@@ -44,6 +44,39 @@ RSpec.describe "Engine and runtime self-mutation" do
       .to include('it "retains trailing Minitest declarations containing')
   end
 
+  it "keeps the ordinary Runner suite and adds the CLI examples for baseline workflows" do
+    require_relative "../script/self_mutate_engine"
+
+    workflows = {
+      "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
+      "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
+      "run_baseline" => ["honors a higher timeout base when recording a reach map"],
+      "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"]
+    }
+    workflows.each do |method, descriptions|
+      mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner##{method}" }
+      suite = SelfMutateEngine.suite(mutant)
+      expect(suite).to include(*SelfMutateEngine::SUITES.fetch("runner.rb"))
+      examples = suite.filter_map do |selector|
+        path, line = selector.split(":")
+        File.readlines(File.join(root, path)).fetch(Integer(line) - 1) if line
+      end
+      descriptions.each { |description| expect(examples).to include(a_string_including(description)) }
+    end
+  end
+
+  it "adds the Rails baseline case for mutations of project boot and baseline execution" do
+    require_relative "../script/self_mutate_engine"
+
+    %w[load_project run_baseline_tests].each do |method|
+      mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner##{method}" }
+      ordinary = SelfMutateEngine.suite(mutant)
+      expect(ordinary).not_to include(SelfMutateEngine::RAILS_BASELINE_SPEC)
+      expect(SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile"))
+        .to eq([*ordinary, SelfMutateEngine::RAILS_BASELINE_SPEC])
+    end
+  end
+
   it "uses the shard specifications for shard-only mutations in Runner" do
     require_relative "../script/self_mutate_engine"
 
