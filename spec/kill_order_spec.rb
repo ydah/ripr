@@ -5,6 +5,41 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require "ripr/config"
+require "ripr/engine/runner"
+require "ripr/integration/rails"
+
+RSpec.describe Ripr::Engine::Scheduler do
+  it "gives mutation workers time for covered tests, static boot, and Rails database setup" do
+    source = "class Sample; LIMIT = 10; def score = 20; end"
+    analysis = Ripr::Core::Analyzer.call(source, "lib/sample.rb", operators: ["integer_literal"], static: true)
+    mutations = analysis.fetch(:mutants).map { |attributes| Ripr::Engine::Mutant.from_analysis(attributes, invalid: nil) }
+    static = mutations.find(&:static)
+    dynamic = mutations.find { |mutant| !mutant.static }
+    score_test = "SampleTest#test_score"
+    baseline = { "tests" => { score_test => { "duration_ms" => 40 }, "SampleTest#test_limit" => { "duration_ms" => 60 } },
+                 "probe" => { "reach" => { dynamic.site => [score_test] }, "infect" => {}, "samples" => {},
+                              "load_reached" => [static.site] } }
+    cache = instance_double(Ripr::Engine::ResultCache, result_for: nil, previous_killer: nil)
+    rails = instance_double(Ripr::Integration::Rails, worker_timeout_ms: 30_000)
+    budgets = []
+    allow(Ripr::Engine::Child).to receive(:batch) do |tasks, timeout:, **|
+      budgets << tasks.to_h { |task| [task.fetch("full_id"), timeout.call(task)] }
+      tasks.map { |task| [task, { "status" => "timeout" }] }
+    end
+
+    [nil, rails].each do |integration|
+      config = Ripr::Config.load({ rails: !integration.nil?, static: true, jobs: 1, timeout: { "base_ms" => 120, "factor" => 3.0 } })
+      static_run = Ripr::Engine::StaticRun.new(config, ["lib/sample.rb"], boot_ms: 91)
+      scheduler = described_class.new(config, baseline, {}, cache, targets: -> { {} }, warnings: [], metrics: {},
+                                                                   rails: integration, static_run: static_run)
+      scheduler.call([dynamic, static], nil)
+    end
+
+    expect(budgets).to eq([{ dynamic.full_id => 240, static.full_id => 602 },
+                           { dynamic.full_id => 30_240, static.full_id => 30_602 }])
+  end
+end
 
 RSpec.describe "historical mutation test ordering" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
