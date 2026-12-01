@@ -14,6 +14,36 @@ RSpec.describe "ripr command" do
     Open3.capture3(env, RbConfig.ruby, executable, *args, chdir: directory)
   end
 
+  it "reports analysis and instrumentation warnings and counts excluded static variants across files" do
+    Dir.mktmpdir("ripr-planning-warnings") do |directory|
+      FileUtils.mkdir_p(File.join(directory, "lib"))
+      File.write(File.join(directory, "lib/threshold.rb"), <<~RUBY)
+        ENABLED = true
+        class << Object.new
+          def active?(score) = score >= 18
+        end
+      RUBY
+      File.write(File.join(directory, "lib/label.rb"), <<~'RUBY')
+        VERBOSE = false
+        def label(score)
+          text = <<~TEXT
+            #{score >= 18}
+          TEXT
+          text
+        end
+      RUBY
+
+      output, error, status = command("list", "mutants", "--operators", "comparison,boolean_literal", "--reporter", "agent",
+                                      directory:)
+
+      expect(status).to be_success, error
+      expect(JSON.parse(output).fetch("summary")).to include("static" => 2)
+      warnings = error.lines.grep(/\Aripr: /)
+      expect(warnings).to contain_exactly("ripr: lib/label.rb: excluded 1 unsupported instrumentation sites\n",
+                                          "ripr: lib/threshold.rb:2: skipped unsupported singleton receiver\n")
+    end
+  end
+
   it "restores runtime state, loaders, output, and the caller's environment after a boot failure" do
     Dir.mktmpdir("ripr-boot-cleanup") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
