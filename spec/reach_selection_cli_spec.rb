@@ -548,6 +548,39 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  { "specify" => 2, "self.example" => 3 }.each do |declaration, count|
+    it "runs #{count} baseline tests after editing an RSpec #{declaration} body" do
+      first = <<~RUBY
+        require "sample"
+        RSpec.describe "original coverage" do
+          it("returns a positive number") { expect(Sample.calculate).to be > 0 }
+        end
+      RUBY
+      changed = <<~RUBY
+        require "sample"
+        RSpec.describe "edited coverage" do
+          #{declaration}("checks the result") { expect(Sample.positive?).to be(true) }
+        end
+      RUBY
+      unrelated = changed.sub("edited coverage", "independent coverage")
+      files = { "spec/first_spec.rb" => first, "spec/changed_spec.rb" => changed, "spec/unrelated_spec.rb" => unrelated }
+      with_project(files) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+        before_edit = report(directory, base)
+        write(directory, "spec/changed_spec.rb", changed.sub("expect(Sample.positive?).to be(true)", "expect(Sample.calculate).to eq(6)"))
+
+        selected = select_report(directory, base)
+        FileUtils.rm_f(File.join(directory, ".ripr/snapshot.json"))
+        full = report(directory, base)
+        expect(baseline_count(selected)).to eq(count)
+        expect(baseline_count(full)).to eq(3)
+        expect(full.fetch("summary").fetch("killed")).to be > before_edit.fetch("summary").fetch("killed")
+        expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+      end
+    end
+  end
+
   it "falls back to the full baseline when a changed method ran during load" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
