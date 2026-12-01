@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require_relative "../lib/ripr/core/classifier"
 
 module BenchmarkCorpus
   ROOT = File.expand_path("..", __dir__)
@@ -41,19 +42,29 @@ module BenchmarkCorpus
     system("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.com", "commit", "-qm", revision, chdir: directory, exception: true)
 
     env = { "BUNDLE_GEMFILE" => gemfile }
-    command = ["bundle", "exec", "ripr", "run", "--profile", "--reporter", "agent", "--jobs", "1", "--operators", "comparison",
-               "--framework", workload.fetch(:framework), "--tests", workload.fetch(:tests)]
     if workload[:rails]
       app_gemfile = File.join(directory, "Gemfile")
       File.write(app_gemfile, "\ngem \"ripr\", path: #{ROOT.dump}, require: false\n", mode: "a")
       env.merge!("BUNDLE_GEMFILE" => app_gemfile, "RAILS_ENV" => "test", "DATABASE_ADAPTER" => "sqlite", "PARALLEL_WORKERS" => "1")
       system(env, "bundle", "install", "--jobs", "4", chdir: directory, exception: true)
       system(env, "bundle", "exec", "rails", "db:prepare", chdir: directory, exception: true)
-      command << "--rails"
     end
 
+    [directory, env]
+  end
+
+  def ripr_command(workload, *options)
+    command = ["bundle", "exec", "ripr", "run", *options,
+               "--framework", workload.fetch(:framework), "--tests", workload.fetch(:tests)]
+    command << "--rails" if workload[:rails]
+    command
+  end
+
+  def timing_config(workload, directory, env)
+    command = ripr_command(workload, "--profile", "--reporter", "agent", "--jobs", "1", "--operators", "comparison")
+    file = workload.fetch(:file)
     line = workload.fetch(:line)
-    { "project" => project, "tool" => "ripr", "directory" => directory, "format" => "ripr", "file" => file,
+    { "project" => File.basename(directory), "tool" => "ripr", "directory" => directory, "format" => "ripr", "file" => file,
       "before" => "#{line}\n", "after" => "#{line} # benchmark edit\n", "caches" => [".ripr"], "timeout_seconds" => 180,
       "profile" => ".ripr/report/profile.json", "exit_codes" => [0], "samples" => 5, "env" => env,
       "full" => command + ["--full", file], "incremental" => command + ["--since", "HEAD", file] }
@@ -77,8 +88,7 @@ module BenchmarkCorpus
     end
   end
 
-  def run(destination)
-    FileUtils.mkdir_p(File.dirname(destination))
+  def with_workspace
     Dir.mktmpdir("ripr-corpus-") do |workspace|
       gemfile = File.join(workspace, "Gemfile")
       File.write(gemfile, <<~GEMFILE)
@@ -94,7 +104,16 @@ module BenchmarkCorpus
         gem "concurrent-ruby", "1.3.8", require: false
       GEMFILE
       system({ "BUNDLE_GEMFILE" => gemfile }, "bundle", "install", chdir: workspace, exception: true)
-      configs = WORKLOADS.map { |workload| prepare(workload, workspace, gemfile) }
+      yield workspace, gemfile
+    end
+  end
+
+  def run(destination)
+    with_workspace do |workspace, gemfile|
+      configs = WORKLOADS.map do |workload|
+        directory, env = prepare(workload, workspace, gemfile)
+        timing_config(workload, directory, env)
+      end
       manifest = File.join(workspace, "manifest.json")
       comparison = File.join(workspace, "comparison.json")
       File.write(manifest, JSON.generate(configs))
@@ -114,11 +133,62 @@ module BenchmarkCorpus
 
         result["instrumentation"] = JSON.parse(output)
       end
-      commit, status = Open3.capture2("git", "rev-parse", "HEAD", chdir: ROOT)
-      raise "Cannot identify the benchmarked ripr revision" unless status.success?
-
-      File.write(destination, JSON.pretty_generate("commit" => commit.strip, "ruby" => RUBY_DESCRIPTION, "projects" => results))
+      write_result(destination, "projects" => results)
     end
+  end
+
+  def diagnostics(destination)
+    with_workspace do |workspace, gemfile|
+      results = WORKLOADS.map do |workload|
+        directory, env = prepare(workload, workspace, gemfile)
+        project = File.basename(directory)
+        warn "#{project} diagnostic guidance"
+        command = ripr_command(workload, "--full", "--profile", "--reporter", "agent-v2", "--jobs", "2", "--timeout-base", "15000")
+        output, error, status = Open3.capture3(env.merge("LC_ALL" => "C", "LANG" => "C", "CI_PROGRESS_BAR" => "0"),
+                                               *command, workload.fetch(:file), chdir: directory)
+        raise "#{project} diagnostics: #{error}\n#{output}" unless status.success?
+
+        diagnostic_result(project, JSON.parse(output)).merge(workload.slice(:repository, :revision, :file, :framework, :tests))
+      end
+      fraction = results.sum { |result| result.fetch("guided").fdiv(result.fetch("survivors")) } / results.length
+      write_result(destination, "guidance_mean" => fraction, "projects" => results)
+    end
+  end
+
+  def diagnostic_result(project, report)
+    raise "#{project}: expected a ripr.agent/v2 report" unless report.fetch("schema") == "ripr.agent/v2"
+
+    baseline_tests = report.fetch("run").fetch("metrics").fetch("baseline_tests_run")
+    raise "#{project}: empty diagnostic baseline" unless baseline_tests.positive?
+
+    summary = report.fetch("summary")
+    unless summary.fetch("timeout").zero? && summary.fetch("error").zero?
+      raise "#{project}: diagnostic run has #{summary.fetch('timeout')} timeouts and #{summary.fetch('error')} errors"
+    end
+
+    gaps = report.fetch("gaps")
+    stages = Ripr::Core::Classifier::SURVIVORS
+    unless gaps.length.positive? && gaps.length == summary.fetch("survived") && gaps.all? { |gap| stages.include?(gap.fetch("stage")) }
+      raise "#{project}: inconsistent or empty diagnostic survivors"
+    end
+
+    guided = gaps.count do |gap|
+      next false if gap.fetch("stage") == "not_detected"
+
+      inputs = [gap["suggested_inputs"], gap.dig("comparison_inputs", "values"), gap.dig("branch_condition", "patterns")]
+      change = gap["propagation"]
+      inputs.compact.any? { |values| !values.empty? } || (change && change.fetch("original") != change.fetch("mutant"))
+    end
+    { "project" => project, "baseline_tests" => baseline_tests, "survivors" => gaps.length, "guided" => guided,
+      "summary" => summary, "gaps" => gaps }
+  end
+
+  def write_result(destination, result)
+    commit, status = Open3.capture2("git", "rev-parse", "HEAD", chdir: ROOT)
+    raise "Cannot identify the benchmarked ripr revision" unless status.success?
+
+    FileUtils.mkdir_p(File.dirname(destination))
+    File.write(destination, JSON.pretty_generate({ "commit" => commit.strip, "ruby" => RUBY_DESCRIPTION }.merge(result)))
   end
 
   def sparkline(values)
@@ -153,16 +223,22 @@ module BenchmarkCorpus
   end
 end
 
-command, *arguments = ARGV
-case command
-when "run"
-  abort "Usage: ruby script/benchmark_corpus.rb run OUTPUT.json" unless arguments.size == 1
+if $PROGRAM_NAME == __FILE__
+  command, *arguments = ARGV
+  case command
+  when "run"
+    abort "Usage: ruby script/benchmark_corpus.rb run OUTPUT.json" unless arguments.size == 1
 
-  BenchmarkCorpus.run(File.expand_path(arguments.first))
-when "trend"
-  abort "Usage: ruby script/benchmark_corpus.rb trend OLDEST.json ... NEWEST.json" if arguments.empty?
+    BenchmarkCorpus.run(File.expand_path(arguments.first))
+  when "diagnostics"
+    abort "Usage: ruby script/benchmark_corpus.rb diagnostics OUTPUT.json" unless arguments.size == 1
 
-  BenchmarkCorpus.trend(arguments)
-else
-  abort "Usage: ruby script/benchmark_corpus.rb run OUTPUT.json | trend RESULTS.json ..."
+    BenchmarkCorpus.diagnostics(File.expand_path(arguments.first))
+  when "trend"
+    abort "Usage: ruby script/benchmark_corpus.rb trend OLDEST.json ... NEWEST.json" if arguments.empty?
+
+    BenchmarkCorpus.trend(arguments)
+  else
+    abort "Usage: ruby script/benchmark_corpus.rb {run|diagnostics} OUTPUT.json | trend RESULTS.json ..."
+  end
 end
