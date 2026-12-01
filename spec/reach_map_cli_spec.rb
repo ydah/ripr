@@ -4,6 +4,7 @@ require "digest"
 require "fileutils"
 require "json"
 require "open3"
+require "prism"
 require "rbconfig"
 require "tmpdir"
 
@@ -72,6 +73,10 @@ RSpec.describe "ripr reach-map" do
         map = JSON.parse(raw)
         expect(map).to include("version" => 4, "base" => git(directory, "rev-parse", "HEAD"), "framework" => "minitest",
                                "opaque_load" => false, "opaque_tests" => [])
+        expect(map.fetch("runtime")).to include(
+          "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq"
+        )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
           "SampleTest#test_calculate" => { "file" => "test/sample_test.rb", "line" => 4 },
@@ -156,16 +161,18 @@ RSpec.describe "ripr reach-map" do
     files = { ".gitignore" => "/generated/\n", "boot.rb" => boot,
               "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
     with_project(files) do |directory|
-      _, error, status = capture(directory, "--boot", "boot.rb")
+      boot_path = File.realpath(File.join(directory, "boot.rb"))
+      _, error, status = capture(directory, "--boot", boot_path)
       expect(status.exitstatus).to eq(0), error
       first = JSON.parse(File.read(artifact(directory)))
       expect(first.fetch("boot_inputs")).to include("boot.rb" => Digest::SHA256.hexdigest(boot))
+      expect(first.fetch("settings").fetch("boot")).to eq("boot.rb")
       expect(first.fetch("opaque_load")).to be(false)
 
       generated = File.join(directory, "generated")
       FileUtils.mkdir_p(generated)
       File.write(File.join(generated, "input.txt"), "input\n")
-      _, error, status = capture(directory, "--boot", "boot.rb")
+      _, error, status = capture(directory, "--boot", boot_path)
       expect(status.exitstatus).to eq(0), error
       second = JSON.parse(File.read(artifact(directory)))
       expect(second).to include("base" => first.fetch("base"), "opaque_load" => false)
