@@ -132,4 +132,22 @@ RSpec.describe Ripr::Engine::ShardMerge do
       end
     end
   end
+
+  it "rejects mutation records with invalid locations, field types, or killing tests" do
+    original = mutation("a")
+    location = original.fetch("location")
+    invalid_locations = { "file" => "lib/missing.rb", "column" => 0, "end_column" => 4 }.map do |field, value|
+      original.merge("location" => location.merge(field => value))
+    end
+    invalid_fields = %w[operator accepted invalid_reason error].map { |field| original.merge(field => 1) }
+    unknown_killer = mutation("a", status: "killed").merge("killed_by" => "OtherTest#test_boundary")
+
+    Dir.mktmpdir do |directory|
+      [*invalid_locations, *invalid_fields, unknown_killer].each do |record|
+        path = write_artifact(directory, 1, 1, [record])
+
+        expect { described_class.call(plan([record]), digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+      end
+    end
+  end
 end
