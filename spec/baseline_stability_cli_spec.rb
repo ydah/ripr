@@ -64,6 +64,75 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
+  it "attributes quarantine hints to clock and random calls made by the project" do
+    Dir.mktmpdir("ripr-external-helper") do |directory|
+      helper = File.join(directory, "helper.rb")
+      File.write(helper, <<~RUBY)
+        require "securerandom"
+
+        module ExternalHelper
+          def self.sample
+            Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            SecureRandom.random_number(10)
+          end
+        end
+      RUBY
+
+      with_project(<<~RUBY) do
+        require #{helper.dump}
+
+        def test_clock
+          Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          change_outcome
+        end
+
+        def test_seed
+          Random.new_seed
+          change_outcome
+        end
+
+        def test_secure_random
+          SecureRandom.random_number(10)
+          change_outcome
+        end
+
+        def test_external_helper
+          ExternalHelper.sample
+          change_outcome
+        end
+
+        def test_lookalikes
+          clock_gettime
+          random_number
+          change_outcome
+        end
+
+        def test_stable
+          assert Sample.adult?(18)
+        end
+
+        def clock_gettime = 0
+        def random_number = 1
+
+        def change_outcome
+          seen = File.exist?(name)
+          File.write(name, "seen")
+          refute seen
+        end
+      RUBY
+        report, warnings = command("--baseline-runs", "2")
+        expect(warnings.lines.grep(/\Aripr: quarantined /).map(&:strip)).to contain_exactly(
+          "ripr: quarantined SampleTest#test_clock: outcome changed (observed clock calls)",
+          "ripr: quarantined SampleTest#test_seed: outcome changed (observed random calls)",
+          "ripr: quarantined SampleTest#test_secure_random: outcome changed (observed random calls)",
+          "ripr: quarantined SampleTest#test_external_helper: outcome changed",
+          "ripr: quarantined SampleTest#test_lookalikes: outcome changed"
+        )
+        expect(report.fetch("summary").fetch("killed")).to eq(1)
+      end
+    end
+  end
+
   it "quarantines variable mutation reach even when both test outcomes pass" do
     with_project(<<~RUBY) do
       def test_conditional
