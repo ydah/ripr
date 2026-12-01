@@ -221,6 +221,37 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "rejects shard baselines with inconsistent test and probe evidence" do
+    with_project do |directory|
+      File.open(File.join(directory, "test/subject_test.rb"), "a") do |file|
+        file.puts("Subject.low?(5)", "class SubjectTest; def test_pending = skip; end")
+      end
+      commit(directory)
+      command(directory, "shard-plan", "2")
+      path = File.join(directory, ".ripr/shard-plan.json")
+      original = File.binread(path)
+      low = "SubjectTest#test_low"
+      high = "SubjectTest#test_high"
+      invalid_observations = "invalid tests or probe observations"
+      invalid_baselines = [
+        ["invalid baseline or test hashes", ->(baseline) { baseline.fetch("test_hashes")["test/subject_test.rb"] = "0" * 64 }],
+        ["requires complete test outcomes", ->(baseline) { baseline.fetch("outcomes")[low] = "failed" }],
+        [invalid_observations, ->(baseline) { baseline.fetch("tests").fetch(low)["line"] += 1 }],
+        [invalid_observations, ->(baseline) { baseline.dig("probe", "infect").values.find { |ids| ids.include?(low) } << high }],
+        [invalid_observations, ->(baseline) { baseline.dig("probe", "load_reached").clear }]
+      ]
+
+      invalid_baselines.each do |message, change|
+        plan = JSON.parse(original)
+        change.call(plan.fetch("baseline"))
+        File.write(path, JSON.generate(plan))
+        _, error = command(directory, "--shard", "1/2", exit_code: 1)
+        expect(error).to include(message)
+      end
+      expect(File.exist?(File.join(directory, ".ripr/report/shard.json"))).to be(false)
+    end
+  end
+
   it "rejects malformed plan buckets, invalid dependency paths, and mismatched mutations" do
     with_project do |directory|
       command(directory, "shard-plan", "2")
