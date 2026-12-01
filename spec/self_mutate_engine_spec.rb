@@ -10,6 +10,24 @@ RSpec.describe "Engine and runtime self-mutation" do
   let(:root) { File.expand_path("..", __dir__) }
   let(:script) { File.join(root, "script/self_mutate_engine.rb") }
 
+  it "follows moved example declarations and rejects missing or ambiguous matches" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-focused-example") do |directory|
+      path = File.join(directory, "fixture_spec.rb")
+      example = "it \"runs the selected example\" do\nend\n"
+      File.write(path, example)
+      expect(SelfMutateEngine.focused_spec(path, "runs the selected example")).to eq("#{path}:1")
+      File.write(path, "\n#{example}")
+      expect(SelfMutateEngine.focused_spec(path, "runs the selected example")).to eq("#{path}:2")
+      expect { SelfMutateEngine.focused_spec(path, "unknown example") }
+        .to raise_error(ArgumentError, /"unknown example".*found 0/)
+      File.write(path, example * 2)
+      expect { SelfMutateEngine.focused_spec(path, "runs the selected example") }
+        .to raise_error(ArgumentError, /"runs the selected example".*found 2/)
+    end
+  end
+
   it "uses the reach-map specifications for reach mutations in Runner" do
     require_relative "../script/self_mutate_engine"
 
@@ -108,8 +126,9 @@ RSpec.describe "Engine and runtime self-mutation" do
     location = { file: "lib/ripr/engine/shard_report.rb" }
     mutant = { location: location, subject: "Ripr::Engine::ShardReport.write" }
     suite = SelfMutateEngine.suite(mutant)
-    expect(suite).to eq([*SelfMutateEngine::SUITES.fetch("shard_report.rb"), "spec/comparison_inputs_spec.rb:116"])
+    expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("shard_report.rb"))
     path, line = suite.last.split(":")
+    expect(path).to eq("spec/comparison_inputs_spec.rb")
     expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
       .to include('it "preserves exact String guidance through a shared shard baseline and merge"')
     expect(SelfMutateEngine.suite({ location: location, subject: "Ripr::Engine::ShardReport.sources_for" }))
