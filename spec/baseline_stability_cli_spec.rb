@@ -166,17 +166,40 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
-  it "fails when no stable test remains" do
+  it "reports each quarantine when no stable test remains" do
     with_project(<<~RUBY) do
-      def test_flaky
-        Sample.adult?(18)
-        seen = File.exist?("marker")
-        File.write("marker", "seen")
+      def refute_repeat(marker)
+        seen = File.exist?(marker)
+        File.write(marker, "seen")
+        yield if seen && block_given?
         refute seen
+      end
+
+      def test_clock_and_random
+        refute_repeat("clock-and-random") do
+          Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          Random.random_number
+          Sample.adult?(18)
+        end
+      end
+
+      def test_fresh_seed
+        refute_repeat("fresh-seed") { Random.new_seed }
+      end
+
+      def test_plain
+        refute_repeat("plain")
       end
     RUBY
       _report, error = command("--baseline-runs", "2", expected: 4)
-      expect(error).to include("SampleTest#test_flaky", "no stable tests remain")
+      diagnostics = error.lines.map(&:chomp).grep(/\A(?:ripr: baseline failed:|quarantined )/)
+      expect(diagnostics).to eq([
+                                  "ripr: baseline failed: no stable tests remain",
+                                  "quarantined SampleTest#test_clock_and_random: outcome changed, mutation reach changed, " \
+                                  "mutation infection changed (observed clock and random calls)",
+                                  "quarantined SampleTest#test_fresh_seed: outcome changed (observed random calls)",
+                                  "quarantined SampleTest#test_plain: outcome changed"
+                                ])
     end
   end
 
