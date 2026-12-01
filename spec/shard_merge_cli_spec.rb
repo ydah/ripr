@@ -203,6 +203,35 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "rejects results after the checkout changes and preserves the last merge" do
+    in_project do |directory|
+      ripr(directory, "shard-plan", "2")
+      parts = (1..2).map do |index|
+        path = ".ripr/part-#{index}"
+        ripr(directory, "--shard", "#{index}/2", "--report-dir", path)
+        File.join(path, "shard.json")
+      end
+      merge = ["merge", *parts, "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/merged"]
+      expect(JSON.parse(ripr(directory, *merge)).dig("summary", "killed")).to be_positive
+      paths = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = paths.map { |path| File.binread(path) }
+
+      File.write(File.join(directory, ".gitignore"), "\n", mode: "a")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard merge requires a clean Git worktree\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
+
+      _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
+                                        "-c", "maintenance.auto=false", "commit", "-qam", "update ignore file", chdir: directory)
+      expect(status).to be_success, error
+      ripr(directory, *merge, expected: 1) do |merge_error|
+        expect(merge_error.lines).to include("ripr: shard plan does not match the merge checkout\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
+    end
+  end
+
   it "keeps the existing snapshot and reports when a shard is missing" do
     in_project do |directory|
       ripr(directory, "shard-plan", "2")
