@@ -170,6 +170,34 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "preserves complete shard inputs when HTML or snapshot output would replace them" do
+    in_project do |directory|
+      ripr(directory, "shard-plan", "2")
+      parts = (1..2).map do |index|
+        path = ".ripr/part-#{index}"
+        ripr(directory, "--shard", "#{index}/2", "--report-dir", path)
+        File.join(path, "shard.json")
+      end
+      originals = parts.to_h { |path| [path, File.binread(File.join(directory, path))] }
+      output = File.join(directory, ".ripr/merged")
+      FileUtils.mkdir_p(output)
+      File.link(File.join(directory, parts.first), File.join(output, "index.html"))
+
+      ripr(directory, "merge", *parts, "--reporter", "html", "--report-dir", ".ripr/merged", expected: 1) do |error|
+        expect(error).to include("shard merge outputs cannot replace their inputs")
+      end
+      originals.each { |path, content| expect(File.binread(File.join(directory, path))).to eq(content) }
+
+      snapshot = ".ripr/snapshot.json"
+      FileUtils.cp(File.join(directory, parts.first), File.join(directory, snapshot))
+      ripr(directory, "merge", snapshot, parts.last, "--reporter", "agent-v2", expected: 1) do |error|
+        expect(error).to include("shard merge outputs cannot replace their inputs")
+      end
+      expect(File.binread(File.join(directory, snapshot))).to eq(originals.fetch(parts.first))
+      originals.each { |path, content| expect(File.binread(File.join(directory, path))).to eq(content) }
+    end
+  end
+
   def assert_mte_matches(directory, left, right)
     reports = [left, right].map do |folder|
       report = JSON.parse(File.binread(File.join(directory, ".ripr", folder, "mutation.json")))
