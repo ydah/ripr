@@ -80,6 +80,32 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  it "tracks application data even when its filename and reader resemble the Bootsnap index" do
+    write("setup.rb", "true\n")
+    reader = Object.new
+    def reader.load_data(file) = file.readpartial(16)
+
+    fingerprint_for = lambda do |contents|
+      write("load-path-cache", contents)
+      context = described_class.new(boot: "setup.rb", rails: false)
+      File.open("load-path-cache", "rb") do |file|
+        context.observe do
+          load File.expand_path("setup.rb")
+          reader.load_data(file)
+        end
+      end
+      context.fingerprint
+    end
+
+    initial = fingerprint_for.call("first\n")
+    expect(initial).to match(/\A[a-f0-9]{64}\z/)
+    expect(fingerprint_for.call("first\n")).to eq(initial)
+
+    changed = fingerprint_for.call("other\n")
+    expect(changed).to match(/\A[a-f0-9]{64}\z/)
+    expect(changed).not_to eq(initial)
+  end
+
   it "tracks directory entries returned to the boot script by glob and bracket queries" do
     Dir.mktmpdir do |external|
       pattern = File.join(external, "*.yml")
@@ -94,6 +120,15 @@ RSpec.describe Ripr::Engine::BootContext do
         expect(fingerprint).not_to eq(initial)
       end
     end
+  end
+
+  it "declines to reuse results after a boot query exceeds the entry limit" do
+    write("state/entry", "true\n")
+    write("setup.rb", "Dir.glob(Array.new(16_384, 'state/entry'))\n")
+    expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+
+    write("setup.rb", "Dir.glob(Array.new(16_385, 'state/entry'))\n")
+    expect(fingerprint).to be_nil
   end
 
   ["|entry| entry", "break true", "break []"].each do |body|
@@ -203,6 +238,19 @@ RSpec.describe Ripr::Engine::BootContext do
     expect(fingerprint).to be_nil
   ensure
     set_trace_func(nil)
+  end
+
+  it "keeps ordinary parser and application calls eligible for boot reuse" do
+    write("setup.rb", <<~RUBY)
+      Prism.parse('true')
+      RubyVM::AbstractSyntaxTree.parse('true')
+      RubyVM::InstructionSequence.compile('true').label
+      Class.new { def enable = true }.new.enable
+    RUBY
+
+    initial = fingerprint
+    expect(initial).to match(/\A[a-f0-9]{64}\z/)
+    expect(fingerprint).to eq(initial)
   end
 
   it "keeps graph-managed methods out of the boot digest until boot executes them" do
