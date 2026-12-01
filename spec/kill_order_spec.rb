@@ -62,6 +62,16 @@ RSpec.describe "historical mutation test ordering" do
         require "minitest/autorun"
         require_relative "../lib/sample"
 
+        Ripr::Integration::Minitest.prepend(Module.new do
+          def run(...)
+            super.tap do |result|
+              result.fetch("tests").each do |id, test|
+                test["duration_ms"] = id.start_with?("FastTest#") ? 1 : 100
+              end
+            end
+          end
+        end)
+
         class FastTest < Minitest::Test
           def test_count
             File.open("mutation-order", "a") { |file| file.puts "fast" } if File.exist?("record-order")
@@ -75,7 +85,6 @@ RSpec.describe "historical mutation test ordering" do
 
         class SlowTest < Minitest::Test
           def test_count
-            sleep 0.1
             File.open("mutation-order", "a") { |file| file.puts "slow" } if File.exist?("record-order")
             assert_equal 10, Sample.count
           end
