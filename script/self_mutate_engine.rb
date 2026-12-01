@@ -31,6 +31,15 @@ module SelfMutateEngine
                             use_shard_baseline validate_shard_baseline].freeze
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
+  PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
+  RESULT_CACHE_PRODUCT_SPECS = {
+    "Ripr::Engine::ResultCache#valid_record?" => focused_spec(
+      "spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"
+    ),
+    "Ripr::Engine::ResultCache#result_for" => focused_spec(
+      "spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"
+    )
+  }.freeze
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
@@ -41,6 +50,9 @@ module SelfMutateEngine
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
                                    "preserves exact String guidance through a shared shard baseline and merge")
+  STRING_OBSERVATION_SPEC = focused_spec(
+    "spec/comparison_inputs_spec.rb", "uses exact String observations for the remaining comparison steps without changing numeric guidance"
+  )
   independent_declarations = focused_spec("spec/reach_selection_cli_spec.rb",
                                           "loads fewer \#{framework} files when a trailing declaration is independent")
   RUNNER_BASELINE_SPECS = {
@@ -203,10 +215,17 @@ module SelfMutateEngine
     end
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
+    return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
+
+    if file == "result_cache.rb" && (product_spec = RESULT_CACHE_PRODUCT_SPECS[subject])
+      return [*SUITES.fetch(file), product_spec]
+    end
 
     if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
       return [*SUITES.fetch(file), STRING_SHARD_SPEC]
     end
+
+    return [*SUITES.fetch(file), STRING_OBSERVATION_SPEC] if subject == "Ripr::Probe#sample_operands"
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
