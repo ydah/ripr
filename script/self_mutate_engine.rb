@@ -175,6 +175,11 @@ module SelfMutateEngine
     end
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))
 
+    if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
+      # shortcut: select the String shard example to bound runtime, update its line when the example moves.
+      return [*SUITES.fetch(file), "spec/comparison_inputs_spec.rb:116"]
+    end
+
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
 
