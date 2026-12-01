@@ -49,7 +49,14 @@ RSpec.describe "Engine and runtime self-mutation" do
     require_relative "../script/self_mutate_engine"
 
     mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner#run_project" }
-    expect(SelfMutateEngine.suite(mutant)).to include("spec/shard_cli_spec.rb", *SelfMutateEngine::SUITES.fetch("runner.rb"))
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite).to include("spec/shard_cli_spec.rb", *SelfMutateEngine::SUITES.fetch("runner.rb"))
+    rails_suite = SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile")
+    expect(rails_suite[0...-1]).to eq(suite)
+    path, line = rails_suite.last.split(":")
+    expect(path).to eq("spec/rails_integration_spec.rb")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
+      .to include('it "restores the same Rails test database and worker identity on repeated baselines"')
   end
 
   it "uses the merge specifications for merged result-cache mutations" do
@@ -159,6 +166,21 @@ RSpec.describe "Engine and runtime self-mutation" do
       absolute = File.join(directory, file)
       config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
 
+      File.write(absolute, <<~RUBY)
+        RSpec.describe "fixture" do
+          it "uses the copied bundle lock" do
+            expect(File.identical?(Bundler.default_lockfile, "Gemfile.lock")).to be(true)
+          end
+        end
+      RUBY
+      expect(SelfMutateEngine.run_specs(directory, [file], **config)).to include("status" => "not_detected", "examples" => 1)
+
+      rails_gemfile = File.join(directory, SelfMutateEngine::RAILS_GEMFILE)
+      FileUtils.mkdir_p(File.dirname(rails_gemfile))
+      File.write(rails_gemfile, 'eval_gemfile "../Gemfile"')
+      ordinary = SelfMutateEngine.run_specs(directory, [file], gemfile: SelfMutateEngine::RAILS_GEMFILE, **config)
+      expect(ordinary).to include("status" => "not_detected", "examples" => 1)
+
       File.write(absolute, 'RSpec.describe("fixture") { it("fails") { expect(1).to eq(2) } }')
       failure = SelfMutateEngine.run_specs(directory, [file], **config)
       expect(failure).to include("status" => "killed", "examples" => 1)
@@ -174,6 +196,22 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(absolute, "sleep 30")
       timeout = SelfMutateEngine.run_specs(directory, [file], **config, timeout_seconds: 0.5)
       expect(timeout).to include("status" => "timeout")
+    end
+  end
+
+  it "requires the Rails example to pass when it selects it alongside other specs" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-rails-spec") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      File.write(File.join(directory, "spec/ordinary_spec.rb"), 'RSpec.describe("ordinary") { it("passes") {} }')
+      File.write(File.join(directory, "spec/rails_integration_spec.rb"), "")
+
+      config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
+      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC]
+      result = SelfMutateEngine.run_specs(directory, tests, **config)
+
+      expect(result).to include("status" => "error", "error" => include("Rails baseline example"))
     end
   end
 end
