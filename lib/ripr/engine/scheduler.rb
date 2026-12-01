@@ -12,7 +12,8 @@ module Ripr
       ProductTrial = Data.define(:mutant, :products)
       private_constant :Trial, :ProductTrial
 
-      def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil, sources: {})
+      def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
+                     sources: {}, priority_test_ids: {})
         @config = config
         @baseline = baseline
         @table = table
@@ -24,6 +25,7 @@ module Ripr
         @static_run = static_run
         @profile = profile
         @sources = sources
+        @priority_test_ids = priority_test_ids
       end
 
       def call(selected, adapter, &progress)
@@ -88,7 +90,12 @@ module Ripr
             ids = @baseline.fetch("tests").keys if ids.empty?
             killer = @cache.previous_killer(data, ids, tests)
             ids = ids.sort_by { |id| test_order[id] }
-            ids.unshift(ids.delete(killer)) if killer && killer != ids.first
+            if killer
+              ids.unshift(ids.delete(killer)) unless killer == ids.first
+            elsif !@priority_test_ids.empty? && !mutant.static && !unknown_reach && !verify
+              prioritized, remaining = ids.partition { |id| @priority_test_ids.key?(id) }
+              ids = prioritized + remaining
+            end
             ready << data.merge("test_ids" => ids, "verification_status" => verify ? status : nil)
             nil
           end
