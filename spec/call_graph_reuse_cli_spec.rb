@@ -51,6 +51,13 @@ RSpec.describe "call-graph reuse" do
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
       reused = snapshot.fetch("mutants").values.select { |record| record["reused"] }
       expect(reused.map { |record| record.fetch("subject") }).to eq(["Sample.independent"])
+
+      File.write(File.join(directory, "test/input.txt"), "new auxiliary input\n")
+      output, error, status = Open3.capture3(*command, chdir: directory)
+      expect(status).to be_success, error
+      report = JSON.parse(output)
+      expect(report.dig("run", "metrics")).to include("reused" => 0, "baseline_tests_run" => 2)
+      expect(report.fetch("summary")).to include("killed" => 2, "not_infected" => 1, "error" => 0)
     end
   end
 end
