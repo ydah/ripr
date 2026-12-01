@@ -123,7 +123,7 @@ RSpec.describe Ripr::Engine::ShardMerge do
                [first.merge("location" => first.fetch("location").merge("file" => "../unplanned.rb"))],
                [first.merge("location" => first.fetch("location").merge("line" => 3))],
                [first.merge("covering_tests" => [test.merge("id" => "other")])], [first.merge("observed" => [[5, 4]])],
-               [first.merge("status" => "not_revealed")]]
+               [first.merge("status" => "not_revealed")], [first.merge("literal_product" => {})]]
 
     Dir.mktmpdir do |directory|
       records.each do |results|
