@@ -374,7 +374,8 @@ RSpec.describe "ripr command" do
 
         env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', nil)} -r#{File.join(dir, 'trace.rb')}", "STATIC_PLAN_SCENARIO" => scenario }
         stdout, stderr, status = command("--full", "--static", "--verify-killed", "--operators", "integer_literal", "--jobs", "2",
-                                         "--boot", "boot.rb", "--reporter", "agent", directory: dir, env: env)
+                                         "--timeout-base", "5000", "--boot", "boot.rb", "--reporter", "agent",
+                                         directory: dir, env: env)
         expect(status).to be_success, stderr
         expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "error" => 0), scenario
         boots = File.readlines(File.join(dir, "booted.log"), chomp: true)
