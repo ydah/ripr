@@ -22,6 +22,16 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(SelfMutateEngine.suite(mutant)).to include("spec/cache_cli_spec.rb", "spec/profile_spec.rb")
   end
 
+  it "runs the skipped-site CLI cases when Runner plans or collects skipped mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/runner.rb" }
+    %w[plan collect_skipped_mutants].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::Runner##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to eq([*SelfMutateEngine::SUITES.fetch("runner.rb"), "spec/dynamic_body_cli_spec.rb"])
+    end
+  end
+
   it "uses baseline feature specifications when Runner prepares a baseline" do
     require_relative "../script/self_mutate_engine"
 
