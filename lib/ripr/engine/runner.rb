@@ -353,7 +353,8 @@ module Ripr
         static_run = StaticRun.new(worker_config, @paths, boot_ms: boot_ms, &method(:static_plan))
         scheduler = Scheduler.new(worker_config, @baseline, @table, @cache, targets: method(:method_targets), warnings: @warnings,
                                                                             metrics: @metrics, rails: @rails,
-                                                                            static_run: static_run, profile: @profile)
+                                                                            static_run: static_run, profile: @profile,
+                                                                            priority_test_ids: diff_test_priorities)
         if @sharding
           return write_shard_plan(selected, scheduler.shard_costs(selected), @shard_boot) unless @sharding.document
 
@@ -369,6 +370,15 @@ module Ripr
           @cache.write(results, @baseline, @metrics)
         end
         results
+      end
+
+      def diff_test_priorities
+        return {}.freeze if @changed_source_lines.empty?
+
+        # shortcut: match declaration starts, use declaration ranges if body-only edits need priority.
+        @baseline.fetch("tests").each_with_object({}) do |(id, test), priorities|
+          priorities[id] = true if @changed_source_lines[test.fetch("file")]&.include?(test.fetch("line"))
+        end.freeze
       end
 
       def empty_baseline
