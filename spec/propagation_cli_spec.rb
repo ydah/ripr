@@ -205,6 +205,58 @@ RSpec.describe "method-exit mutation diagnosis" do
     end
   end
 
+  it "uses complete passing replays to diagnose survivors" do
+    Dir.mktmpdir("ripr-replay-diagnosis") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.original_replay(value) = value >= 18
+          def self.mutant_replay(value) = value >= 18
+          def self.covered(value) = value >= 18
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_original_replay
+            refute_nil(Sample.original_replay(18))
+            refute_equal(3, record_attempt("original"))
+          end
+
+          def test_mutant_replay
+            refute_nil(Sample.mutant_replay(18))
+            refute_equal(5, record_attempt("mutant"))
+          end
+
+          def test_cover_infected = refute_nil(Sample.covered(18))
+          def test_cover_uninfected = assert(Sample.covered(19))
+
+          private
+
+          def record_attempt(path)
+            File.open(path, "a") { |file| file.puts("attempt") }
+            File.readlines(path).length
+          end
+        end
+      RUBY
+
+      executable = File.expand_path("../exe/ripr", __dir__)
+      arguments = %w[--full --jobs 1 --operators comparison --profile --reporter agent-v2]
+      output, error, status = Open3.capture3(RbConfig.ruby, executable, *arguments, chdir: directory)
+
+      expect(status.exitstatus).to eq(0), error
+      gaps = JSON.parse(output).fetch("gaps").to_h { |gap| [gap.fetch("subject"), gap] }
+      expect(gaps.transform_values { |gap| gap.fetch("stage") }).to eq(
+        "Sample.original_replay" => "not_detected", "Sample.mutant_replay" => "not_detected",
+        "Sample.covered" => "not_revealed"
+      )
+      profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
+      expect(profile.fetch("diagnosis")).to include("attempted" => 7, "tests_run" => 10)
+    end
+  end
+
   it "keeps an earlier complete test when a later test exceeds the call budget" do
     Dir.mktmpdir("ripr-bounded-exits") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
