@@ -276,6 +276,49 @@ if ENV["RIPR_TEST_RAILS"]
       expect(original_database).to be(false)
     end
 
+    it "selects Rails tests with a matching reach map and falls back when SQLite inputs change" do
+      counts, reports, diagnostic = run_fixture(<<~RUBY)
+        require "json"
+        require "open3"
+        require "rbconfig"
+        require "sqlite3"
+
+        File.write(".gitignore", "/tmp/\\n/log/\\n/.ripr/\\n/test.sqlite3*\\n")
+        SQLite3::Database.new("test.sqlite3") { |database| database.execute("PRAGMA user_version = 1") }
+        test = "test/widget_test.rb"
+        File.write(test, File.read(test).sub(/\\nend\\n\\z/, "\\n  def test_unrelated = assert_equal 0, Widget.new(stock: 0).stock\\nend\\n"))
+        system("git", "init", "-q", exception: true)
+        system("git", "-c", "maintenance.auto=false", "add", ".", exception: true)
+        system("git", "-c", "maintenance.auto=false", "-c", "user.name=Ripr Test", "-c", "user.email=test@example.test",
+               "commit", "-qm", "fixture", exception: true)
+
+        command = ->(*args) do
+          output, error, status = Open3.capture3(RbConfig.ruby, #{executable.dump},
+                                                *args, "--rails", "--operators", "comparison", "--jobs", "1")
+          raise error unless status.success?
+
+          [output, error]
+        end
+        command.call("reach-map")
+        map = JSON.parse(File.read(".ripr/reach-map.json"))
+        source = "app/models/widget.rb"
+        File.write(source, File.read(source).sub("stock >= MINIMUM_STOCK", "stock >= 1"))
+
+        args = ["--since", "HEAD", "--reach-map", ".ripr/reach-map.json", "--reporter", "agent"]
+        selected, = command.call(*args)
+
+        SQLite3::Database.new("test.sqlite3") { |database| database.execute("CREATE TABLE seed_marker (id integer)") }
+        fallback, diagnostic = command.call(*args)
+        puts JSON.generate([map.fetch("tests").size, [selected, fallback].map { |report| JSON.parse(report) }, diagnostic])
+      RUBY
+
+      expect(counts).to eq(2)
+      expect(reports.map { |report| report.dig("run", "metrics", "baseline_tests_run") }).to eq([1, 2])
+      expect(reports.first.dig("run", "metrics", "baseline_reach_map")).to be(true)
+      expect(reports.map { |report| report.dig("summary", "killed") }).to eq([1, 1])
+      expect(diagnostic).to include("reach-map fallback: Rails database inputs changed or are unknown")
+    end
+
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
       it "clones disconnected PostgreSQL snapshots and falls back to the same captured data" do
         results = run_fixture(<<~'RUBY', url: postgresql_url)
