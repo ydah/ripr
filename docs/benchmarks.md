@@ -36,6 +36,52 @@ On the same host and Ruby version, five alternating pairs on Fizzy ran 27 baseli
 
 Use the Fizzy setup above with `--rails --full --profile --jobs 4 --timeout-base 10000 --operators comparison,condition_negation,return_nil`. Target `app/models/assignment.rb` and `app/models/card/{assignable,taggable,closeable}.rb`. For the control, preload a Ruby file defining `def Process.warmup; end` via `RUBYOPT=-r/path/to/file.rb`.
 
+### Rails pull request with a recorded reach map
+
+Five alternating pairs on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, measured the SQLite suite at the merge commit of Fizzy's time window parser refactor. The timings cover the whole command after database setup and reach-map recording. [Fizzy PR #2135](https://github.com/basecamp/fizzy/pull/2135) · [Measured ripr revision](https://github.com/ydah/ripr/commit/62ddacea039e5c26d7eae92c01f6ba7a2c685b15)
+
+| Command | Tests run | Median wall time (observed range), seconds |
+| --- | ---: | ---: |
+| `bin/rails test` | 831 | 4.96 (4.90 to 6.08) |
+| `ripr --since … --reach-map …` | 56 | 4.53 (4.45 to 5.75) |
+
+Ripr ran in less time in four of the five pairs. The ranges overlap. A separate full ripr baseline ran 831 tests and produced the same mutation report as every reach-map run. All 13 variants were killed, with zero errors or timeouts.
+
+To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
+
+```bash
+base=95c82a234b1e927e590c3934b9513dde76e63ed8
+head=01a5d194ba3fe7a20f8bf4da0358fd493aa4d481
+target=app/models/time_window_parser.rb
+map=$(mktemp)
+app_gemfile="$PWD/Gemfile"
+flags=(--rails --framework minitest --jobs 12 --timeout-base 240000
+  --tests 'test/*_test.rb'
+  --tests 'test/{channels,controllers,helpers,jobs,lib,mailers,models}/**/*_test.rb')
+export RAILS_ENV=test DATABASE_ADAPTER=sqlite LC_ALL=C CI_PROGRESS_BAR=0
+
+git switch --detach "$base"
+BUNDLE_GEMFILE="$app_gemfile" bin/rails db:prepare
+```
+
+Save the two `storage/test*.sqlite3` files from this setup. Before recording and before each timed command, remove the existing test database files and sidecars in `storage/test*.sqlite3*`, restore the two copies, and empty `tmp/storage/files`. Move `.ripr/` out of the clone between runs so each command starts without a result cache.
+
+```bash
+bundle exec ripr reach-map "${flags[@]}" "$target"
+cp .ripr/reach-map.json "$map"
+git switch --detach "$head"
+```
+
+Keep Rails parallelism at its upstream default. Alternate these two commands five times.
+
+```bash
+BUNDLE_GEMFILE="$app_gemfile" bin/rails test
+bundle exec ripr "${flags[@]}" --since "$base" --reach-map "$map" \
+  --profile --reporter agent-v2 --reporter json "$target"
+```
+
+For the full ripr control, omit `--reach-map "$map"`.
+
 ### Cross-tool verdicts
 
 With ripr at `e065271` and [Mutineer 1.8.2](https://github.com/davidteren/mutineer/tree/354c77deb972b2d6e663b5218e0a20b41217f69a), both tools killed all 52 comparison variants with identical source edits across the four pinned workloads. The handwritten oracle added eight executed pairs with matching verdicts, including six survivors, and one edit reached by neither tool.
