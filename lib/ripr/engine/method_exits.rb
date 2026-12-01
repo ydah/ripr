@@ -37,7 +37,7 @@ module Ripr
       UNBIND = Method.instance_method(:unbind)
       PUBLIC_METHOD = Module.instance_method(:public_method_defined?)
 
-      Subject = Struct.new(:target, :calls, :call_count, :iseq, :stopped)
+      Subject = Struct.new(:target, :calls, :call_count, :iseq, :stopped, :stopped_tests)
       Frame = Struct.new(:subject, :test, :calls, :index, :ambient_exception, :raised)
       Raised = Struct.new(:exception, :exits)
       private_constant :Subject, :Frame, :Raised
@@ -110,7 +110,8 @@ module Ripr
           next unless calls && second[subject]
 
           retained = calls.select do |test, observations|
-            !observations.empty? && observations == second[subject][test] && observations.all? { |exit| exit && exit != AMBIGUOUS_EXIT }
+            observations == second[subject][test] && observations.all? &&
+              observations.any? { |exit| exit != AMBIGUOUS_EXIT && exit != TRUNCATED_EXIT }
           end
           stable[subject] = retained.freeze unless retained.empty?
         end.freeze
@@ -136,7 +137,7 @@ module Ripr
           shared_calls.times do |index|
             a = before[index]
             b = after[index]
-            if a && b && (b != AMBIGUOUS_EXIT || a.first == "return")
+            if a && b && a != AMBIGUOUS_EXIT && (b != AMBIGUOUS_EXIT || a.first == "return")
               return revealed(test, index, a, b) if a != b
             else
               comparable = false
@@ -198,7 +199,13 @@ module Ripr
           next unless event.method_id == name && Value::IDENTITY.bind_call(event.defined_class, owner)
 
           @mutex.synchronize do
-            next if subject.stopped
+            next if subject.stopped || !subject.calls
+
+            if subject.stopped_tests&.key?(R.current_test)
+              frames = @frames[Fiber.current]
+              invalidate(subject) if frames&.any? { |frame| Value::IDENTITY.bind_call(frame.subject, subject) }
+              next
+            end
 
             if event.event == :call
               enter(subject)
@@ -246,7 +253,7 @@ module Ripr
 
         calls = (subject.calls[test] ||= [])
         if calls.size >= MAX_CALLS_PER_TEST
-          invalidate(subject, test)
+          invalidate(subject, test, per_test: true)
           return
         end
 
@@ -278,9 +285,13 @@ module Ripr
         end
       end
 
-      def invalidate(subject, test = nil)
+      def invalidate(subject, test = nil, per_test: false)
         subject.calls = nil unless test
-        subject.stopped = true if test
+        if per_test
+          (subject.stopped_tests ||= {})[test] = true
+        elsif test
+          subject.stopped = true
+        end
         @frames.delete_if do |_fiber, frames|
           frames.reject! do |frame|
             next false unless Value::IDENTITY.bind_call(frame.subject, subject)
@@ -292,7 +303,7 @@ module Ripr
         end
         prefix = subject.calls&.fetch(test, nil)
         prefix << TRUNCATED_EXIT if prefix && !prefix.empty?
-        subject.calls = nil if subject.calls && subject.calls.empty?
+        subject.calls = nil if !per_test && subject.calls&.empty?
       end
 
       def observe_exception(event)
