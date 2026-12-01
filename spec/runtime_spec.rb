@@ -480,6 +480,27 @@ RSpec.describe "mutation runtime" do
     expect(Ripr::R.ret(site, 12)).to be_nil
   end
 
+  it "restores an outer return observer after an exception and clears it on reset" do
+    outer = []
+    inner = []
+
+    Ripr::R.with_return_observer(->(source, value) { outer << [source, value] }) do
+      expect do
+        Ripr::R.with_return_observer(->(source, value) { inner << [source, value] }) do
+          Ripr::R.ret(site, :inner)
+          raise "inner observation failed"
+        end
+      end.to raise_error(RuntimeError, "inner observation failed")
+
+      Ripr::R.ret(site, :outer)
+      Ripr::R.reset
+      Ripr::R.ret(site, :after_reset)
+    end
+
+    expect(inner).to eq([[site, :inner]])
+    expect(outer).to eq([[site, :outer]])
+  end
+
   it "switches literals and conditions and marks always-mode variants infected" do
     start_probe
     Ripr::R.lit(site, 18, 19)
