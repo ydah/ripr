@@ -267,6 +267,17 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "declines to publish a plan when test loading reads opaque file metadata" do
+    with_project do |directory|
+      File.open(File.join(directory, "test/subject_test.rb"), "a") { |file| file.puts("File.stat(__FILE__)") }
+      commit(directory)
+
+      _, error = command(directory, "shard-plan", "2", exit_code: 1)
+      expect(error).to include("shard plan cannot verify boot or test loading")
+      expect(File.exist?(File.join(directory, ".ripr/shard-plan.json"))).to be(false)
+    end
+  end
+
   it "leaves reserved outputs and existing non-plan files intact" do
     with_project do |directory|
       source = File.join(directory, "lib/subject.rb")
