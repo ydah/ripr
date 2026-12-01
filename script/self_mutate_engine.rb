@@ -54,10 +54,12 @@ module SelfMutateEngine
   module_function
 
   def run(root, jobs:, timeout_seconds:, only:, shard: nil)
-    selected = ENV.fetch("BUNDLE_GEMFILE", nil)
-    gemfile = selected && File.expand_path(selected) == File.expand_path(RAILS_GEMFILE, root) ? RAILS_GEMFILE : "Gemfile"
+    selected = ENV.fetch("BUNDLE_GEMFILE", "")
+    selected_path = File.expand_path(selected) unless selected.empty?
+    gemfile = selected_path == File.expand_path(RAILS_GEMFILE, root) ? RAILS_GEMFILE : "Gemfile"
     configured_path = Bundler.settings[:path]
-    bundle_path = File.expand_path(configured_path, File.dirname(File.join(root, gemfile))) if configured_path
+    bundle_root = selected_path ? File.dirname(selected_path) : root
+    bundle_path = File.expand_path(configured_path, bundle_root) if configured_path
     bundle = { gemfile: gemfile, bundle_path: bundle_path }
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     Dir.mktmpdir("ripr-self-mutate") do |workspace|
