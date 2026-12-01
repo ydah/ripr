@@ -102,6 +102,20 @@ RSpec.describe "Engine and runtime self-mutation" do
       .to include('it "restores the same Rails test database and worker identity on repeated baselines"')
   end
 
+  it "adds the String shard guidance example only for shard-report writing mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/shard_report.rb" }
+    mutant = { location: location, subject: "Ripr::Engine::ShardReport.write" }
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite).to eq([*SelfMutateEngine::SUITES.fetch("shard_report.rb"), "spec/comparison_inputs_spec.rb:116"])
+    path, line = suite.last.split(":")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
+      .to include('it "preserves exact String guidance through a shared shard baseline and merge"')
+    expect(SelfMutateEngine.suite({ location: location, subject: "Ripr::Engine::ShardReport.sources_for" }))
+      .to eq(SelfMutateEngine::SUITES.fetch("shard_report.rb"))
+  end
+
   it "uses the merge specifications for merged result-cache mutations" do
     require_relative "../script/self_mutate_engine"
 
