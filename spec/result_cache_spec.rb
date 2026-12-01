@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "bundler"
+require "fileutils"
 require "tmpdir"
 require "prism"
 require "ripr/config"
@@ -25,11 +27,12 @@ RSpec.describe Ripr::Engine::ResultCache do
     end
   end
 
-  def cache(overrides = {}, method_hashes: { mutant.fetch("full_id") => mutant.fetch("method_hash") })
+  def cache(overrides = {}, method_hashes: { mutant.fetch("full_id") => mutant.fetch("method_hash") },
+            framework: "minitest", environment_hash: nil)
     config = Ripr::Config.load(overrides)
     described_class.new(config, sources: { "sample.rb" => "def adult?(age); age >= 18; end" },
-                                test_files: [test.fetch("file")], framework: "minitest", method_hashes: method_hashes,
-                                test_ids: [test.fetch("id")], probe_sites: [site])
+                                test_files: [test.fetch("file")], framework: framework, method_hashes: method_hashes,
+                                test_ids: [test.fetch("id")], probe_sites: [site], environment_hash: environment_hash)
   end
 
   def edit_snapshot
@@ -37,6 +40,83 @@ RSpec.describe Ripr::Engine::ResultCache do
     data = snapshot.read
     yield data
     snapshot.write(data)
+  end
+
+  def expect_option_file_to_invalidate_result(path)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, "original\n")
+    cache(framework: "rspec").write([result], baseline, {})
+    expect(cache(framework: "rspec").result_for(mutant)).to include("reused" => true)
+
+    File.write(path, "changed\n")
+    expect(cache(framework: "rspec").result_for(mutant)).to be_nil, "expected a change to #{path} to invalidate the result"
+  end
+
+  it "invalidates RSpec results after project or user option files change" do
+    user_dir = File.expand_path("user")
+    config_dir = File.expand_path("xdg")
+    allow(Dir).to receive(:home).and_return(user_dir)
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with("XDG_CONFIG_HOME", anything).and_return(config_dir)
+
+    [".rspec", ".rspec-local", "Gemfile.lock", File.join(user_dir, ".rspec"), File.join(config_dir, "rspec", "options")].each do |path|
+      expect_option_file_to_invalidate_result(path)
+    end
+  end
+
+  it "invalidates RSpec results after options in the default configuration directory change" do
+    config_dir = File.expand_path("user/.config")
+    allow(ENV).to receive(:fetch).and_call_original
+    allow(ENV).to receive(:fetch).with("XDG_CONFIG_HOME", anything) { |_key, default| default }
+    allow(File).to receive(:expand_path).and_call_original
+    allow(File).to receive(:expand_path).with("~/.config").and_return(config_dir)
+
+    expect_option_file_to_invalidate_result(File.join(config_dir, "rspec", "options"))
+  end
+
+  { "RIPR_LOADER" => "require", "SPEC_OPTS" => "--tag smoke" }.each do |name, value|
+    it "invalidates results after #{name} changes" do
+      allow(ENV).to receive(:fetch).and_call_original
+      allow(ENV).to receive(:fetch).with(name, nil).and_return(nil)
+      cache.write([result], baseline, {})
+      expect(cache.result_for(mutant)).to include("reused" => true)
+
+      allow(ENV).to receive(:fetch).with(name, nil).and_return(value)
+      expect(cache.result_for(mutant)).to be_nil
+    end
+  end
+
+  it "allows reuse when Bundler is loaded without an active project bundle" do
+    allow(ENV).to receive(:[]).and_call_original
+    allow(ENV).to receive(:[]).with("BUNDLE_GEMFILE").and_return(nil)
+    allow(Bundler).to receive(:default_lockfile).and_raise(Bundler::GemfileNotFound)
+
+    cache.write([result], baseline, {})
+    expect(cache.result_for(mutant)).to include("reused" => true)
+  end
+
+  it "keeps the prior snapshot intact when repeating the baseline" do
+    cache.write([result], baseline, {})
+    prior = Ripr::Snapshot.new.read
+    expect(cache.result_for(mutant)).to include("reused" => true)
+
+    repeated = cache({ baseline_runs: 2 })
+    expect(repeated.result_for(mutant)).to be_nil
+    repeated.write([result], baseline, { "baseline_tests_run" => 2 })
+    expect(Ripr::Snapshot.new.read).to eq(prior)
+  end
+
+  it "rejects merged results after a loaded input changes" do
+    input = File.expand_path("boot-support.rb")
+    File.write(input, "original\n")
+    cache.write([result], baseline, {})
+    edit_snapshot do |snapshot|
+      snapshot["shard_inputs"] = { "environment" => "current", "files" => { input => Digest::SHA256.file(input).hexdigest } }
+    end
+    expect(cache(environment_hash: "current").result_for(mutant)).to include("reused" => true)
+
+    File.write(input, "changed\n")
+    expect(cache(environment_hash: "current").result_for(mutant)).to be_nil
   end
 
   it "keeps valid results from a previous partial run and writes covering test fingerprints" do
