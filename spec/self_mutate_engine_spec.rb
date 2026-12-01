@@ -169,7 +169,7 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(absolute, <<~RUBY)
         RSpec.describe "fixture" do
           it "uses the copied bundle lock" do
-            expect(Bundler.default_lockfile.to_s).to eq(File.expand_path("Gemfile.lock"))
+            expect(File.identical?(Bundler.default_lockfile, "Gemfile.lock")).to be(true)
           end
         end
       RUBY
