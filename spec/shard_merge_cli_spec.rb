@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "fileutils"
 require "json"
 require "open3"
@@ -114,6 +115,65 @@ RSpec.describe "ripr merge" do
         expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
       end
       expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
+    end
+  end
+
+  it "accepts a valid empty diff and rejects malformed merge metadata before publishing" do
+    in_project do |directory|
+      plan_path = File.join(directory, ".ripr/shard-plan.json")
+      parts = %w[.ripr/part-1/shard.json .ripr/part-2/shard.json]
+      report = File.join(directory, ".ripr/merged/mutation.json")
+      snapshot = File.join(directory, ".ripr/snapshot.json")
+      comparison = %w[--operators comparison]
+      merge = ["merge", *parts, "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/merged", *comparison]
+      produce = lambda do |*selection|
+        ripr(directory, "shard-plan", "2", *comparison, *selection)
+        parts.each_with_index do |part, index|
+          ripr(directory, "--shard", "#{index + 1}/2", "--report-dir", File.dirname(part), *comparison, *selection)
+        end
+        File.binread(plan_path)
+      end
+
+      empty = produce.call("--since", "HEAD")
+      File.write(snapshot, "snapshot sentinel")
+      merged = JSON.parse(ripr(directory, *merge))
+      expect(merged.fetch("run")).to include("since" => "HEAD", "framework" => nil)
+      expect(merged.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+      expect(merged.fetch("summary")).to include("killed" => 0, "survived" => 0)
+      expect(File.binread(snapshot)).to eq("snapshot sentinel")
+
+      reject = lambda do |plan, message|
+        prior = [report, snapshot].map { |path| File.binread(path) }
+        bytes = JSON.generate(plan)
+        File.binwrite(plan_path, bytes)
+        digest = Digest::SHA256.hexdigest(bytes)
+        parts.each do |part|
+          path = File.join(directory, part)
+          fragment = JSON.parse(File.binread(path))
+          File.binwrite(path, JSON.generate(fragment.merge("plan_digest" => digest)))
+        end
+        ripr(directory, *merge, expected: 1) { |error| expect(error.lines).to include("ripr: #{message}\n") }
+        expect([report, snapshot].map { |path| File.binread(path) }).to eq(prior)
+      end
+
+      [[%w[report run metrics baseline_tests_run], -1], [%w[report run framework], ""],
+       [%w[report run since], 42], [%w[report static], -1]].each do |keys, value|
+        plan = JSON.parse(empty)
+        plan.dig(*keys[0...-1])[keys.last] = value
+        reject.call(plan, "invalid shard report context")
+      end
+      missing_cache = JSON.parse(empty)
+      missing_cache.delete("cache")
+      reject.call(missing_cache, "invalid shard report context (KeyError)")
+
+      mixed = JSON.parse(produce.call)
+      merged = JSON.parse(ripr(directory, *merge))
+      expect(merged.dig("run", "framework")).to eq("minitest")
+      cache = mixed.fetch("cache")
+      invalid_hashes = cache.fetch("test_hashes").merge("test/missing_test.rb" => "invalid digest")
+      [nil, cache.merge("env_hash" => "invalid digest"), cache.merge("test_hashes" => invalid_hashes)].each do |invalid|
+        reject.call(mixed.merge("cache" => invalid), "invalid shard cache context")
+      end
     end
   end
 
