@@ -226,6 +226,16 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(observations).to eq("Sample#delegate" => expected, "Sample#fail_with" => expected)
   end
 
+  it "discards observed exits when their method is removed during the run" do
+    instance = subject_class.new
+    _, observations = described_class.observe("Sample#compute" => instance.method(:compute)) do
+      as_test("first") { instance.compute(false) }
+      subject_class.remove_method(:compute)
+    end
+
+    expect(observations).to eq("Sample#compute" => nil)
+  end
+
   it "keeps nil exits without proof of normal return or exception unwind ambiguous" do
     instance = subject_class.new
     targets = { "nil" => instance.method(:compute), "ensure" => instance.method(:suppress), "throw" => instance.method(:nonlocal) }
@@ -288,6 +298,21 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(described_class.stable(observations, observations)).to be_empty
     _, unowned = described_class.observe("Sample#compute" => method) { instance.compute(true) }
     expect(unowned).to eq("Sample#compute" => nil)
+  end
+
+  it "keeps method exit evidence within the serialized byte limit" do
+    instance = subject_class.new
+    strings = ["a" * 1_024, "b" * 1_024, "c" * 1_024, "d" * 942].map { |string| string.encode(Encoding::US_ASCII) }
+    fits = [*strings, 10]
+    exceeds = [*strings, 100]
+    expect(JSON.generate(Ripr::Value.snapshot(fits)).bytesize).to eq(8_192)
+    expect(JSON.generate(Ripr::Value.snapshot(exceeds)).bytesize).to eq(8_193)
+
+    _, observations = described_class.observe("Sample#compute" => instance.method(:compute)) do
+      as_test("example") { [fits, exceeds].each { |value| instance.compute(value) } }
+    end
+
+    expect(observations).to eq("Sample#compute" => { "example" => [returned(fits), nil] })
   end
 
   it "compares repeatable original observations with calls in the mutant's test subset" do
