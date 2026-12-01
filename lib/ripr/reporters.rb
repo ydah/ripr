@@ -34,6 +34,7 @@ module Ripr
     def self.agent(results, run, summary = Core::Classifier.summary(results), config: nil, triage: nil)
       gaps = (triage ? triage.gaps : results).filter_map do |mutant|
         status = mutant.fetch("status")
+        status = "not_detected" if !triage && status == "not_propagated" && mutant.key?("literal_product")
         diagnosed = Core::Classifier::PROPAGATION.include?(status)
         kind = diagnosed && !triage ? "not_detected" : status
         next unless ACTIONS.key?(kind)
@@ -41,7 +42,11 @@ module Ripr
         id = mutant.fetch("id")
         equivalence = equivalence_hint(mutant) if triage
         condition = branch_condition(mutant) if triage
-        hint = condition ? branch_hint(condition) : equivalence || HINTS.fetch(status)
+        hint = if triage && mutant.key?("literal_product")
+                 "Try inputs that change the parent expression's value."
+               else
+                 condition ? branch_hint(condition) : equivalence || HINTS.fetch(status)
+               end
         observed = mutant.fetch("observed", [])
         hint += " Observed operands: #{JSON.generate(observed)}." if status == "not_infected" && !observed.empty?
         suggestion = triage ? input_suggestion(mutant) : Core::InputSuggestions.for(mutant)
@@ -237,6 +242,7 @@ module Ripr
 
     def self.equivalence_hint(mutant)
       return unless mutant.fetch("status") == "not_propagated"
+      return if mutant.key?("literal_product")
 
       count = mutant.fetch("covering_tests", []).uniq { |test| test.fetch("id") }.size
       return if count < 3

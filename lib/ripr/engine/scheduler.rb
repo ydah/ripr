@@ -3,14 +3,16 @@
 require_relative "child"
 require_relative "implicit_returns"
 require_relative "method_exits"
+require_relative "../literal_products"
 
 module Ripr
   module Engine
     class Scheduler
       Trial = Data.define(:mutant, :targets, :return_sites)
-      private_constant :Trial
+      ProductTrial = Data.define(:mutant, :products)
+      private_constant :Trial, :ProductTrial
 
-      def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil)
+      def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil, sources: {})
         @config = config
         @baseline = baseline
         @table = table
@@ -21,6 +23,7 @@ module Ripr
         @rails = rails
         @static_run = static_run
         @profile = profile
+        @sources = sources
       end
 
       def call(selected, adapter, &progress)
@@ -185,7 +188,7 @@ module Ripr
           return_sites = baseline.fetch("implicit_returns").key?(site) ? [site] : []
           Trial.new(mutant, method_targets, return_sites) unless method_targets.empty? && return_sites.empty?
         end
-        observe_trials(trials, adapter, original: false).each_with_object({}) do |(trial, outcome), diagnoses|
+        diagnoses = observe_trials(trials, adapter, original: false).each_with_object({}) do |(trial, outcome), diagnoses|
           mutant = trial.mutant
           ids = mutant.fetch("test_ids")
           baseline = originals.fetch(ids)
@@ -198,6 +201,59 @@ module Ripr
           end
           diagnoses[mutant.fetch("full_id")] = diagnosis if diagnosis
         end
+        undecided = survivors.reject { |mutant| diagnoses.key?(mutant.fetch("full_id")) }
+        diagnoses.merge(diagnose_products(undecided, adapter))
+      end
+
+      def diagnose_products(survivors, adapter)
+        return {} unless @config[:samples]
+
+        products = LiteralProducts.targets(survivors, @sources, table: @table, arid_callees: @config[:arid_callees])
+        products.reject! { |_id, target| @baseline.fetch("probe").fetch("load_reached").include?(target.parent) }
+        jobs = survivors.select { |mutant| products.key?(mutant.fetch("full_id")) }
+        trials = jobs.group_by { |mutant| mutant.fetch("test_ids") }.values.map do |group|
+          ProductTrial.new(group.first, group.map { |mutant| products.fetch(mutant.fetch("full_id")) }.uniq(&:site))
+        end
+        first = observe_trials(trials, adapter, original: true, products: true).to_h
+        repeated = trials.select do |trial|
+          outcome = first.fetch(trial)
+          outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
+        end
+        originals = observe_trials(repeated, adapter, original: true, products: true).each_with_object({}) do |(trial, outcome), stable|
+          before = first.fetch(trial)
+          order = before.fetch("tests").keys
+          next unless outcome["success"] && outcome.fetch("tests").keys == order
+
+          proofs = before.fetch("literal_products").select { |site, proof| outcome.fetch("literal_products")[site] == proof }
+          stable[trial.mutant.fetch("test_ids")] = { "proofs" => proofs, "order" => order }
+        end
+        active = jobs.filter_map do |mutant|
+          target = products.fetch(mutant.fetch("full_id"))
+          ProductTrial.new(mutant, [target]) if originals.dig(mutant.fetch("test_ids"), "proofs", target.site)
+        end
+        observe_trials(active, adapter, original: false, products: true).each_with_object({}) do |(trial, outcome), diagnoses|
+          baseline = originals.fetch(trial.mutant.fetch("test_ids"))
+          next unless outcome["success"] && outcome.fetch("tests").keys == baseline.fetch("order")
+
+          site = trial.products.first.site
+          proof = baseline.fetch("proofs").fetch(site)
+          next unless outcome.fetch("literal_products")[site] == proof
+
+          diagnoses[trial.mutant.fetch("full_id")] = { "status" => "not_propagated", "literal_product" => proof }
+        end
+      end
+
+      def execute_product(trial, slot, adapter, original:)
+        mutant = trial.mutant
+        tests = mutant.fetch("test_ids")
+        run = lambda do
+          R.activate(mutant.fetch("site"), @table.fetch(mutant.fetch("site")).index(mutant.fetch("id")) + 1) unless original
+          result, proof = LiteralProducts.observe(trial.products, tests, active: original ? nil : mutant) do
+            adapter.run(tests, fail_fast: true)
+          end
+          result.merge("literal_products" => proof)
+        end
+        @rails ? @rails.with_worker(slot, fresh_boot: false, &run) : run.call
       end
 
       def stable_exits(jobs, targets, adapter)
@@ -221,13 +277,17 @@ module Ripr
         end
       end
 
-      def observe_trials(trials, adapter, original:)
+      def observe_trials(trials, adapter, original:, products: false)
         # Rails exposes the slot to tests through TEST_ENV_NUMBER.
         jobs = @rails ? 1 : @config[:jobs]
         timeout = ->(trial) { deadline(trial.mutant) }
         on_result = ->(trial, outcome, elapsed) { @profile.record_diagnosis(trial.mutant, outcome, elapsed) } if @profile
         Child.batch(trials, jobs: jobs, timeout: timeout, on_result:) do |trial, slot|
-          execute(trial.mutant, slot, adapter, original: original, targets: trial.targets, return_sites: trial.return_sites)
+          if products
+            execute_product(trial, slot, adapter, original: original)
+          else
+            execute(trial.mutant, slot, adapter, original: original, targets: trial.targets, return_sites: trial.return_sites)
+          end
         end
       end
     end
