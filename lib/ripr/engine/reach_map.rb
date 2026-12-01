@@ -72,7 +72,7 @@ module Ripr
       end
 
       def capture(loading: true, methods: true, &)
-        directory_returns = start_directory_return_trace(loading) unless methods
+        directory_returns = start_directory_return_trace(loading)
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
