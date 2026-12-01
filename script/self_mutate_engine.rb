@@ -145,6 +145,7 @@ module SelfMutateEngine
     end
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
+    return [*SUITES.fetch(file), "spec/shard_cli_spec.rb"] if file == "runner.rb" && method == "run_project"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(mutant.fetch(:subject))
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }

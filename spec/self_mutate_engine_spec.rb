@@ -45,6 +45,13 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "keeps the Runner suite and exercises shard setup for run_project mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner#run_project" }
+    expect(SelfMutateEngine.suite(mutant)).to include("spec/shard_cli_spec.rb", *SelfMutateEngine::SUITES.fetch("runner.rb"))
+  end
+
   it "uses the merge specifications for merged result-cache mutations" do
     require_relative "../script/self_mutate_engine"
 
