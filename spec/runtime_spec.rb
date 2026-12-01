@@ -547,6 +547,19 @@ RSpec.describe "mutation runtime" do
     expect(valid).to be(true)
   end
 
+  it "validates the bounds of exact String evidence" do
+    longest = "\u00e9" * 32
+    pairs = [[longest, "x"], %w[b x], %w[c x]]
+    samples = { site => pairs }
+    expect(Ripr::Value.string_samples?(samples, samples)).to be(true)
+
+    [[], pairs + [%w[d x]], [["#{longest}a", "x"]]].each do |invalid_pairs|
+      malformed = { site => invalid_pairs }
+      expect(Ripr::Value.string_samples?(malformed, malformed)).to be(false)
+    end
+    expect(Ripr::Value.string_samples?([], samples)).to be(false)
+  end
+
   it "copies string operands even when the class name is overridden" do
     allow(String).to receive(:name).and_return("RenamedString")
     start_probe
