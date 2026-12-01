@@ -135,6 +135,19 @@ RSpec.describe "Engine and runtime self-mutation" do
       .to eq(SelfMutateEngine::SUITES.fetch("shard_report.rb"))
   end
 
+  it "exercises exact String guidance for operand sampling mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/runtime.rb" }
+    mutant = { location:, subject: "Ripr::Probe#sample_operands" }
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("runtime.rb"))
+    path, line = suite.last.split(":")
+    expect(path).to eq("spec/comparison_inputs_spec.rb")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include("uses exact String observations")
+    expect(SelfMutateEngine.suite(mutant.merge(subject: "Ripr::Probe#record"))).to eq(SelfMutateEngine::SUITES.fetch("runtime.rb"))
+  end
+
   it "uses the merge specifications for merged result-cache mutations" do
     require_relative "../script/self_mutate_engine"
 
@@ -145,6 +158,38 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
     mutant = { location: location, subject: "Ripr::Engine::ResultCache#write" }
     expect(SelfMutateEngine.suite(mutant)).to include("spec/result_cache_spec.rb", "spec/cache_cli_spec.rb")
+  end
+
+  it "runs the literal-product diagnosis specs for the Scheduler's product methods" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/scheduler.rb" }
+    scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
+    %w[diagnose_products execute_product].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to eq([*scheduler_specs, "spec/literal_products_spec.rb"])
+    end
+
+    ordinary_mutant = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
+    expect(SelfMutateEngine.suite(ordinary_mutant)).to eq(scheduler_specs)
+  end
+
+  it "adds the relevant product evidence example to result-cache mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/result_cache.rb" }
+    examples = {
+      "valid_record?" => "reruns a cached result with malformed product evidence",
+      "result_for" => "drops product evidence when call-graph reuse downgrades the diagnosis"
+    }
+    examples.each do |method, description|
+      mutant = { location: location, subject: "Ripr::Engine::ResultCache##{method}" }
+      suite = SelfMutateEngine.suite(mutant)
+      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("result_cache.rb"))
+      path, line = suite.last.split(":")
+      expect(path).to eq("spec/literal_products_spec.rb")
+      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}"))
+    end
   end
 
   it "adds the disjoint shard CLI example to the selection and cost suites" do
