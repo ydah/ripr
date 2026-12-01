@@ -22,6 +22,18 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(SelfMutateEngine.suite(mutant)).to include("spec/cache_cli_spec.rb", "spec/profile_spec.rb")
   end
 
+  it "uses baseline feature specifications when Runner prepares a baseline" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner#prepare_baseline" }
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite).to include("spec/baseline_stability_cli_spec.rb", "spec/shard_cli_spec.rb",
+                             *SelfMutateEngine::SUITES.fetch("runner.rb"))
+    path, line = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).fetch(0).split(":")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
+      .to include('it "retains trailing Minitest declarations containing')
+  end
+
   it "uses the shard specifications for shard-only mutations in Runner" do
     require_relative "../script/self_mutate_engine"
 
