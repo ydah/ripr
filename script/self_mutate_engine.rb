@@ -166,7 +166,7 @@ module SelfMutateEngine
     index, total = match.captures.map(&:to_i) if match
     raise ArgumentError, "--shard must be INDEX/TOTAL with 1 <= INDEX <= TOTAL" unless match && index <= total
 
-    mutants.sort_by { |mutant| mutant.fetch(:full_id) }.each_with_index.filter_map do |mutant, position|
+    mutants.sort_by { |mutant| [mutant.fetch(:id), mutant.fetch(:full_id)] }.each_with_index.filter_map do |mutant, position|
       mutant if position % total == index - 1
     end
   end
