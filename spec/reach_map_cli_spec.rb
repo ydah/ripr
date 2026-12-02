@@ -481,6 +481,43 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "fingerprints both default RSpec settings files under the home directory" do
+    Dir.mktmpdir("ripr-reach-home") do |home|
+      settings = {
+        File.join(home, ".rspec") => "# home options\n",
+        File.join(home, ".config/rspec/options") => "# default XDG options\n"
+      }
+      settings.each do |path, content|
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, content)
+      end
+
+      with_project do |directory|
+        _, error, status = capture(directory, environment: { "HOME" => home, "XDG_CONFIG_HOME" => nil })
+        expect(status.exitstatus).to eq(0), error
+        raw = File.read(artifact(directory))
+        fingerprints = settings.to_h { |path, content| [Digest::SHA256.hexdigest(path), Digest::SHA256.hexdigest(content)] }
+        expect(JSON.parse(raw).fetch("external_inputs")).to include(fingerprints)
+        expect(raw).not_to include(home, "home options", "default XDG options")
+      end
+    end
+  end
+
+  it "preserves an existing reach map outside a symlinked output directory" do
+    files = { ".gitignore" => "/.ripr\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
+    Dir.mktmpdir("ripr-reach-output") do |output|
+      outside = File.join(output, "reach-map.json")
+      File.write(outside, "existing reach map")
+      with_project(files) do |directory|
+        File.symlink(output, File.dirname(artifact(directory)))
+        _, error, status = capture(directory)
+        expect(status.exitstatus).to eq(1), error
+        expect(error).to include("reach-map requires .ripr inside the Git worktree")
+        expect(File.binread(outside)).to eq("existing reach map")
+      end
+    end
+  end
+
   it "does not publish failed baseline results" do
     tests = test_code.sub("3, Sample.calculate", "9, Sample.calculate")
     with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
