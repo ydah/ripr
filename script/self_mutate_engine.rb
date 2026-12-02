@@ -29,7 +29,7 @@ module SelfMutateEngine
     "call" => %w[spec/shard_cli_spec.rb:68 spec/reach_selection_cli_spec.rb:273],
     "load_project" => [RAILS_BASELINE_SPEC],
     "load_tests" => %w[spec/reach_selection_cli_spec.rb:273 spec/reach_selection_cli_spec.rb:484],
-    "run_baseline" => %w[spec/reach_map_cli_spec.rb:96],
+    "run_baseline" => %w[spec/reach_map_cli_spec.rb:101],
     "run_baseline_tests" => ["spec/baseline_stability_cli_spec.rb:45", "spec/shard_cli_spec.rb:134", RAILS_BASELINE_SPEC],
     "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC]
   }.freeze
