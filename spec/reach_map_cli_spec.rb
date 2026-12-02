@@ -222,7 +222,8 @@ RSpec.describe "ripr reach-map" do
   end
 
   it "reruns the full baseline when an external helper's load-time input changes" do
-    Dir.mktmpdir("ripr-external-reader") do |directory|
+    Dir.mktmpdir("ripr-external-reader") do |temporary|
+      directory = File.realpath(temporary)
       helper = File.join(directory, "reader.rb")
       File.write(helper, <<~RUBY)
         module ExternalReader
@@ -233,7 +234,9 @@ RSpec.describe "ripr reach-map" do
           end
         end
       RUBY
-      tests = "require #{helper.dump}\nFLAG = ExternalReader.read('flag.txt', 9)\n#{test_code}"
+      link = File.join(directory, "linked-reader.rb")
+      File.symlink(helper, link)
+      tests = "require #{link.dump}\nFLAG = ExternalReader.read('flag.txt', 9)\n#{test_code}"
       files = { ".gitignore" => "/.ripr/\n/flag.txt\n", "flag.txt" => "first", "lib/sample.rb" => source,
                 "test/sample_test.rb" => tests }
       with_project(files) do |project|
