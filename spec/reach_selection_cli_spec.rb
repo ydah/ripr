@@ -117,7 +117,7 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
-  def expect_file_selection(files, loads_trailing:)
+  def expect_file_selection(files, loads_trailing:, full_count: 2)
     with_load_audit do |environment, audit|
       with_project(files) do |directory|
         base = capture(directory, environment: environment)
@@ -128,7 +128,7 @@ RSpec.describe "ripr reach-map selection" do
           expect(diagnostic).not_to include("retrying with all test files")
         end
 
-        expect(baseline_count(full)).to eq(2)
+        expect(baseline_count(full)).to eq(full_count)
         expect(baseline_count(selected)).to eq(1)
         expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
         trailing = File.realpath(File.join(directory, files.keys.last))
@@ -487,6 +487,45 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  {
+    "an absolute class name" => 'Object.const_defined?("::LastTest")',
+    "an Object-qualified class name" => 'Object.const_defined?("::Object::LastTest")',
+    "the source location of a class symbol" => "Object.const_source_location(:LastTest)"
+  }.each do |description, lookup|
+    it "preserves Minitest verdicts when a retained test reads #{description}" do
+      first = minitest.sub("  def test_positive = assert(Sample.positive?)\n", "")
+      first = first.sub(":>=, 5", ":>=, #{lookup} ? 5 : 0")
+      last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+      last << <<~RUBY
+        class OtherTest < Minitest::Test
+          def test_other_positive = assert(Sample.positive?)
+        end
+      RUBY
+
+      expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: true, full_count: 3)
+    end
+  end
+
+  it "omits an independent Minitest file when a retained test calls its own argumentless const_get" do
+    first = minitest.sub("def test_positive = assert(Sample.positive?)", "def const_get = 5").sub(":>=, 5", ":>=, const_get")
+    last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+
+    expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: false)
+  end
+
+  it "omits an independent Minitest file when a retained test expects an invalid constant name to raise" do
+    first = minitest.sub("  def test_positive = assert(Sample.positive?)\n", "")
+    first = first.sub("def test_calculate = assert_operator(Sample.calculate, :>=, 5)", <<~'RUBY'.chomp)
+      def test_calculate
+        assert_raises(NameError, EncodingError) { Object.const_defined?("\xFF") }
+        assert_operator(Sample.calculate, :>=, 5)
+      end
+    RUBY
+    last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+
+    expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: false)
+  end
+
   it "preserves RSpec verdicts when a retained example reads the spec registry" do
     first = rspec.sub("describe Sample", 'describe "first"').sub(/  it\("is positive"\).*\n/, "")
     first = first.sub("be >= 5", "be >= (RSpec.world.example_groups.size > 1 ? 5 : 0)")
@@ -504,6 +543,14 @@ RSpec.describe "ripr reach-map selection" do
         expect(File.readlines(audit, chomp: true)).to include(File.realpath(File.join(directory, "spec/last_spec.rb")))
       end
     end
+  end
+
+  it "preserves RSpec verdicts when a retained example reads the subclasses of its absolute example group class" do
+    first = rspec.sub("describe Sample", 'describe "first"').sub(/  it\("is positive"\).*\n/, "")
+    first = first.sub("be >= 5", "be >= (::RSpec::Core::ExampleGroup.subclasses.size > 1 ? 5 : 0)")
+    last = rspec.sub("describe Sample", 'describe "last"').sub(/  it\("calculates"\).*\n/, "")
+
+    expect_file_selection({ "spec/first_spec.rb" => first, "spec/last_spec.rb" => last }, loads_trailing: true)
   end
 
   it "restarts from the invoking directory and runs a full baseline after failed narrowing" do
