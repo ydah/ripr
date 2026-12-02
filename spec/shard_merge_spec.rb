@@ -210,20 +210,32 @@ RSpec.describe Ripr::Engine::ShardMerge do
 
   it "accepts a propagation proof only for not-revealed results with two valid exits" do
     record = mutation("a", status: "not_revealed")
+    other_id = "SampleTest#test_other_boundary"
+    other = test.merge("line" => 12)
+    record.fetch("covering_tests") << other.merge("id" => other_id)
     proof = { "test_id" => test_id, "call" => 1, "original" => ["return", ["TrueClass", true]],
               "mutant" => ["return", ["FalseClass", false]] }
     verified = record.merge("propagation" => proof)
     manifest = plan([record])
+    manifest.fetch("baseline").fetch("tests")["OtherTest#test_other"] = test
+    manifest.fetch("baseline").fetch("tests")[other_id] = other
+    manifest.fetch("baseline").fetch("probe").fetch("reach").fetch(record.fetch("site")) << other_id
     Dir.mktmpdir do |directory|
       path = write_artifact(directory, 1, 1, [verified])
       expect(described_class.call(manifest, digest, [path])).to eq([verified])
 
       invalid = [record.merge("propagation" => proof.merge("original" => [1])),
                  record.merge("propagation" => proof.merge("mutant" => nil)),
+                 record.merge("propagation" => proof.merge("test_id" => "OtherTest#test_other")),
+                 record.merge("propagation" => proof.merge("mutant" => proof.fetch("original"))),
+                 record.merge("propagation" => proof.merge("mutant" => ["return"])),
+                 record.merge("propagation" => proof.merge("mutant" => ["not_called", 1])),
                  verified.merge("status" => "not_detected")]
-      invalid.each do |result|
-        path = write_artifact(directory, 1, 1, [result])
-        expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+      aggregate_failures do
+        invalid.each do |result|
+          path = write_artifact(directory, 1, 1, [result])
+          expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+        end
       end
     end
   end

@@ -2,6 +2,7 @@
 
 require "json"
 require_relative "shard_plan"
+require_relative "method_exits"
 require_relative "../literal_products"
 require_relative "../core/classifier"
 
@@ -87,7 +88,7 @@ module Ripr
         return false unless @fingerprints.fetch(record["full_id"]) == ShardPlan.mutation_fingerprint(record)
 
         killer = record["killed_by"]
-        (killer.nil? || @tests.key?(killer)) && valid_observations?(record) && valid_propagation?(record)
+        (killer.nil? || @tests.key?(killer)) && valid_observations?(record) && MethodExits.valid_proof?(record)
       end
 
       def valid_location?(location)
@@ -107,15 +108,6 @@ module Ripr
         observed = record["observed"]
         record["covering_tests"] == coverage && record["load_reached"] == @load_reached.include?(site) &&
           observed == @samples.fetch(site, []) && observed.is_a?(Array) && observed.all? { |pair| pair.is_a?(Array) && pair.length == 2 }
-      end
-
-      def valid_propagation?(record)
-        return !record.key?("propagation") unless record["status"] == "not_revealed"
-
-        proof = record["propagation"]
-        return false unless proof.is_a?(Hash) && @tests.key?(proof["test_id"]) && proof["call"].is_a?(Integer) && proof["call"].positive?
-
-        proof.values_at("original", "mutant").all? { |exit| exit.is_a?(Array) && exit.first.is_a?(String) }
       end
     end
   end
