@@ -148,7 +148,7 @@ module Ripr
 
           @opaque = true if IS_A.bind_call(receiver, IO) && !IS_A.bind_call(receiver, File)
           record_input(call, event.return_value) unless @opaque
-        elsif project_path?(event.path) && (FILE_QUERIES.include?(call) || DIRECTORY_QUERIES.include?(call))
+        elsif (FILE_QUERIES.include?(call) || DIRECTORY_QUERIES.include?(call)) && project_invocation?(event.path)
           observe_query(event)
         end
       end
