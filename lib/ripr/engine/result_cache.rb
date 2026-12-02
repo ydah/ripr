@@ -31,7 +31,11 @@ module Ripr
           lockfiles << File.join(File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config")), "rspec", "options")
         end
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
-        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles).uniq.select do |path|
+        project_root = "#{Dir.pwd}/"
+        required = $LOADED_FEATURES.filter_map do |path|
+          path.delete_prefix(project_root) if path.start_with?(project_root)
+        end
+        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required - sources.keys)).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
         dependencies = auxiliary.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
