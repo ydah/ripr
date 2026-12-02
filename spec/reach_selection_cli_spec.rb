@@ -68,7 +68,13 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   def run(directory, *args, environment: {})
-    Open3.capture3(environment, RbConfig.ruby, executable, *args, "--jobs", "1", chdir: directory)
+    program = <<~RUBY
+      require "timeout"
+      executable = ARGV.shift
+      $PROGRAM_NAME = executable
+      Timeout.timeout(30) { load executable }
+    RUBY
+    Open3.capture3(environment, RbConfig.ruby, "-e", program, "--", executable, *args, "--jobs", "1", chdir: directory)
   end
 
   def capture(directory, environment: {})
@@ -353,6 +359,25 @@ RSpec.describe "ripr reach-map selection" do
         expect(full.fetch("summary").fetch("killed")).to eq(4)
         expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
       end
+    end
+  end
+
+  it "retries with all test files when a native alias replaces the registration hook" do
+    first = minitest.sub(/  def test_positive.*\n/, "") + <<~RUBY
+      class Module
+        alias const_added const_defined?
+      end
+    RUBY
+    last = minitest.sub(/  def test_calculate.*\n/, "").sub("SampleTest", "LastTest")
+
+    with_project("test/first_test.rb" => first, "test/last_test.rb" => last) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+      selected = select_report(directory, base, "--reach-map-files", "test/last_test.rb") do |diagnostic|
+        expect(diagnostic).to include("cannot verify minitest registration hooks", "retrying with all test files")
+      end
+      expect(baseline_count(selected)).to eq(2)
+      expect(selected.values_at("summary", "gaps")).to eq(report(directory, base).values_at("summary", "gaps"))
     end
   end
 
