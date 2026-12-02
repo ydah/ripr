@@ -15,6 +15,9 @@ module Ripr
         results = ShardMerge.call(plan, document.digest, paths)
         identity = plan.fetch("identity")
         raise ArgumentError, "shard plan does not match the merge runtime" unless identity.fetch("runtime") == ShardPlan.runtime_identity
+        unless identity.fetch("implementation") == ShardPlan.implementation_hash
+          raise ArgumentError, "shard plan does not match the merge implementation"
+        end
 
         context = report_context(plan.fetch("report"), sources_for(identity))
         run = plan.fetch("report").fetch("run")
