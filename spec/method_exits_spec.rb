@@ -254,6 +254,24 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(observations).to eq("Sample#delegate" => expected, "Sample#fail_with" => expected)
   end
 
+  it "leaves an unwind from a user-defined exception ambiguous" do
+    instance = subject_class.new
+    exception_type = Class.new(StandardError)
+    stub_const("UnexpectedSampleFailure", exception_type)
+    targets = { "Sample#fail_with" => instance.method(:fail_with) }
+
+    _, observations = described_class.observe(targets) do
+      as_test("example") do
+        instance.fail_with(exception_type.new)
+      rescue UnexpectedSampleFailure
+        :handled
+      end
+    end
+
+    expect(observations).to eq("Sample#fail_with" => { "example" => [["ambiguous_exit"]] })
+    expect(described_class.stable(observations, observations)).to be_empty
+  end
+
   it "discards observed exits when their method is removed during the run" do
     instance = subject_class.new
     _, observations = described_class.observe("Sample#compute" => instance.method(:compute)) do
@@ -505,6 +523,23 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(described_class.compare(stable, original.fetch("Sample#compute"), ["large"])).to be_nil
     expect(described_class.compare(stable, shorter, ["large"])).to be_nil
     expect(described_class.compare(shorter, stable, ["large"])).to be_nil
+  end
+
+  it "preserves the enclosing method's exit when a callee reaches the per-test limit" do
+    instance = Class.new do
+      def outer
+        33.times { inner }
+        :complete
+      end
+
+      def inner = 7
+    end.new
+    targets = { "outer" => instance.method(:outer), "inner" => instance.method(:inner) }
+
+    _, observations = described_class.observe(targets) { as_test("example") { instance.outer } }
+
+    expect(observations.fetch("outer")).to eq("example" => [returned(:complete)])
+    expect(observations.fetch("inner")).to eq("example" => Array.new(32, returned(7)) + [["truncated"]])
   end
 
   it "keeps complete tests when calls across tests exceed the per-subject limit" do
