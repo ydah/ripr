@@ -154,6 +154,7 @@ RSpec.describe "ripr shared shard plan" do
       invalid_plans = [
         [plan.merge("baseline" => invalid_baseline), "shard plan has an invalid empty baseline"],
         [plan.merge("cache" => {}), "shard plan has an invalid empty baseline"],
+        [plan.except("cache"), "shard plan has an invalid empty baseline"],
         [plan.merge("shards" => [[], ["unexpected-mutation"]]), "shard plan does not match the selected mutations"]
       ]
       invalid_plans.each do |invalid, message|
