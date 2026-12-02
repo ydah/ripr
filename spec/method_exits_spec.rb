@@ -192,6 +192,15 @@ RSpec.describe Ripr::Engine::MethodExits do
     end
   end
 
+  it "returns the result and a frozen empty observation map when no methods are selected" do
+    result = { "success" => true }
+    actual, observations = described_class.observe({}) { result }
+
+    expect(actual).to be(result)
+    expect(observations).to eq({})
+    expect(observations).to be_frozen
+  end
+
   it "records ordered exits from the selected body and keeps test identities separate" do
     instance = subject_class.new
     targets = { "Sample#compute" => subject_class.instance_method(:compute) }
