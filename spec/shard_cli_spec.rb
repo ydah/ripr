@@ -148,6 +148,38 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "preserves the existing merge when external RSpec options change after sharding" do
+    spec = <<~RUBY
+      require_relative "../lib/subject"
+
+      RSpec.describe Subject do
+        it("checks low", :low) { expect(Subject.low?(5)).to be(false) }
+        it("checks high", :high) { expect(Subject.high?(10)).to be(false) }
+      end
+    RUBY
+    Dir.mktmpdir("ripr-rspec-options") do |config|
+      options = File.join(config, "rspec/options")
+      FileUtils.mkdir_p(File.dirname(options))
+      File.write(options, "--tag low\n")
+      env = { "XDG_CONFIG_HOME" => config }
+
+      with_project(spec_source: spec) do |directory|
+        command(directory, "shard-plan", "1", env:)
+        expect(json(directory, ".ripr/shard-plan.json").dig("baseline", "tests").size).to eq(1)
+        command(directory, "--shard", "1/1", env:)
+        merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+        command(directory, *merge, env:)
+        outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+        previous = outputs.map { |path| File.binread(path) }
+
+        File.write(options, "--tag high\n")
+        _, error = command(directory, *merge, env:, exit_code: 1)
+        expect(error).to include("shard plan external settings have changed")
+        expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+      end
+    end
+  end
+
   it "rejects a changed runtime environment and missing plan" do
     with_project do |directory|
       _, error = command(directory, "--shard", "1/2", exit_code: 1)
