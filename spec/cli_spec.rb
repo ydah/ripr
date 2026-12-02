@@ -459,12 +459,19 @@ RSpec.describe "ripr command" do
     end
   end
 
-  it "checks directly mutated source and excludes mutations rejected by a type checker" do
+  it "typechecks runnable mutations and skips accepted ones" do
     Dir.mktmpdir("ripr-typed") do |dir|
       FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "test"), File.join(dir, "bin")])
       File.write(File.join(dir, "Gemfile"), "source 'https://rubygems.org'\n")
       source = File.join(dir, "lib/sample.rb")
-      File.write(source, "module Sample; def self.label; 'label'; end; end\n")
+      original = <<~RUBY
+        module Sample
+          def self.label; 'label'; end
+          def self.count; 7; end
+          def self.ignored; 'ignored'; end
+        end
+      RUBY
+      File.write(source, original)
       File.write(File.join(dir, "test/sample_test.rb"), <<~RUBY)
         require "minitest/autorun"
         require_relative "../lib/sample"
@@ -472,25 +479,49 @@ RSpec.describe "ripr command" do
           def test_label
             assert_equal "label", Sample.label
           end
+
+          def test_count
+            assert_equal 7, Sample.count
+          end
         end
       RUBY
       bundle = File.join(dir, "bin/bundle")
-      File.write(bundle, <<~SH)
+      File.write(bundle, <<~'SH')
         #!/bin/sh
         test "$*" = "exec srb tc" || exit 1
-        if grep -q '; nil)' lib/sample.rb; then
-          echo 'lib/sample.rb:1: Expected String, found NilClass'
+        mutation=$(grep '; nil)' lib/sample.rb || true)
+        printf '%s\n' "${mutation:-baseline}" >> "$RIPR_TEST_TYPECHECK_LOG"
+        if grep -q 'def self.label.*; nil)' lib/sample.rb; then
+          echo 'lib/sample.rb:2: Expected String, found NilClass'
           exit 100
         fi
       SH
       File.chmod(0o700, bundle)
-      env = { "PATH" => "#{File.join(dir, 'bin')}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}" }
-      stdout, stderr, status = command("--typecheck", "sorbet", "--operators", "return_nil", "--reporter", "agent",
-                                       directory: dir, env: env)
+      log = File.join(dir, "typechecks")
+      env = { "PATH" => "#{File.join(dir, 'bin')}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", "RIPR_TEST_TYPECHECK_LOG" => log }
+      flags = %w[--full --operators return_nil --reporter agent]
+      stdout, stderr, status = command(*flags, directory: dir)
       expect(status.exitstatus).to eq(0), stderr
-      expect(JSON.parse(stdout).fetch("summary")).to include("invalid" => 1, "killed" => 0)
+      accepted = JSON.parse(stdout).fetch("gaps").find { |gap| gap["subject"] == "Sample.ignored" }.fetch("id")
+      _, stderr, status = command("accept", accepted, "--operators", "return_nil", "--reason", "Outside the fixture scope", directory: dir)
+      expect(status.exitstatus).to eq(0), stderr
+
+      stdout, stderr, status = command(*flags, "--typecheck", "sorbet", "--only", accepted, directory: dir, env: env)
+      expect(status.exitstatus).to eq(0), stderr
+      expect(JSON.parse(stdout).fetch("summary")).to include("accepted" => 1)
+      expect(File).not_to exist(log)
+
+      stdout, stderr, status = command(*flags, "--typecheck", "sorbet", directory: dir, env: env)
+      expect(status.exitstatus).to eq(0), stderr
+      expect(JSON.parse(stdout).fetch("summary")).to include("accepted" => 1, "invalid" => 1, "killed" => 1)
+      expect(File.readlines(log, chomp: true)).to contain_exactly("baseline", a_string_including("def self.label"),
+                                                                  a_string_including("def self.count"))
+      records = JSON.parse(File.read(File.join(dir, ".ripr/snapshot.json"))).fetch("mutants").values
+      expect(records.map { |record| record.values_at("subject", "status") }).to contain_exactly(
+        ["Sample.ignored", "accepted"], ["Sample.label", "invalid"], ["Sample.count", "killed"]
+      )
       expect(stderr).to include("Expected String")
-      expect(File.read(source)).to eq("module Sample; def self.label; 'label'; end; end\n")
+      expect(File.read(source)).to eq(original)
     end
   end
 
