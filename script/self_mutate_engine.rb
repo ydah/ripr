@@ -26,6 +26,8 @@ module SelfMutateEngine
   CALL_GRAPH_REUSE_TEST = "spec/call_graph_reuse_cli_spec.rb"
   CACHE_TESTS = ["spec/cache_cli_spec.rb", "spec/kill_order_spec.rb", CALL_GRAPH_REUSE_TEST].freeze
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
+  PROBE_PROFILE_SPEC = focused_spec("spec/profile_spec.rb",
+                                    "writes phase timings and actual mutation test counts without changing the agent report")
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
@@ -62,6 +64,9 @@ module SelfMutateEngine
                                           "loads fewer \#{framework} files when a trailing declaration is independent")
   RUNNER_BASELINE_SPECS = {
     "call" => [SHARD_BASELINE_SPEC, independent_declarations],
+    "diff_test_priorities" => [
+      focused_spec("spec/kill_order_spec.rb", "runs remaining covering tests after a changed test passes in diff mode")
+    ],
     "load_project" => [RAILS_BASELINE_SPEC],
     "load_tests" => [
       independent_declarations,
@@ -224,6 +229,7 @@ module SelfMutateEngine
       return tests
     end
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
+    return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
     return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
 

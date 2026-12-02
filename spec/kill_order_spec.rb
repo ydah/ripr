@@ -162,25 +162,28 @@ RSpec.describe "historical mutation test ordering" do
     end
   end
 
+  def prepare_diff(directory, snapshot_path, test_file)
+    [%w[init -q], %w[add lib test], %w[commit -qm fixture]].each do |arguments|
+      _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
+                                        *arguments, chdir: directory)
+      expect(status).to be_success, error
+    end
+    source = File.join(directory, "lib/sample.rb")
+    test = File.join(directory, test_file)
+    File.write(source, "#{File.read(source).chomp} # Changed source.\n")
+    File.write(test, File.read(test).sub("def test_count\n", "def test_count # Changed declaration.\n"))
+    run_mutations(directory)
+    snapshot = JSON.parse(File.read(snapshot_path))
+    snapshot.fetch("baseline").fetch("tests").each_value do |metadata|
+      metadata["duration_ms"] = metadata.fetch("file") == test_file ? 100 : 1
+    end
+    snapshot["mutants"] = {}
+    File.write(snapshot_path, JSON.generate(snapshot))
+  end
+
   it "runs a changed test declaration first in diff mode when there is no previous killer" do
     with_history do |directory, path, _snapshot, mutant, _upper|
-      [%w[init -q], %w[add lib test], %w[commit -qm fixture]].each do |arguments|
-        _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
-                                          *arguments, chdir: directory)
-        expect(status).to be_success, error
-      end
-      source = File.join(directory, "lib/sample.rb")
-      test = File.join(directory, "test/slow_test.rb")
-      File.write(source, "#{File.read(source).chomp} # Changed source.\n")
-      File.write(test, File.read(test).sub("def test_count\n", "def test_count # Changed declaration.\n"))
-      run_mutations(directory)
-      snapshot = JSON.parse(File.read(path))
-      tests = snapshot.fetch("baseline").fetch("tests")
-      tests.fetch(fast)["duration_ms"] = 1
-      tests.fetch(slow)["duration_ms"] = 100
-      snapshot["mutants"] = {}
-      File.write(path, JSON.generate(snapshot))
-
+      prepare_diff(directory, path, "test/slow_test.rb")
       result = run_mutations(directory, "--since", "HEAD", "--only", mutant.fetch("id"), "--profile")
       expect(result.fetch("summary").fetch("killed")).to eq(1)
       expect(result.dig("run", "metrics", "baseline_tests_run")).to eq(0)
@@ -189,6 +192,20 @@ RSpec.describe "historical mutation test ordering" do
       expect(snapshot.dig("mutants", mutant.fetch("full_id"), "killed_by")).to eq(slow)
       profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
       expect(profile.fetch("mutations")).to include("attempted" => 1, "tests_run" => 1)
+    end
+  end
+
+  it "runs remaining covering tests after a changed test passes in diff mode" do
+    with_history do |directory, path, _snapshot, mutant, _upper|
+      prepare_diff(directory, path, "test/fast_test.rb")
+      result = run_mutations(directory, "--since", "HEAD", "--only", mutant.fetch("id"), "--profile")
+
+      expect(result.fetch("summary").fetch("killed")).to eq(1)
+      expect(result.dig("run", "metrics", "baseline_tests_run")).to eq(0)
+      saved = JSON.parse(File.read(path))
+      expect(saved.dig("mutants", mutant.fetch("full_id"), "killed_by")).to eq(slow)
+      profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
+      expect(profile.fetch("mutations")).to include("attempted" => 1, "tests_run" => 2)
     end
   end
 
