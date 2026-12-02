@@ -417,8 +417,8 @@ RSpec.describe "verification of probe verdicts" do
         end
       RUBY
 
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter",
-                                             "agent", "--verify-not-infected", chdir: directory)
+      command = [RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter", "agent", "--profile"]
+      output, error, status = Open3.capture3(*command, "--verify-not-infected", chdir: directory)
       expect(status).to be_success, error
       expect(JSON.parse(output).fetch("summary")).to include("not_infected" => 1, "not_reached" => 1, "killed" => 1)
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
@@ -432,99 +432,17 @@ RSpec.describe "verification of probe verdicts" do
       expect(error.lines.grep(/verification discrepancy/).map(&:chomp)).to eq(
         ["ripr: verification discrepancy #{killed.fetch('id')}: expected not_infected, got killed"]
       )
-    end
-  end
-end
 
-RSpec.describe "verification of probe verdicts" do
-  let(:executable) { File.expand_path("../exe/ripr", __dir__) }
+      profile_path = File.join(directory, ".ripr/report/profile.json")
+      profile = JSON.parse(File.read(profile_path)).fetch("mutations")
+      attempts = profile.fetch("attempts").map { |attempt| attempt.values_at("id", "tests_run") }
+      expect(attempts).to contain_exactly([mutations.fetch("Sample.stable?").fetch("id"), 1], [killed.fetch("id"), 1])
 
-  it "preserves a crashed worker's error without replaying it as a killed mutation" do
-    Dir.mktmpdir("ripr-worker-verdict") do |directory|
-      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
-      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
-        module Sample
-          def self.crash?(age) = age >= 18
-          def self.boundary?(age) = age >= 18
-        end
-      RUBY
-      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
-        require "minitest/autorun"
-        require_relative "../lib/sample"
-
-        class SampleTest < Minitest::Test
-          def test_crash
-            File.open("crash-tests", "a") { |file| file.puts "run" }
-            exit! 23 unless Sample.crash?(18)
-            assert true
-          end
-
-          def test_boundary
-            assert Sample.boundary?(18)
-          end
-        end
-      RUBY
-
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
-                                             "--reporter", "agent", "--verify-killed", chdir: directory)
+      output, error, status = Open3.capture3(*command, "--only", uncovered.fetch("id"), chdir: directory)
       expect(status).to be_success, error
-      expect(JSON.parse(output).fetch("summary")).to include("error" => 1, "killed" => 1)
-      snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
-      results = snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant] }
-      expect(results.fetch("Sample.crash?")).to include(
-        "status" => "error", "killed_by" => nil, "error" => "child exited without a valid result"
-      )
-      expect(results.fetch("Sample.boundary?")).to include(
-        "status" => "killed", "killed_by" => "SampleTest#test_boundary", "error" => nil
-      )
-      expect(File.readlines(File.join(directory, "crash-tests"), chomp: true)).to eq(%w[run run])
-      expect(error).not_to include("could not verify kill")
-    end
-  end
-
-  it "keeps verified non-infection and reports a discrepancy when replay kills a mutant" do
-    Dir.mktmpdir("ripr-verify-probe") do |directory|
-      FileUtils.mkdir_p(File.join(directory, "lib"))
-      FileUtils.mkdir_p(File.join(directory, "test"))
-      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
-        module Sample
-          def self.stable?(age) = age >= 18
-          def self.stateful?(age) = age >= 18
-          def self.uncovered?(age) = age >= 18
-        end
-      RUBY
-      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
-        require "minitest/autorun"
-        require_relative "../lib/sample"
-
-        class SampleTest < Minitest::Test
-          def test_stable
-            assert Sample.stable?(19)
-          end
-
-          def test_stateful
-            age = File.exist?("external-state") ? 18 : 19
-            File.write("external-state", "baseline ran")
-            assert Sample.stateful?(age)
-          end
-        end
-      RUBY
-
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter",
-                                             "agent", "--verify-not-infected", chdir: directory)
-      expect(status).to be_success, error
-      expect(JSON.parse(output).fetch("summary")).to include("not_infected" => 1, "not_reached" => 1, "killed" => 1)
-      snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
-      mutations = snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant] }
-      expect(mutations.fetch("Sample.stable?")).to include("status" => "not_infected", "verified" => true)
-      uncovered = mutations.fetch("Sample.uncovered?")
-      expect(uncovered).to include("status" => "not_reached")
-      expect(uncovered).not_to have_key("verified")
-      killed = mutations.fetch("Sample.stateful?")
-      expect(killed).to include("status" => "killed", "verified" => true, "killed_by" => "SampleTest#test_stateful")
-      expect(error.lines.grep(/verification discrepancy/).map(&:chomp)).to eq(
-        ["ripr: verification discrepancy #{killed.fetch('id')}: expected not_infected, got killed"]
-      )
+      expect(JSON.parse(output).fetch("summary")).to include("not_reached" => 1, "error" => 0)
+      profile = JSON.parse(File.read(profile_path)).fetch("mutations")
+      expect(profile).to include("attempted" => 1, "tests_run" => 2)
     end
   end
 end
