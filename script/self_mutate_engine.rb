@@ -12,6 +12,17 @@ require_relative "../lib/ripr/core/analyzer"
 require_relative "../lib/ripr/engine/child"
 
 module SelfMutateEngine
+  def self.focused_spec(path, description)
+    source = File.expand_path(path, File.dirname(__dir__))
+    declaration = %(it "#{description}" do)
+    lines = File.foreach(source).with_index(1).filter_map do |line, number|
+      number if line.strip == declaration
+    end
+    raise ArgumentError, "Expected one example named #{description.inspect} in #{path}, found #{lines.size}" unless lines.one?
+
+    "#{path}:#{lines.first}"
+  end
+
   CALL_GRAPH_REUSE_TEST = "spec/call_graph_reuse_cli_spec.rb"
   CACHE_TESTS = ["spec/cache_cli_spec.rb", "spec/kill_order_spec.rb", CALL_GRAPH_REUSE_TEST].freeze
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
@@ -21,16 +32,32 @@ module SelfMutateEngine
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
-  # shortcut: run one Rails example to bound runtime, update its line when the example moves.
-  RAILS_BASELINE_SPEC = "spec/rails_integration_spec.rb:138"
-  RAILS_BASELINE_EXAMPLE = "Rails integration restores the same Rails test database and worker identity on repeated baselines"
-  # shortcut: select focused examples to bound runtime, update the line filters when those examples move.
+  rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
+  RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
+  RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
+                                     "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
+  DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
+                                         "retains trailing Minitest declarations containing \#{declaration}")
+  STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
+                                   "preserves exact String guidance through a shared shard baseline and merge")
+  independent_declarations = focused_spec("spec/reach_selection_cli_spec.rb",
+                                          "loads fewer \#{framework} files when a trailing declaration is independent")
   RUNNER_BASELINE_SPECS = {
-    "call" => %w[spec/shard_cli_spec.rb:68 spec/reach_selection_cli_spec.rb:273],
+    "call" => [SHARD_BASELINE_SPEC, independent_declarations],
     "load_project" => [RAILS_BASELINE_SPEC],
-    "load_tests" => %w[spec/reach_selection_cli_spec.rb:273 spec/reach_selection_cli_spec.rb:484],
-    "run_baseline" => %w[spec/reach_map_cli_spec.rb:96],
-    "run_baseline_tests" => ["spec/baseline_stability_cli_spec.rb:45", "spec/shard_cli_spec.rb:134", RAILS_BASELINE_SPEC],
+    "load_tests" => [
+      independent_declarations,
+      focused_spec("spec/reach_selection_cli_spec.rb",
+                   "restarts from the invoking directory and runs a full baseline after failed narrowing")
+    ],
+    "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
+    "run_baseline_tests" => [
+      focused_spec("spec/baseline_stability_cli_spec.rb",
+                   "quarantines changing outcomes, reports observed time and randomness, and uses a fresh retained baseline"),
+      focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
+      RAILS_BASELINE_SPEC
+    ],
     "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC]
   }.freeze
   SUITES = {
@@ -160,8 +187,7 @@ module SelfMutateEngine
     subject = mutant.fetch(:subject)
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
-      # shortcut: the line filter bounds the declaration matrix runtime, update it when that example moves.
-      return ["spec/baseline_stability_cli_spec.rb", "spec/reach_selection_cli_spec.rb:212", "spec/shard_cli_spec.rb",
+      return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb",
               *SUITES.fetch(file)]
     end
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
@@ -175,15 +201,11 @@ module SelfMutateEngine
       tests.delete(RAILS_BASELINE_SPEC) unless gemfile == RAILS_GEMFILE
       return tests
     end
-    if SHARD_SELECTION_SUBJECTS.include?(subject)
-      # shortcut: run one shard example to bound runtime, update its line when the example moves.
-      return [*SUITES.fetch(file), "spec/shard_cli_spec.rb:68"]
-    end
+    return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
 
     if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
-      # shortcut: select the String shard example to bound runtime, update its line when the example moves.
-      return [*SUITES.fetch(file), "spec/comparison_inputs_spec.rb:116"]
+      return [*SUITES.fetch(file), STRING_SHARD_SPEC]
     end
 
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }

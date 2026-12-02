@@ -58,7 +58,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 2, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -80,7 +80,7 @@ module Ripr
           observe_effect(event, loading)
           record(event) if methods && event.event == :call
         end
-        trace.enable(&)
+        methods ? trace.enable(&) : capture_tracepoint_calls(trace, loading, &)
       ensure
         directory_returns&.reverse_each(&:disable)
       end
@@ -195,6 +195,27 @@ module Ripr
         nil
       end
 
+      def capture_tracepoint_calls(primary_trace, loading)
+        observing = false
+        traces = []
+        %i[enable disable].each do |name|
+          target = TracePoint.instance_method(name)
+          next unless target.source_location&.first == "<internal:trace_point>"
+
+          trace = TracePoint.new(:call) { |event| observe_effect(event, loading) if observing }
+          traces << trace
+          trace.enable(target:)
+        end
+        primary_trace.enable do
+          observing = true
+          yield
+        ensure
+          observing = false
+        end
+      ensure
+        traces&.reverse_each(&:disable)
+      end
+
       def observe_effect(event, loading)
         name = event.method_id
         return unless EFFECT_NAMES[name]
@@ -275,8 +296,9 @@ module Ripr
         owner = event.defined_class
         return true if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
         return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
+        return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
 
-        relevant = (owner == TracePoint && %i[enable disable].include?(name)) || %i[set_trace_func add_trace_func].include?(name) ||
+        relevant = %i[set_trace_func add_trace_func].include?(name) ||
                    (REFLECTIVE_CALLS.include?(name) && REFLECTIVE_OWNERS.include?(owner))
         relevant && project_path?(event.path)
       end
