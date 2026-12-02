@@ -392,6 +392,45 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
+  it "preserves the prior snapshot when the repeated baseline worker exits without a result" do
+    with_project(<<~RUBY) do
+      def test_stable
+        exit! 17 if File.exist?("exit-worker")
+        assert Sample.adult?(18)
+      end
+    RUBY
+      command
+      snapshot = File.binread(".ripr/snapshot.json")
+      File.write("exit-worker", "")
+
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: child exited without a valid result")
+      expect(File.binread(".ripr/snapshot.json")).to eq(snapshot)
+    end
+  end
+
+  it "reports a deadline exceeded by the repeated baseline worker" do
+    with_project(<<~RUBY) do
+      Process.singleton_class.prepend(Module.new do
+        def clock_gettime(clock, ...)
+          time = super
+          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+        end
+      end)
+
+      def test_blocked
+        sleep 3
+        assert Sample.adult?(18)
+      end
+    RUBY
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: timeout")
+      expect(File).not_to exist(".ripr/snapshot.json")
+    end
+  end
+
   it "preserves a previous snapshot and still reruns a stable baseline" do
     with_project("def test_stable; assert Sample.adult?(18); end") do
       command
