@@ -185,6 +185,10 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    if file == "shard_plan.rb" && (mutant[:static] || subject == "Ripr::Engine::ShardPlan.read")
+      return ["spec/shard_plan_spec.rb", *SUITES.fetch(file)]
+    end
+
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
       return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb",
