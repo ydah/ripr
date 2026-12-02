@@ -143,7 +143,15 @@ module SelfMutateEngine
     end
     raise ArgumentError, "Engine shard reports do not match the mutation inventory" unless matches
 
-    baselines = reports.reduce({}) { |merged, shard| merged.merge(shard.fetch("baselines")) }
+    baselines = reports.reduce({}) do |merged, shard|
+      merged.merge(shard.fetch("baselines")) do |suite, first, other|
+        if first["passing_examples_hash"] != other["passing_examples_hash"]
+          raise ArgumentError, "Engine shards passed different baseline examples for #{suite}"
+        end
+
+        other
+      end
+    end
     report(analyses, baselines, results, seconds: reports.map { |shard| shard.fetch("seconds") }.max)
   end
 
