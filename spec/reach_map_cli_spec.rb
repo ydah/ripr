@@ -178,6 +178,10 @@ RSpec.describe "ripr reach-map" do
           assert_instance_of RubyVM::InstructionSequence, instruction
         end
 
+        def test_prism_inspection
+          assert Prism.parse_file("lib/sample.rb").success?
+        end
+
         def test_trace_point
           TracePoint.new(:call) {}.enable { assert(Sample.positive?) }
         end
@@ -196,8 +200,8 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      expect(map).to include("opaque_load" => false,
-                             "opaque_tests" => %w[SampleTest#test_inspection SampleTest#test_trace_function SampleTest#test_trace_point])
+      opaque = %w[test_inspection test_prism_inspection test_trace_function test_trace_point]
+      expect(map).to include("opaque_load" => false, "opaque_tests" => opaque.map { |name| "SampleTest##{name}" })
       expect(map.fetch("reach").transform_keys { |key| key.split(":").last }).to include("enable" => ["SampleTest#test_application_enable"])
     end
   end
@@ -484,6 +488,30 @@ RSpec.describe "ripr reach-map" do
       expect(status.exitstatus).to eq(4), error
       expect(error).to include("baseline failed")
       expect(File).not_to exist(artifact(directory))
+    end
+  end
+
+  it "preserves the previous reach map when an ignored boot input changes during capture" do
+    tests = test_code.sub(/^end$/, <<~RUBY.chomp)
+        def setup
+          File.write(".env.local", "changed") if ENV["RIPR_TEST_CHANGE_BOOT_INPUT"] == "1"
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n/.env.local\n", ".env.local" => "original",
+              "lib/sample.rb" => source, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      _, error, status = capture(directory, environment: { "RIPR_TEST_CHANGE_BOOT_INPUT" => "0" })
+      expect(status).to be_success, error
+      previous = File.binread(artifact(directory))
+      expect(JSON.parse(previous).fetch("boot_inputs")).to include(".env.local" => Digest::SHA256.hexdigest("original"))
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_CHANGE_BOOT_INPUT" => "1" })
+      expect(status.exitstatus).to eq(1), error
+      expect(error).to include("project inputs changed during reach-map capture")
+      expect(File.read(File.join(directory, ".env.local"))).to eq("changed")
+      expect(git(directory, "status", "--porcelain")).to be_empty
+      expect(File.binread(artifact(directory))).to eq(previous)
     end
   end
 
