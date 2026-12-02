@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq"
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 2
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -94,6 +94,17 @@ RSpec.describe "ripr reach-map" do
         )
         expect(map.fetch("unattributed").map { |key| key.split(":").last }).to eq(["startup"])
         expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
+      end
+    end
+  end
+
+  it "rejects missing or unparseable project sources before loading tests" do
+    [{}, { "lib/sample.rb" => "def incomplete(" }].each do |sources|
+      with_project(sources.merge("test/sample_test.rb" => 'raise "loaded tests"')) do |directory|
+        _, error, status = capture(directory)
+        expect(status.exitstatus).to eq(1)
+        expect(error).to include("reach-map requires parseable project Ruby files")
+        expect(File).not_to exist(artifact(directory))
       end
     end
   end
