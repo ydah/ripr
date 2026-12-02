@@ -37,6 +37,11 @@ module SelfMutateEngine
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                      "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
+  STARTUP_SPEC = focused_spec("spec/cli_spec.rb", "prints the version from the executable")
+  BOOT_STARTUP_SPEC = focused_spec("spec/cli_spec.rb",
+                                   "loads a project boot file after installing mutation switches without mixing its output into reports")
+  MERGE_STARTUP_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
+                                    "aggregates all verdicts and rebuilds the cache before applying the project gate")
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
@@ -212,7 +217,9 @@ module SelfMutateEngine
   end
 
   def run_baselines(project, workspace, mutants, jobs, timeout_seconds, bundle)
-    suites = mutants.map { |mutant| suite(mutant, gemfile: bundle.fetch(:gemfile)) }.uniq
+    suites = mutants.flat_map do |mutant|
+      [suite(mutant, gemfile: bundle.fetch(:gemfile)), startup_suite(mutant)].compact
+    end.uniq
     results = Ripr::Engine::Child.batch(suites, jobs: jobs, timeout: ->(_) { (timeout_seconds + 10) * 1000 }) do |tests, _|
       Dir.mktmpdir("baseline-", workspace) do |directory|
         copy_project(project, directory)
@@ -229,6 +236,17 @@ module SelfMutateEngine
     end
   end
 
+  def startup_suite(mutant)
+    return unless mutant[:static]
+
+    spec = case File.basename(mutant.fetch(:location).fetch(:file))
+           when "boot_context.rb" then BOOT_STARTUP_SPEC
+           when "shard_merge.rb", "shard_plan.rb" then MERGE_STARTUP_SPEC
+           else STARTUP_SPEC
+           end
+    [spec]
+  end
+
   def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle)
     completed = 0
     progress = lambda do |_, _, _|
@@ -242,10 +260,25 @@ module SelfMutateEngine
         copy_project(project, directory)
         source = analyses.fetch(path).fetch(:source)
         File.binwrite(File.join(directory, path), Ripr::Core::Instrumenter.mutate(source, mutant))
-        run_specs(directory, suite(mutant, gemfile: bundle.fetch(:gemfile)), timeout_seconds: timeout_seconds, **bundle)
+        run_mutant_specs(directory, mutant, timeout_seconds, bundle)
       end
     end
     runs.map { |mutant, result| outcome(mutant, result) }
+  end
+
+  def run_mutant_specs(directory, mutant, timeout_seconds, bundle)
+    tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = run_specs(directory, tests, timeout_seconds: timeout_seconds, **bundle)
+    return result unless result.fetch("status") == "error"
+
+    startup = startup_suite(mutant)
+    remaining = timeout_seconds - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+    return result unless startup && startup != tests && remaining.positive?
+
+    checked = run_specs(directory, startup, timeout_seconds: remaining, **bundle)
+    verdict = checked.fetch("status") == "killed" ? checked : result
+    verdict.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
   end
 
   def outcome(mutant, result)

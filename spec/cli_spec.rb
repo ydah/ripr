@@ -14,6 +14,12 @@ RSpec.describe "ripr command" do
     Open3.capture3(env, RbConfig.ruby, executable, *args, chdir: directory)
   end
 
+  it "prints the version from the executable" do
+    output, error, status = command("--version")
+    expect(status).to be_success, error
+    expect(output.strip).to eq(Ripr::VERSION)
+  end
+
   it "restores runtime state, loaders, output, and the caller's environment after a boot failure" do
     Dir.mktmpdir("ripr-boot-cleanup") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
