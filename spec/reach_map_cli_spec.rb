@@ -364,6 +364,30 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "stops recording directory reads when capture ends" do
+    listing = "module Listing; def self.files(pattern) = Dir.glob(pattern); end\n"
+    files = { "lib/listing.rb" => listing, "first.txt" => "", "second.txt" => "" }
+    with_project(files) do |directory|
+      script = <<~RUBY
+        require_relative "lib/listing"
+        sources = { "lib/listing.rb" => File.read("lib/listing.rb") }
+        observer = Ripr::Engine::ReachMap.new(sources, Ripr::Config.load({}))
+        before = observer.observations.fetch("load_reads")
+        observer.capture { Listing.files("first.*") }
+        captured = observer.observations.fetch("load_reads")
+        Listing.files("second.*")
+        puts JSON.generate([before, captured, observer.observations.fetch("load_reads")])
+      RUBY
+      lib = File.expand_path("../lib", __dir__)
+      output, error, status = Open3.capture3(RbConfig.ruby, "-I", lib, "-rripr/config", "-rripr/runtime", "-rripr/engine/reach_map",
+                                             "-e", script, chdir: directory)
+      expect(status).to be_success, error
+      before, captured, after = JSON.parse(output)
+      expect(captured).not_to eq(before)
+      expect(after).to eq(captured)
+    end
+  end
+
   it "fingerprints scalar boot reads without publishing their contents" do
     boot = <<~RUBY
       raise unless File.size?('empty.txt').nil?
