@@ -17,6 +17,7 @@ module Ripr
       SAFE_FILESYSTEM = (READS + FILE_QUERIES + DIRECTORY_QUERIES + FILE_HANDLES).freeze
       PROCESSES = %i[system exec fork spawn ` popen].freeze
       PROCESS_OWNERS = [Kernel, Kernel.singleton_class, Process.singleton_class, IO.singleton_class].freeze
+      KERNEL_RANDOM_OWNERS = [Kernel, Kernel.singleton_class].freeze
       ARRAY_RANDOM = %i[sample shuffle shuffle!].freeze
       RUNTIME_EFFECTS = (%i[now current today new at clock_gettime random_number rand srand
                             uuid hex bytes urandom pid ppid] + ARRAY_RANDOM).freeze
@@ -196,7 +197,8 @@ module Ripr
         else
           [Time, Process, Random, Thread, ::SecureRandom].any? { |type| SAME.bind_call(type, receiver) } ||
             (defined?(::Date) && SAME.bind_call(::Date, receiver)) || (defined?(::DateTime) && SAME.bind_call(::DateTime, receiver)) ||
-            (owner == Kernel && %i[rand srand].include?(call)) || (owner == Array && ARRAY_RANDOM.include?(call))
+            (KERNEL_RANDOM_OWNERS.include?(owner) && %i[rand srand].include?(call)) ||
+            (owner == Array && ARRAY_RANDOM.include?(call))
         end
       end
 

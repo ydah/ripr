@@ -144,6 +144,19 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  %w[rand srand].each do |operation|
+    it "reruns the baseline when boot calls Kernel.#{operation}" do
+      with_project do |directory|
+        File.write(File.join(directory, "setup.rb"), "Kernel.#{operation}(1)\n")
+        options = %w[--boot setup.rb --jobs 1]
+        command(directory, *options)
+
+        report, = command(directory, *options)
+        expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
   it "checks the baseline again when a symlinked boot helper observes a changed path" do
     with_project do |directory|
       Dir.mktmpdir("ripr-boot-link") do |external|

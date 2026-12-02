@@ -246,6 +246,7 @@ RSpec.describe Ripr::Engine::BootContext do
       RubyVM::AbstractSyntaxTree.parse('true')
       RubyVM::InstructionSequence.compile('true').label
       Class.new { def enable = true }.new.enable
+      Class.new { def rand(limit) = limit }.new.rand(7)
     RUBY
 
     initial = fingerprint
