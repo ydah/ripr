@@ -369,11 +369,15 @@ RSpec.describe "ripr shared shard plan" do
       test = File.join(directory, "test/subject_test.rb")
       replacement = "require_relative '../.ripr/helper'\n    assert_equal false, Subject.low?(SHARD_TEST_DEPENDENCY)"
       File.write(test, File.read(test).sub("assert_equal false, Subject.low?(5)", replacement))
+      File.write(File.join(directory, ".rspec"), "# Project options\n")
+      git(directory, "add", ".rspec")
       commit(directory)
       command(directory, "shard-plan", "1")
       command(directory, "--shard", "1/1", "--report-dir", ".ripr/before")
       fragment = ".ripr/before/shard.json"
       command(directory, "merge", fragment)
+      output, = command(directory, "--reporter", "agent")
+      expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 3)
       snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
 
       FileUtils.ln_sf("updated/helper.rb", link)

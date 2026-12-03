@@ -95,12 +95,12 @@ module Ripr
       end
 
       def self.verified_inputs(identity)
-        files = identity.fetch("loaded_features").merge(identity.fetch("test_load_inputs"))
+        features = identity.fetch("loaded_features").merge(identity.fetch("test_load_inputs"))
         project_inputs = identity.fetch("inputs").fetch("boot_inputs").merge(identity.fetch("test_inputs"))
-        files = project_inputs.transform_keys { |path| File.expand_path(path) }.merge(files)
-        raise ArgumentError, "shard plan test, Ruby, or boot inputs have changed" unless ShardPlan.feature_inputs(files.keys) == files
+        files = project_inputs.transform_keys { |path| File.expand_path(path) }
+        raise ArgumentError, "shard plan test, Ruby, or boot inputs have changed" unless ShardPlan.matching_file_inputs?(files:, features:)
 
-        { "environment" => identity.fetch("runtime").last, "files" => files }
+        { "environment" => identity.fetch("runtime").last, "files" => files, "features" => features }
       rescue SystemCallError, IOError
         raise ArgumentError, "cannot verify shard plan test, Ruby, or boot inputs"
       end
