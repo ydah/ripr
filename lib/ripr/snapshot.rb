@@ -14,7 +14,7 @@ module Ripr
     end
 
     def self.feature_fingerprint(path, root: Dir.pwd, resolved: File.realpath(path))
-      target = resolved.delete_prefix("#{root}/")
+      target = resolved.delete_prefix("#{File.realpath(root)}/")
       Digest::SHA256.hexdigest("#{target}\0#{Digest::SHA256.file(resolved).hexdigest}")
     end
 
