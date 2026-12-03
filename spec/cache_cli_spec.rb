@@ -548,25 +548,39 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
-  it "rebuilds the baseline and verdict after a required project helper changes" do
-    with_project do |directory|
-      FileUtils.mkdir_p(File.join(directory, "support"))
-      helper = File.join(directory, "support/age.rb")
-      File.write(helper, "ADULT_AGE = 20\n")
-      test = File.join(directory, "test/sample_test.rb")
-      File.write(test, "require_relative '../support/age'\n#{File.read(test).sub('adult?(20)', 'adult?(ADULT_AGE)')}")
+  { "at test loading" => false, "during tests" => true }.each do |phase, lazy|
+    it "rebuilds the baseline and verdict after a project helper required #{phase} changes" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, "support"))
+        helper = File.join(directory, "support/age.rb")
+        File.write(helper, "ADULT_AGE = 20\n")
+        test = File.join(directory, "test/sample_test.rb")
+        require_helper = "require_relative '../support/age'"
+        source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+        source = if lazy
+                   source.sub("def test_adult\n", "def test_adult\n    #{require_helper}\n")
+                 else
+                   "#{require_helper}\n#{source}"
+                 end
+        File.write(test, source)
 
-      cold, = command(directory)
-      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
-      warm, = command(directory)
-      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
 
-      File.write(helper, "ADULT_AGE = 18\n")
-      updated, = command(directory)
-      expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
-      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
-      clean, = command(directory, "--full")
-      expect(updated.fetch("summary")).to eq(clean.fetch("summary"))
+        extra_test = File.join(directory, "test/other_test.rb")
+        File.write(extra_test, "class OtherTest < Minitest::Test\n  def test_other = assert(true)\nend\n")
+        partial, = command(directory)
+        expect(partial.dig("run", "metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 1)
+
+        File.write(helper, "ADULT_AGE = 18\n")
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 3, "reused" => 0)
+        clean, = command(directory, "--full")
+        expect(updated.fetch("summary")).to eq(clean.fetch("summary"))
+      end
     end
   end
 
