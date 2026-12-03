@@ -223,13 +223,16 @@ RSpec.describe Ripr::Engine::MethodExits do
   it "records a verified exception unwind through nested calls" do
     instance = subject_class.new
     targets = { "Sample#delegate" => instance.method(:delegate), "Sample#fail_with" => instance.method(:fail_with) }
-    _, observations = described_class.observe(targets) do
-      as_test("assertion") do
-        instance.delegate(ArgumentError.new("invalid"))
-      rescue ArgumentError
-        :handled
+    observations = nil
+    expect do
+      _, observations = described_class.observe(targets) do
+        as_test("assertion") do
+          instance.delegate(ArgumentError.new("invalid"))
+        rescue ArgumentError
+          :handled
+        end
       end
-    end
+    end.not_to raise_error
 
     expected = { "assertion" => [%w[raise ArgumentError]] }
     expect(observations).to eq("Sample#delegate" => expected, "Sample#fail_with" => expected)
