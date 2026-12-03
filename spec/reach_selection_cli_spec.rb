@@ -673,6 +673,51 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  [false, true].each do |lazy|
+    it "keeps verdicts current after an ignored Ruby helper changes #{lazy ? 'during tests' : 'at test loading'}" do
+      application = <<~RUBY
+        module Sample
+          def self.calculate(amount) = amount >= 2
+          def self.positive? = true
+        end
+      RUBY
+      import = 'require_relative "../support/generated_expectation"'
+      tests = <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        #{import unless lazy}
+
+        class SampleTest < Minitest::Test
+          def test_calculate = assert(Sample.calculate(4))
+
+          def test_generated_expectation
+            #{import if lazy}
+            assert(GeneratedExpectation.allowed?)
+          end
+        end
+      RUBY
+      helper = "support/generated_expectation.rb"
+      contents = "module GeneratedExpectation; def self.allowed? = Sample.positive?; end\n"
+      files = { ".gitignore" => "/.ripr/\n/support/\n", ".ripr.yml" => "operators: [comparison]\n",
+                "lib/sample.rb" => application, "test/sample_test.rb" => tests, helper => contents }
+
+      with_project(files) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", application.sub("amount >= 2", "amount >= 3"))
+        expect(baseline_count(select_report(directory, base))).to eq(1)
+        cached = report(directory, base)
+        expect(cached.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        write(directory, helper, contents.sub("Sample.positive?", "Sample.calculate(3)"))
+        selected = select_report(directory, base)
+        full = report(directory, base, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        expect(selected.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
   it "falls back to the full baseline on an environment change" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)

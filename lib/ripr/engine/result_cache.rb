@@ -54,7 +54,7 @@ module Ripr
       end
 
       def result_for(mutant, probe: nil)
-        return if @config[:full] || !@config[:only].empty?
+        return if @config[:full] || @config[:reach_map] || !@config[:only].empty?
 
         record = @previous.fetch("mutants", {})[mutant.fetch("full_id")]
         return if @config[:verify_not_infected] && record.is_a?(Hash) && record["status"] == "not_infected"
