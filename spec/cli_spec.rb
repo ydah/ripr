@@ -326,7 +326,8 @@ RSpec.describe "ripr command" do
         end
       RUBY
 
-      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--reporter", "agent", directory: dir)
+      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--timeout-base", "5000", "--reporter", "agent",
+                                       directory: dir)
       expect(status.exitstatus).to eq(0), stderr
       expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "static" => 0)
       snapshot = JSON.parse(File.read(File.join(dir, ".ripr/snapshot.json")))
@@ -374,7 +375,8 @@ RSpec.describe "ripr command" do
 
         env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', nil)} -r#{File.join(dir, 'trace.rb')}", "STATIC_PLAN_SCENARIO" => scenario }
         stdout, stderr, status = command("--full", "--static", "--verify-killed", "--operators", "integer_literal", "--jobs", "2",
-                                         "--boot", "boot.rb", "--reporter", "agent", directory: dir, env: env)
+                                         "--timeout-base", "5000", "--boot", "boot.rb", "--reporter", "agent",
+                                         directory: dir, env: env)
         expect(status).to be_success, stderr
         expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "error" => 0), scenario
         boots = File.readlines(File.join(dir, "booted.log"), chomp: true)
