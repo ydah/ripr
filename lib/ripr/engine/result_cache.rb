@@ -146,11 +146,10 @@ module Ripr
       end
 
       def matching_shard_inputs?(inputs, environment_hash)
-        return false unless inputs.is_a?(Hash) && inputs["environment"] == environment_hash && inputs["files"].is_a?(Hash)
+        return false unless inputs.is_a?(Hash) && inputs["environment"] == environment_hash
 
         require_relative "shard_plan"
-        files = inputs.fetch("files")
-        ShardPlan.feature_inputs(files.keys) == files
+        ShardPlan.matching_file_inputs?(files: inputs["files"], features: inputs["features"])
       rescue SystemCallError, IOError
         false
       end
