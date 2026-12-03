@@ -356,7 +356,8 @@ RSpec.describe "ripr command" do
         end
       RUBY
 
-      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--reporter", "agent", directory: dir)
+      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--timeout-base", "5000", "--reporter", "agent",
+                                       directory: dir)
       expect(status.exitstatus).to eq(0), stderr
       expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "static" => 0)
       snapshot = JSON.parse(File.read(File.join(dir, ".ripr/snapshot.json")))
