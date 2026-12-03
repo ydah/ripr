@@ -582,6 +582,42 @@ RSpec.describe "incremental ripr commands" do
         expect(updated.fetch("summary")).to eq(clean.fetch("summary"))
       end
     end
+
+    it "rebuilds a warm cache when a symlink required #{phase} changes its relative dependencies" do
+      with_project do |directory|
+        support = File.join(directory, "support")
+        { "original" => 20, "updated" => 18 }.each do |name, age|
+          folder = File.join(support, name)
+          FileUtils.mkdir_p(folder)
+          if lazy
+            File.write(File.join(folder, "age.rb"), "require_relative 'setting'\n")
+            File.write(File.join(folder, "setting.rb"), "ADULT_AGE = #{age}\n")
+          else
+            File.write(File.join(folder, "age.rb"), "ADULT_AGE = Integer(File.read(File.join(__dir__, 'setting.txt')))\n")
+            File.write(File.join(folder, "setting.txt"), age.to_s)
+          end
+        end
+        link = File.join(support, "age.rb")
+        File.symlink("original/age.rb", link)
+        test = File.join(directory, "test/sample_test.rb")
+        require_helper = "require_relative '../support/age'"
+        source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+        source = lazy ? source.sub("def test_adult\n", "def test_adult\n    #{require_helper}\n") : "#{require_helper}\n#{source}"
+        File.write(test, source)
+
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        FileUtils.ln_sf("updated/age.rb", link)
+        updated, = command(directory)
+        full, = command(directory, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
   end
 
   it "rebuilds the baseline after auxiliary test data changes" do

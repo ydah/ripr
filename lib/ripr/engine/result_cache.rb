@@ -34,12 +34,15 @@ module Ripr
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         project_root = "#{Dir.pwd}/"
         required = $LOADED_FEATURES.filter_map do |path|
-          path.delete_prefix(project_root) if path.start_with?(project_root)
-        end
-        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required - sources.keys)).uniq.select do |path|
+          [path.delete_prefix(project_root), true] if path.start_with?(project_root)
+        end.to_h
+        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys)).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
-        dependencies = auxiliary.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
+        dependencies = auxiliary.sort.to_h do |path|
+          checksum = required.key?(path) ? Snapshot.feature_fingerprint(path) : Digest::SHA256.file(path).hexdigest
+          [path, checksum]
+        end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
         context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
                    settings, dependencies, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil)]
@@ -129,7 +132,7 @@ module Ripr
           next unless path.start_with?(prefix) && !sources.key?(path.delete_prefix(prefix))
 
           resolved = File.realpath(path)
-          checksum = Digest::SHA256.file(resolved).hexdigest if resolved.start_with?(prefix) && File.file?(resolved)
+          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if resolved.start_with?(prefix) && File.file?(resolved)
           [path, checksum]
         rescue SystemCallError, IOError, ArgumentError
           [path, nil]
