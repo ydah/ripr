@@ -84,8 +84,9 @@ module Ripr
       end
 
       def self.feature_inputs(features)
+        root = Dir.pwd
         features.select { |path| path.start_with?("/") && File.file?(path) }.sort.uniq.to_h do |path|
-          [path, Digest::SHA256.file(path).hexdigest]
+          [path, Snapshot.feature_fingerprint(path, root:)]
         end
       end
 
