@@ -91,10 +91,11 @@ module Ripr
       end
 
       def self.stop(state)
-        Process.kill("KILL", -state.fetch(:pid))
-      rescue Errno::ESRCH
+        pid = state.fetch(:pid)
+        Process.kill("KILL", -pid)
+      rescue Errno::ESRCH, Errno::EPERM
         begin
-          Process.kill("KILL", state.fetch(:pid))
+          Process.kill("KILL", pid) unless state[:wait_status]
         rescue StandardError
           nil
         end
