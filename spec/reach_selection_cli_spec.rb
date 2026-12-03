@@ -673,8 +673,8 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
-  [false, true].each do |lazy|
-    it "keeps verdicts current after an ignored Ruby helper changes #{lazy ? 'during tests' : 'at test loading'}" do
+  { "at test loading" => false, "during tests" => true }.each do |phase, lazy|
+    it "keeps verdicts current after an ignored Ruby helper changes #{phase}" do
       application = <<~RUBY
         module Sample
           def self.calculate(amount) = amount >= 2
