@@ -174,6 +174,10 @@ RSpec.describe "incremental mutation results" do
         Ripr::Snapshot.feature_fingerprint(path, root:)
       end
       expect(fingerprints.uniq.size).to eq(1)
+
+      aliased = File.join(directory, "checkout-link")
+      File.symlink(File.join(directory, "relocated"), aliased)
+      expect(Ripr::Snapshot.feature_fingerprint(File.join(aliased, "helper.rb"), root: aliased)).to eq(fingerprints.first)
     end
   end
 
