@@ -155,7 +155,7 @@ module Ripr
           tests = adapter.tests
           result = run_baseline(minimum_timeout_ms: @config[:timeout].fetch("base_ms")) do
             baseline = reach_map.capture(loading: false) { run_baseline_tests(adapter, nil) }
-            baseline.merge("observations" => reach_map.observations)
+            baseline.merge("observations" => reach_map.observations, "required_inputs" => reach_map.required_inputs)
           end
           [result, tests, database_inputs]
         end

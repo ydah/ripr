@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq"
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 3
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(

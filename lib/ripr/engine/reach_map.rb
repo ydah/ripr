@@ -58,7 +58,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 2, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 3, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -110,6 +110,16 @@ module Ripr
         @test_inputs.merge(fingerprints(paths)).sort.to_h
       end
 
+      def required_inputs
+        prefix = "#{@root}/"
+        paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys)
+      end
+
+      def matching_required_inputs?(inputs)
+        inputs.is_a?(Hash) && fingerprints(inputs.keys) == inputs
+      end
+
       def test_metadata(test)
         { "file" => relative_input(test.fetch("file")), "line" => test.fetch("line") }
       end
@@ -136,12 +146,14 @@ module Ripr
 
         raise ArgumentError, "Git HEAD changed during reach-map capture" unless git.clean_head == base
 
-        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs?
+        required = result.fetch("required_inputs")
+        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs? && matching_required_inputs?(required)
 
         inputs = test_inputs(test_files + tests.values.map { |test| test.fetch("file") })
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
                                     "framework" => framework, "database_inputs" => database_inputs, "tests" => tests,
-                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files)
+                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files,
+                                    "required_inputs" => required)
         atomic_write(manifest.merge(result.fetch("observations")))
         PATH
       end
