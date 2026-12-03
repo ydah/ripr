@@ -367,7 +367,7 @@ module Ripr
         if @sharding
           @sharding.write_result(@config[:report_dir], results)
         elsif !@metrics["baseline_reach_map"]
-          @cache.write(results, @baseline, @metrics)
+          @cache.write(results, @baseline, @metrics, test_load_inputs: @test_load_inputs)
         end
         results
       end
@@ -621,7 +621,11 @@ module Ripr
         fresh&.fetch("tests")&.each_value { |test| test["file"] = relative(test.fetch("file")) }
         @baseline = cache.combine(fresh, load_reached: load_reached)
         @metrics["baseline_reused"] = cache.reused_count.positive?
-        return unless @sharding
+        unless @sharding
+          previous_inputs = cache.reused_count.positive? ? @cache.previous.fetch("test_load_inputs") : {}
+          @test_load_inputs = previous_inputs.merge(fresh&.fetch("test_load_inputs", {}) || {})
+          return
+        end
 
         @baseline["outcomes"] = fresh.fetch("outcomes")
         @shard_boot["test_load_inputs"] = fresh.fetch("test_load_inputs")
@@ -696,7 +700,13 @@ module Ripr
         run_baseline(allow_failure: allow_failure) do
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
+          root = Dir.pwd
+          loaded_features = $LOADED_FEATURES.dup unless @sharding
           result = run_baseline_tests(adapter, ids, record_outcomes:)
+          if loaded_features
+            features = $LOADED_FEATURES - loaded_features
+            result["test_load_inputs"] = ResultCache.test_load_inputs(features, root:, sources: @sources)
+          end
           result.merge("probe" => probe.snapshot)
         end
       end

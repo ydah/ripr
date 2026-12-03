@@ -22,6 +22,7 @@ module Ripr
         cacheable = !booted || (boot_digest && !shared_baseline)
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"], environment_hash)
+        @previous = {} if !@previous.empty? && !matching_test_load_inputs?(@previous["test_load_inputs"])
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
         lockfiles = %w[Gemfile.lock .rspec .rspec-local]
@@ -84,7 +85,7 @@ module Ripr
         latest&.fetch("killed_by")
       end
 
-      def write(results, baseline, metrics)
+      def write(results, baseline, metrics, test_load_inputs: {})
         return if @repeated_baseline
 
         records = @previous.fetch("mutants", {}).select do |id, record|
@@ -101,7 +102,8 @@ module Ripr
         end
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
-                                                         "mutants" => records, "baseline" => baseline, "metrics" => metrics)
+                                                         "mutants" => records, "baseline" => baseline, "metrics" => metrics,
+                                                         "test_load_inputs" => test_load_inputs)
         @snapshot.write(snapshot)
       end
 
@@ -110,7 +112,7 @@ module Ripr
         records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, env_hash, test_hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
         Snapshot.new.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
-                                      "metrics" => metrics, "shard_inputs" => inputs))
+                                      "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {}))
       end
 
       def self.snapshot_record(result, env_hash, test_hashes)
@@ -120,7 +122,24 @@ module Ripr
         record
       end
 
+      def self.test_load_inputs(features, root: Dir.pwd, sources: {})
+        prefix = "#{root}/"
+        features.filter_map do |path|
+          next unless path.start_with?(prefix) && !sources.key?(path.delete_prefix(prefix))
+
+          resolved = File.realpath(path)
+          checksum = Digest::SHA256.file(resolved).hexdigest if resolved.start_with?(prefix) && File.file?(resolved)
+          [path, checksum]
+        rescue SystemCallError, IOError, ArgumentError
+          [path, nil]
+        end.sort.to_h
+      end
+
       private
+
+      def matching_test_load_inputs?(inputs)
+        inputs.is_a?(Hash) && inputs.values.all?(String) && self.class.test_load_inputs(inputs.keys) == inputs
+      end
 
       def matching_shard_inputs?(inputs, environment_hash)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == environment_hash && inputs["files"].is_a?(Hash)
