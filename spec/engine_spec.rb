@@ -143,6 +143,34 @@ RSpec.describe "mutation execution" do
     expect { Process.waitpid(signalled.first) }.to raise_error(Errno::ECHILD)
   end
 
+  it "does not block on a timed-out worker when its individual signal is also denied" do
+    original_kill = Process.method(:kill)
+    worker_pid = nil
+    allow(Process).to receive(:kill) do |_signal, pid|
+      worker_pid = pid.abs
+      raise Errno::EPERM
+    end
+    allow(Process).to receive(:detach).and_call_original
+
+    expect do
+      Timeout.timeout(3) { Ripr::Engine::Child.call(timeout_ms: 200) { sleep 5 } }
+    end.to raise_error(Errno::EPERM)
+    expect(Process).to have_received(:detach).with(worker_pid).once
+  ensure
+    if worker_pid
+      begin
+        original_kill.call("KILL", worker_pid)
+      rescue Errno::ESRCH
+        nil
+      end
+      begin
+        Process.waitpid(worker_pid)
+      rescue Errno::ECHILD
+        nil
+      end
+    end
+  end
+
   it "reports why a worker failed to return an object" do
     abrupt = Ripr::Engine::Child.call(timeout_ms: 1000) { exit! 9 }
     array = Ripr::Engine::Child.call(timeout_ms: 1000) { [1, 2] }
