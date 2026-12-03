@@ -174,21 +174,29 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(SelfMutateEngine.suite(ordinary_mutant)).to eq(scheduler_specs)
   end
 
-  it "adds the relevant product evidence example to result-cache mutations" do
+  it "adds product and reach-map evidence examples to result-cache mutations" do
     require_relative "../script/self_mutate_engine"
 
     location = { file: "lib/ripr/engine/result_cache.rb" }
     examples = {
-      "valid_record?" => "reruns a cached result with malformed product evidence",
-      "result_for" => "drops product evidence when call-graph reuse downgrades the diagnosis"
+      "valid_record?" => [["spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"]],
+      "result_for" => [
+        ["spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"],
+        ["spec/reach_selection_cli_spec.rb", "keeps verdicts current after an ignored Ruby helper changes"]
+      ]
     }
-    examples.each do |method, description|
+    base = SelfMutateEngine::SUITES.fetch("result_cache.rb")
+    examples.each do |method, expected|
       mutant = { location: location, subject: "Ripr::Engine::ResultCache##{method}" }
       suite = SelfMutateEngine.suite(mutant)
-      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("result_cache.rb"))
-      path, line = suite.last.split(":")
-      expect(path).to eq("spec/literal_products_spec.rb")
-      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}"))
+      expect(suite.take(base.size)).to eq(base)
+      selectors = suite.drop(base.size)
+      expect(selectors.size).to eq(expected.size)
+      selectors.zip(expected).each do |selector, (file, description)|
+        path, line = selector.split(":")
+        expect(path).to eq(file)
+        expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}))
+      end
     end
   end
 
