@@ -163,6 +163,20 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
+  it "keeps loaded-file fingerprints valid after relocating a project" do
+    Dir.mktmpdir("ripr-feature-fingerprint") do |directory|
+      fingerprints = %w[original relocated].map do |checkout|
+        root = File.join(directory, checkout)
+        FileUtils.mkdir_p(File.join(root, "support"))
+        File.write(File.join(root, "support/helper.rb"), "require_relative 'setting'\n")
+        path = File.join(root, "helper.rb")
+        File.symlink("support/helper.rb", path)
+        Ripr::Snapshot.feature_fingerprint(path, root:)
+      end
+      expect(fingerprints.uniq.size).to eq(1)
+    end
+  end
+
   it "reuses only matching identities, methods, environments, and test hashes" do
     record = mutant.merge("env_hash" => "environment", "status" => "killed", "tests" => { "test/a_test.rb" => "test-one" })
     options = { env_hash: "environment", test_hashes: { "test/a_test.rb" => "test-one" } }
