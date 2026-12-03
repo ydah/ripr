@@ -118,6 +118,25 @@ RSpec.describe "mutation execution" do
     end
   end
 
+  it "keeps completed results and reaps timed-out workers when process-group signals are denied" do
+    signalled = []
+    allow(Process).to receive(:kill).and_wrap_original do |kill, signal, pid|
+      raise Errno::EPERM if pid.negative?
+
+      signalled << pid
+      kill.call(signal, pid)
+    end
+
+    completed = Ripr::Engine::Child.call(timeout_ms: 1000) { { "answer" => 42 } }
+    expect(completed).to eq("answer" => 42)
+    expect(signalled).to be_empty
+
+    timed_out = Ripr::Engine::Child.call(timeout_ms: 200) { sleep 1 }
+    expect(timed_out).to eq("status" => "timeout")
+    expect(signalled.length).to eq(1)
+    expect { Process.waitpid(signalled.first) }.to raise_error(Errno::ECHILD)
+  end
+
   it "reports why a worker failed to return an object" do
     abrupt = Ripr::Engine::Child.call(timeout_ms: 1000) { exit! 9 }
     array = Ripr::Engine::Child.call(timeout_ms: 1000) { [1, 2] }
