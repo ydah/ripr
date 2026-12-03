@@ -4,6 +4,7 @@ require "tempfile"
 require "fileutils"
 require "json"
 require_relative "../core/call_graph"
+require_relative "../snapshot"
 require_relative "../version"
 
 module Ripr
@@ -113,11 +114,11 @@ module Ripr
       def required_inputs
         prefix = "#{@root}/"
         paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
-        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys)
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true)
       end
 
       def matching_required_inputs?(inputs)
-        inputs.is_a?(Hash) && fingerprints(inputs.keys) == inputs
+        inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
       end
 
       def test_metadata(test)
@@ -333,19 +334,26 @@ module Ripr
         path && !path.start_with?("<", "(") && File.expand_path(path, @root).start_with?("#{@root}/")
       end
 
-      def relative_input(path)
+      def relative_input(path, resolved: nil)
         absolute = File.expand_path(path, @root)
-        unless absolute.start_with?("#{@root}/") && File.realpath(absolute).start_with?("#{@root}/")
+        unless absolute.start_with?("#{@root}/") && (resolved || File.realpath(absolute)).start_with?("#{@root}/")
           raise ArgumentError, "reach-map requires project inputs inside the Git worktree: #{path}"
         end
 
         absolute.delete_prefix("#{@root}/")
       end
 
-      def fingerprints(paths)
+      def fingerprints(paths, track_resolution: false)
         absolute_paths = paths.map { |path| File.expand_path(path, @root) }
         absolute_paths.uniq.sort.select { |path| File.file?(path) }.to_h do |path|
-          [relative_input(path), Digest::SHA256.file(path).hexdigest]
+          resolved = File.realpath(path)
+          relative = relative_input(path, resolved:)
+          checksum = if track_resolution
+                       Snapshot.feature_fingerprint(path, root: @root, resolved:)
+                     else
+                       Digest::SHA256.file(resolved).hexdigest
+                     end
+          [relative, checksum]
         end
       end
 

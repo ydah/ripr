@@ -646,6 +646,47 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "falls back after a lazily required symlink changes its relative dependencies" do
+    application = <<~RUBY
+      module Sample
+        def self.calculate(amount) = amount >= 2
+      end
+    RUBY
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+
+      class SampleTest < Minitest::Test
+        def test_calculate = assert(Sample.calculate(4))
+
+        def test_boundary
+          require_relative "../support/expectation"
+          assert(EXPECTATION.call)
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n/support/\n", ".ripr.yml" => "operators: [comparison]\n",
+              "lib/sample.rb" => application, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      { "original" => "true", "updated" => "Sample.calculate(3)" }.each do |name, expectation|
+        write(directory, "support/#{name}/expectation.rb", "require_relative 'setting'\n")
+        write(directory, "support/#{name}/setting.rb", "EXPECTATION = -> { #{expectation} }\n")
+      end
+      link = File.join(directory, "support/expectation.rb")
+      File.symlink("original/expectation.rb", link)
+      base = capture(directory)
+      write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
+      expect(baseline_count(select_report(directory, base))).to eq(1)
+
+      FileUtils.ln_sf("updated/expectation.rb", link)
+      selected = select_report(directory, base)
+      full = report(directory, base, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+      expect(baseline_count(selected)).to eq(2)
+    end
+  end
+
   it "falls back to the full baseline on an environment change" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
