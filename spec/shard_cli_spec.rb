@@ -134,13 +134,14 @@ RSpec.describe "ripr shared shard plan" do
   it "applies the configured RSpec random seed only to repeated and shared baselines" do
     spec = <<~SOURCE
       require_relative "../lib/subject"
+      srand(12_345)
 
       RSpec.describe Subject do
         it "uses the expected random seed" do
           if ENV["RIPR_FIXTURE_SEED"]
             expect(Random.seed).to eq(Integer(ENV.fetch("RIPR_FIXTURE_SEED")))
           else
-            expect(Random.seed).to be >= 0
+            expect(Random.seed).to eq(12_345)
           end
           expect(Subject.low?(5)).to be(false)
         end
