@@ -724,19 +724,24 @@ RSpec.describe "incremental ripr commands" do
       File.write(helper, "ADULT_AGE = 20\n")
       test = File.join(directory, "test/sample_test.rb")
       source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
-      File.write(test, "load #{helper.dump}\n#{source}")
 
-      first, = command(directory)
-      expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
-      warm, = command(directory)
-      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+      Dir.mktmpdir("ripr-cache-alias") do |temporary|
+        checkout = File.join(temporary, "checkout")
+        File.symlink(directory, checkout)
+        File.write(test, "load #{File.join(checkout, 'support/age.rb').dump}\n#{source}")
 
-      File.write(helper, "ADULT_AGE = 18\n")
-      updated, = command(directory)
-      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
-      expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
-      full, = command(directory, "--full")
-      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+        first, = command(directory)
+        expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(helper, "ADULT_AGE = 18\n")
+        updated, = command(directory)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        full, = command(directory, "--full")
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      end
     end
   end
 
@@ -771,6 +776,53 @@ RSpec.describe "incremental ripr commands" do
         expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
         full, = command(directory, "--full")
         expect(warm.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
+  %w[dynamic static].each do |mode|
+    it "reruns a mutation after a Ruby helper loaded only by a #{mode} mutation worker changes" do
+      with_project do |directory|
+        options = []
+        if mode == "static"
+          File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+            module Sample
+              SUPPORTED = true
+              def self.adult?(_age) = SUPPORTED
+            end
+          RUBY
+          options = %w[--static --operators boolean_literal]
+        end
+        helper = File.join(directory, "support/fallback.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "REJECT_FALLBACK = true\n")
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+
+          class SampleTest < Minitest::Test
+            def test_adult
+              return if Sample.adult?(18)
+
+              require_relative "../support/fallback"
+              refute REJECT_FALLBACK
+            end
+          end
+        RUBY
+
+        first, = command(directory, *options)
+        expect(first.fetch("summary")).to include("killed" => 1)
+        warm, = command(directory, *options)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(helper, "REJECT_FALLBACK = false\n")
+        updated, = command(directory, *options)
+        expect(updated.fetch("summary")).to include("killed" => 0, "survived" => 1)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+        still_warm, = command(directory, *options)
+        expect(still_warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        full, = command(directory, *options, "--full")
+        expect(still_warm.fetch("summary")).to eq(full.fetch("summary"))
       end
     end
   end

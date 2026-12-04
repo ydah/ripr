@@ -3,12 +3,15 @@
 require "json"
 require_relative "shard_plan"
 require_relative "method_exits"
+require_relative "result_cache"
 require_relative "../literal_products"
 require_relative "../core/classifier"
 
 module Ripr
   module Engine
     class ShardMerge
+      attr_reader :worker_load_inputs
+
       def self.call(plan, digest, artifact_paths)
         new(plan, digest).call(artifact_paths)
       end
@@ -31,6 +34,7 @@ module Ripr
 
       def call(paths)
         shards = {}
+        @worker_load_inputs = {}
         paths.each do |path|
           artifact = read_artifact(path)
           index, results = artifact.values_at("index", "results")
@@ -44,10 +48,17 @@ module Ripr
             raise ArgumentError, "invalid shard result record in shard #{index}: #{path}"
           end
 
+          inputs = artifact["worker_load_inputs"]
+          raise ArgumentError, "invalid shard worker Ruby inputs: #{path}" unless inputs.is_a?(Hash)
+
+          ResultCache.merge_load_inputs!(@worker_load_inputs, inputs)
           shards[index] = results
         end
         missing = (1..@buckets.length).to_a - shards.keys
         raise ArgumentError, "missing shard results for #{missing.join(', ')}" unless missing.empty?
+        unless ResultCache.current_load_inputs?(@worker_load_inputs)
+          raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
+        end
 
         shards.values.flatten(1).sort_by { |record| record.fetch("full_id") }
       end

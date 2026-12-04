@@ -25,7 +25,10 @@ module Ripr
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
-        @previous = {} if !@previous.empty? && !matching_test_load_inputs?(@previous["test_load_inputs"])
+        @previous = {} if !@previous.empty? && !self.class.current_load_inputs?(@previous["test_load_inputs"])
+        unless self.class.current_load_inputs?(@previous.fetch("worker_load_inputs", {}))
+          @previous = @previous.except("mutants", "worker_load_inputs")
+        end
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
         lockfiles = %w[Gemfile.lock .rspec .rspec-local]
@@ -96,7 +99,7 @@ module Ripr
 
       def test_load_inputs_changed?(fresh)
         combined = @previous.fetch("test_load_inputs").merge(fresh) { |_path, before, after| before if before == after }
-        return true unless matching_test_load_inputs?(combined)
+        return true unless self.class.current_load_inputs?(combined)
 
         @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous.fetch("shard_inputs"))
       end
@@ -105,12 +108,15 @@ module Ripr
         @previous = {}
       end
 
-      def write(results, baseline, metrics, test_load_inputs: {})
+      def write(results, baseline, metrics, test_load_inputs: {}, worker_load_inputs: {})
         return if @repeated_baseline
 
         records = @previous.fetch("mutants", {}).select do |id, record|
           method_hash = @method_hashes[id]
           method_hash && valid_record?(record) && record["env_hash"] == @env_hash && record["method_hash"] == method_hash
+        end
+        if !records.empty? || results.any? { |result| result["reused"] }
+          worker_load_inputs = self.class.merge_load_inputs!(@previous.fetch("worker_load_inputs", {}).dup, worker_load_inputs)
         end
         results.each do |result|
           record = self.class.snapshot_record(result, @env_hash, @test_hashes)
@@ -123,16 +129,18 @@ module Ripr
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
-                                                         "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil))
+                                                         "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
+                                                         "worker_load_inputs" => worker_load_inputs)
         @snapshot.write(snapshot)
       end
 
-      def self.write_merged(context, results, baseline, metrics, inputs:)
+      def self.write_merged(context, results, baseline, metrics, inputs:, worker_load_inputs: {})
         env_hash, test_hashes = context.values_at("env_hash", "test_hashes")
         records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, env_hash, test_hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
         Snapshot.new.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
-                                      "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {}))
+                                      "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
+                                      "worker_load_inputs" => worker_load_inputs))
       end
 
       def self.snapshot_record(result, env_hash, test_hashes)
@@ -152,33 +160,45 @@ module Ripr
           next unless script.absolute_path
 
           path = File.expand_path(script.path, root)
-          compiled.merge!(test_load_inputs([path], root:, sources:)) { |_file, before, after| before if before == after }
+          merge_load_inputs!(compiled, test_load_inputs([path], root:, sources:))
         end
         result = trace.enable(&)
+        return [result, {}] if compiled.empty? && $LOADED_FEATURES == previously_loaded
+
         features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
         current = test_load_inputs(features, root:, sources:)
-        inputs = current.to_h { |path, checksum| [path, checksum == compiled[path] ? checksum : nil] }
+        inputs = (current.keys | compiled.keys).to_h do |path|
+          checksum = current[path]
+          [path, checksum == compiled[path] ? checksum : nil]
+        end
         [result, inputs]
+      end
+
+      def self.merge_load_inputs!(inputs, added)
+        inputs.merge!(added) { |_path, before, after| before if before == after }
+      end
+
+      def self.current_load_inputs?(inputs)
+        inputs.is_a?(Hash) && inputs.values.all?(String) && test_load_inputs(inputs.keys) == inputs
       end
 
       def self.test_load_inputs(features, root: Dir.pwd, sources: {})
         prefix = "#{root}/"
         features.filter_map do |path|
-          next unless path.start_with?(prefix) && !sources.key?(path.delete_prefix(prefix))
+          next unless path.start_with?("/") && !sources.key?(path.delete_prefix(prefix))
 
           resolved = File.realpath(path)
-          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if resolved.start_with?(prefix) && File.file?(resolved)
+          local_target = resolved.start_with?(prefix)
+          next unless local_target || path.start_with?(prefix)
+
+          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if local_target && File.file?(resolved)
           [path, checksum]
         rescue SystemCallError, IOError, ArgumentError
-          [path, nil]
+          [path, nil] if path.start_with?(prefix)
         end.sort.to_h
       end
 
       private
-
-      def matching_test_load_inputs?(inputs)
-        inputs.is_a?(Hash) && inputs.values.all?(String) && self.class.test_load_inputs(inputs.keys) == inputs
-      end
 
       def matching_shard_inputs?(inputs)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash
