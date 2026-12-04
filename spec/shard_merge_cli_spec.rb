@@ -84,6 +84,23 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "ignores a merged snapshot whose shard environment disagrees with its cache key" do
+    in_project do |directory|
+      options = %w[--operators comparison --reporter agent]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      ripr(directory, "merge", ".ripr/report/shard.json", *options)
+
+      path = File.join(directory, ".ripr/snapshot.json")
+      snapshot = JSON.parse(File.read(path))
+      snapshot.fetch("shard_inputs")["environment"] = Digest::SHA256.hexdigest("different environment")
+      File.write(path, JSON.generate(snapshot))
+
+      report = JSON.parse(ripr(directory, *options))
+      expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
   def merged_body(stdout)
     report = JSON.parse(stdout).slice("summary", "gaps", "methods", "weak_tests")
     report.fetch("gaps").each { |gap| gap.fetch("covering_tests").each { |test| test.delete("duration_ms") } }
