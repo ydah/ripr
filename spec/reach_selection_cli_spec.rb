@@ -819,7 +819,29 @@ RSpec.describe "ripr reach-map selection" do
       write(app, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(app, base))).to eq(1)
       write(directory, "lib/sibling.rb", "# changed\n")
-      expect(baseline_count(select_report(app, base))).to eq(2)
+      fallback = select_report(app, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: repository paths outside the reach map changed")
+      end
+      expect(baseline_count(fallback)).to eq(2)
+    end
+  end
+
+  %w[none all].each do |coverage|
+    it "uses the ordinary baseline when the reach map selects #{coverage} of the tests" do
+      tests = if coverage == "all"
+                minitest.sub("assert(Sample.positive?)", "assert_equal(5, Sample.calculate)")
+              else
+                minitest.sub("assert_operator(Sample.calculate, :>=, 5)", "assert(Sample.positive?)")
+              end
+      with_project("test/sample_test.rb" => tests) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 1"))
+        fallback = select_report(directory, base) do |diagnostic|
+          expect(diagnostic).to include("reach-map fallback: the map cannot narrow this baseline")
+        end
+        expect(baseline_count(fallback)).to eq(2)
+        expect(File).to exist(File.join(directory, ".ripr/snapshot.json"))
+      end
     end
   end
 
@@ -836,6 +858,57 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "runs the full baseline when selected tests load a new Ruby dependency" do
+    calculation = <<~RUBY.chomp
+      def self.calculate
+        require_relative "../support/optional" if false
+        3 + 2
+      end
+    RUBY
+    before = source.sub("def self.calculate = 3 + 2", calculation)
+    files = {
+      "lib/sample.rb" => before,
+      "support/optional.rb" => "OPTIONAL_HELPER_LOADED = true\n",
+      "test/first_test.rb" => minitest.sub("  def test_positive = assert(Sample.positive?)\n", ""),
+      "test/last_test.rb" => <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        class TrailingTest < Minitest::Test
+          def test_dependency
+            refute defined?(OPTIONAL_HELPER_LOADED), "optional helper changed what the later test observes"
+          end
+        end
+      RUBY
+    }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", before.sub("if false", "if true"))
+      flags = ["--since", base, "--scope", "method", "--reporter", "agent"]
+      _, full_error, full_status = run(directory, *flags)
+      expect(full_status.exitstatus).to eq(4), full_error
+      expect(full_error).to include("optional helper changed what the later test observes")
+
+      [[], %w[--reach-map-files test/last_test.rb]].each do |options|
+        _, error, status = run(directory, *flags, "--reach-map", ".ripr/reach-map.json", *options)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("optional helper changed what the later test observes")
+      end
+    end
+  end
+
+  it "keeps a reduced baseline when selected tests load a recorded Ruby dependency" do
+    original = source.sub("def self.calculate = 3 + 2",
+                          'def self.calculate; require_relative "../support/optional"; 3 + OPTIONAL_ADDEND; end')
+    files = { "lib/sample.rb" => original, "support/optional.rb" => "OPTIONAL_ADDEND = 2\n", "test/sample_test.rb" => minitest }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", original.sub("3 + OPTIONAL_ADDEND", "4 + OPTIONAL_ADDEND"))
+      selected = select_report(directory, base)
+      full = report(directory, base)
+      expect(selected.dig("run", "metrics")).to include("baseline_tests_run" => 1, "baseline_reach_map" => true)
+      expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+    end
+  end
   [nil, "require"].each do |loader|
     it "keeps tests that inspect source directly with the #{loader || 'default'} loader" do
       observer = 'assert_includes(File.read("lib/sample.rb"), "3 + 2")'

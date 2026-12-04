@@ -64,6 +64,9 @@ module SelfMutateEngine
       focused_spec("spec/reach_selection_cli_spec.rb",
                    "restarts from the invoking directory and runs a full baseline after failed narrowing")
     ],
+    "probe_baseline" => [
+      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency")
+    ],
     "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
     "run_baseline_tests" => [
       focused_spec("spec/baseline_stability_cli_spec.rb",
