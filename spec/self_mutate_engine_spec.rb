@@ -160,6 +160,19 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(SelfMutateEngine.suite(mutant)).to include("spec/result_cache_spec.rb", "spec/cache_cli_spec.rb")
   end
 
+  it "exercises merged dependencies when mutating partial baseline validation" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/result_cache.rb" }, subject: "Ripr::Engine::ResultCache#test_load_inputs_changed?" }
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite).to include(*SelfMutateEngine::SUITES.fetch("result_cache.rb"))
+    selectors = suite.grep(%r{\Aspec/shard_merge_cli_spec\.rb:\d+\z})
+    expect(selectors.length).to eq(1)
+    path, line = selectors.first.split(":")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
+      .to include("reruns a merged baseline if an added test changes a retained Ruby dependency")
+  end
+
   it "runs the literal-product diagnosis specs for the Scheduler's product methods" do
     require_relative "../script/self_mutate_engine"
 
