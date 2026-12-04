@@ -50,6 +50,8 @@ module SelfMutateEngine
   )
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
+  REACH_FALLBACK_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
+                                     "runs the full baseline when a requested reach map is missing")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
                                    "preserves exact String guidance through a shared shard baseline and merge")
   STRING_OBSERVATION_SPEC = focused_spec(
@@ -205,7 +207,7 @@ module SelfMutateEngine
     subject = mutant.fetch(:subject)
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
-      return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb",
+      return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, REACH_FALLBACK_SPEC, "spec/shard_cli_spec.rb",
               *SUITES.fetch(file)]
     end
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
