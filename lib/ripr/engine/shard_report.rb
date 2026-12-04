@@ -12,7 +12,9 @@ module Ripr
       def self.write(config, plan_path, paths, stdout:)
         document = ShardPlan.read(plan_path)
         plan = document.data
-        results = ShardMerge.call(plan, document.digest, paths)
+        merge = ShardMerge.new(plan, document.digest)
+        results = merge.call(paths)
+        worker_load_inputs = merge.worker_load_inputs
         identity = plan.fetch("identity")
         raise ArgumentError, "shard plan does not match the merge runtime" unless identity.fetch("runtime") == ShardPlan.runtime_identity
 
@@ -23,13 +25,13 @@ module Ripr
                                                      rails: settings.fetch("rails"), boot: settings["boot"]))
         cache = cache_context(plan)
         inputs = verified_inputs(identity) if cache
-        check_output_paths(config, [plan_path, *paths], cache: !cache.nil?)
+        check_output_paths(config, [plan_path, *paths, *worker_load_inputs.keys], cache: !cache.nil?)
         probe = plan.fetch("baseline").fetch("probe")
         strings = probe.fetch("string_samples", {})
         raise ArgumentError, "shard plan has invalid String observations" unless Value.string_samples?(strings, probe.fetch("samples"))
 
         summary = Reporters.write(results, context, report_config, stdout: stdout, string_samples: strings)
-        ResultCache.write_merged(cache, results, plan.fetch("baseline"), context.metrics, inputs:) if cache
+        ResultCache.write_merged(cache, results, plan.fetch("baseline"), context.metrics, inputs:, worker_load_inputs:) if cache
         summary
       rescue KeyError, TypeError => e
         raise ArgumentError, "invalid shard report context (#{e.class})"

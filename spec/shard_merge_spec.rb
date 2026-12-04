@@ -37,7 +37,8 @@ RSpec.describe Ripr::Engine::ShardMerge do
   end
 
   def write_artifact(directory, index, total, records, name: "shard-#{index}.json", **overrides)
-    document = { "version" => 1, "plan_digest" => digest, "index" => index, "total" => total, "results" => records }
+    document = { "version" => 1, "plan_digest" => digest, "index" => index, "total" => total,
+                 "results" => records, "worker_load_inputs" => {} }
     path = File.join(directory, name)
     File.write(path, JSON.generate(document.merge(overrides.transform_keys(&:to_s))))
     path

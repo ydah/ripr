@@ -3,6 +3,7 @@
 require "digest"
 require_relative "../snapshot"
 require_relative "reach_map"
+require_relative "result_cache"
 
 module Ripr
   module Engine
@@ -184,13 +185,19 @@ module Ripr
         expected.fetch(@index - 1).map { |id| records.fetch(id) }
       end
 
-      def write_result(directory, results)
+      def write_result(directory, results, worker_load_inputs: {})
         path = File.expand_path(RESULT, directory)
         raise ArgumentError, "shard report cannot replace its plan" if path == @path || File.identical?(path, @path)
+        unless ResultCache.current_load_inputs?(worker_load_inputs)
+          raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
+        end
+        if worker_load_inputs.keys.any? { |input| input == path || File.identical?(input, path) }
+          raise ArgumentError, "shard report cannot replace a worker input"
+        end
 
         validate_stable_inputs!
         Snapshot.new(path).write("version" => VERSION, "plan_digest" => @document.digest, "index" => @index, "total" => @total,
-                                 "results" => results)
+                                 "results" => results, "worker_load_inputs" => worker_load_inputs)
       end
 
       private

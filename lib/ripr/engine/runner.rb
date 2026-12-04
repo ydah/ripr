@@ -134,7 +134,13 @@ module Ripr
             active = static_activation(mutant)
           end
         end
-        with_project(active: active) { |adapter| capture_load_output { adapter.run(test_ids, fail_fast: true) } }
+        with_project(active: active, track_cache_inputs: true) do |adapter, setup|
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do
+            capture_load_output { adapter.run(test_ids, fail_fast: true) }
+          end
+          ResultCache.merge_load_inputs!(inputs, setup)
+          inputs.empty? ? result : result.merge("worker_load_inputs" => inputs)
+        end
       end
 
       def record_reach_map
@@ -367,9 +373,9 @@ module Ripr
         results = scheduler.call(selected, adapter, &)
         @profile&.phase("mutation", started)
         if @sharding
-          @sharding.write_result(@config[:report_dir], results)
+          @sharding.write_result(@config[:report_dir], results, worker_load_inputs: scheduler.worker_load_inputs)
         elsif !@metrics["baseline_reach_map"]
-          @cache.write(results, @baseline, @metrics, test_load_inputs: @test_load_inputs)
+          @cache.write(results, @baseline, @metrics, test_load_inputs: @test_load_inputs, worker_load_inputs: scheduler.worker_load_inputs)
         end
         results
       end

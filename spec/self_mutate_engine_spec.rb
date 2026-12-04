@@ -205,6 +205,18 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "runs the cache and shard regressions for mutations to worker dependency tracking" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/scheduler.rb" }, subject: "Ripr::Engine::Scheduler#run_workers" }
+    examples = SelfMutateEngine.suite(mutant).grep(/:\d+\z/).to_h do |selector|
+      path, line = selector.split(":")
+      [path, File.readlines(File.join(root, path)).fetch(Integer(line) - 1)]
+    end
+    expect(examples.fetch("spec/cache_cli_spec.rb")).to include("loaded only by a")
+    expect(examples.fetch("spec/shard_merge_cli_spec.rb")).to include("only loaded by a mutation worker")
+  end
+
   it "adds the disjoint shard CLI example to the selection and cost suites" do
     require_relative "../script/self_mutate_engine"
 
