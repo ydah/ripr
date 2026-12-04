@@ -29,7 +29,6 @@ module SelfMutateEngine
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
-  SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
   RESULT_CACHE_PRODUCT_SPECS = {
@@ -46,6 +45,9 @@ module SelfMutateEngine
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                      "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
+  VERIFY_REPLAY_SPEC = focused_spec(
+    "spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"
+  )
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
@@ -57,6 +59,10 @@ module SelfMutateEngine
                                           "loads fewer \#{framework} files when a trailing declaration is independent")
   RUNNER_BASELINE_SPECS = {
     "call" => [SHARD_BASELINE_SPEC, independent_declarations],
+    "execute_selection" => [
+      SHARD_BASELINE_SPEC,
+      focused_spec("spec/reach_selection_cli_spec.rb", "preserves \#{framework} verdicts while only executing the affected baseline test")
+    ],
     "load_project" => [RAILS_BASELINE_SPEC],
     "load_tests" => [
       independent_declarations,
@@ -213,7 +219,8 @@ module SelfMutateEngine
       tests.delete(RAILS_BASELINE_SPEC) unless gemfile == RAILS_GEMFILE
       return tests
     end
-    return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
+    return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if subject == "Ripr::Engine::Scheduler#shard_costs"
+    return [*SUITES.fetch(file), VERIFY_REPLAY_SPEC] if subject == "Ripr::Engine::Scheduler#verify_kills"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
     return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
 

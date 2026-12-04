@@ -111,7 +111,12 @@ RSpec.describe "ripr profiling" do
 
   it "marks test counts unknown for interrupted mutants and counts completed tests and replays" do
     with_fixture do |directory|
-      File.write(File.join(directory, "lib/sample.rb"), "module Sample; def self.count; 1; end; end\n")
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.count = 1
+          def self.estimate = 1
+        end
+      RUBY
       File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
         require "minitest/autorun"
         require_relative "../lib/sample"
@@ -122,14 +127,18 @@ RSpec.describe "ripr profiling" do
             sleep(30) if value.zero?
             assert_equal 1, value
           end
+
+          def test_estimate
+            assert_kind_of Integer, Sample.estimate
+          end
         end
       RUBY
       report = command(directory, "--profile", "--operators", "integer_literal", "--timeout-base", "1000", "--verify-killed")
-      expect(report.fetch("summary")).to include("timeout" => 1, "killed" => 1)
+      expect(report.fetch("summary")).to include("timeout" => 1, "killed" => 1, "survived" => 2)
       stats = profile(directory)
       mutations = stats.fetch("mutations")
-      expect(mutations).to include("attempted" => 2, "unknown_test_counts" => 1, "tests_run" => 1, "tests_per_mutation" => 1.0)
-      expect(mutations.fetch("attempts").map { |item| item.fetch("tests_run") }).to contain_exactly(nil, 1)
+      expect(mutations).to include("attempted" => 4, "unknown_test_counts" => 1, "tests_run" => 3, "tests_per_mutation" => 1.0)
+      expect(mutations.fetch("attempts").map { |item| item.fetch("tests_run") }).to contain_exactly(nil, 1, 1, 1)
       expect(stats.fetch("verification")).to include("attempted" => 1, "tests_run" => 1, "unknown_test_counts" => 0)
     end
   end

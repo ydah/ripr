@@ -67,19 +67,26 @@ RSpec.describe "ripr shared shard plan" do
 
   it "plans one baseline and runs disjoint slices without replacing the ordinary snapshot" do
     with_project do |directory|
-      command(directory, "--full")
+      File.open(File.join(directory, "lib/subject.rb"), "a") { |file| file.puts("EXCLUDED = 4 > 3") }
+      commit(directory)
+      output, = command(directory, "--full", "--reporter", "agent")
+      excluded = JSON.parse(output).fetch("summary").fetch("static")
+      expect(excluded).to be_positive
       snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
       expected = JSON.parse(snapshot).fetch("mutants").transform_values { |result| result.fetch("status") }
 
       command(directory, "shard-plan", "2")
       plan = json(directory, ".ripr/shard-plan.json")
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(2)
+      expect(plan.dig("report", "static")).to eq(excluded)
       expect(plan.fetch("shards").flatten).to match_array(expected.keys)
       expect(plan.fetch("shards").map(&:size)).to all(be_positive)
       fragments = (1..2).flat_map do |index|
         output, = command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", "--reporter", "agent",
                           "--fail-on-survived", "--threshold", "100")
-        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(0)
+        report = JSON.parse(output)
+        expect(report.dig("run", "metrics", "baseline_tests_run")).to eq(0)
+        expect(report.fetch("summary").fetch("static")).to eq(0)
         fragment = json(directory, ".ripr/shard-#{index}/shard.json")
         expect(fragment).to include("version" => 1, "index" => index, "total" => 2, "plan_digest" => match(/\A[0-9a-f]{64}\z/))
         expect(fragment.fetch("results").map { |result| result.fetch("full_id") }).to match_array(plan.fetch("shards").fetch(index - 1))
@@ -87,6 +94,9 @@ RSpec.describe "ripr shared shard plan" do
       end
       expect(fragments.to_h { |result| result.values_at("full_id", "status") }).to eq(expected)
       expect(File.binread(File.join(directory, ".ripr/snapshot.json"))).to eq(snapshot)
+
+      merged, = command(directory, "merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json", "--reporter", "agent")
+      expect(JSON.parse(merged).fetch("summary").fetch("static")).to eq(excluded)
     end
   end
 
