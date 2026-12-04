@@ -606,9 +606,8 @@ module Ripr
 
       def prepare_baseline(adapter, probe_table, load_reached)
         tests = discovered_tests(adapter)
-        cache = BaselineCache.new(@cache.previous["baseline"], env_hash: @cache.baseline_env_hash,
-                                                               source_hash: @cache.source_hash, test_hashes: @cache.test_hashes,
-                                                               tests: tests, full: @config[:full] || @config[:reach_map])
+        context = { env_hash: @cache.baseline_env_hash, source_hash: @cache.source_hash, test_hashes: @cache.test_hashes, tests: tests }
+        cache = BaselineCache.new(@cache.previous["baseline"], **context, full: @config[:full] || @config[:reach_map])
         if @sharding&.document
           use_shard_baseline(cache, tests, probe_table)
           return
@@ -621,6 +620,12 @@ module Ripr
           fresh = reach_baseline(adapter, probe_table, load_reached)
           fresh ||= probe_baseline(adapter, probe_table, cache.test_ids) unless cache.test_ids == []
           @metrics["baseline_tests_run"] = fresh ? fresh.fetch("tests").length : 0
+          if fresh && cache.reused_count.positive? && @cache.test_load_inputs_changed?(fresh.fetch("test_load_inputs"))
+            @cache.discard_previous
+            cache = BaselineCache.new(nil, **context, full: true)
+            fresh = probe_baseline(adapter, probe_table, nil)
+            @metrics["baseline_tests_run"] += fresh.fetch("tests").length
+          end
         end
         fresh&.fetch("tests")&.each_value { |test| test["file"] = relative(test.fetch("file")) }
         @baseline = cache.combine(fresh, load_reached: load_reached)

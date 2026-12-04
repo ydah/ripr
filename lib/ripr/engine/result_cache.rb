@@ -93,6 +93,15 @@ module Ripr
         latest&.fetch("killed_by")
       end
 
+      def test_load_inputs_changed?(fresh)
+        previous = @previous.fetch("test_load_inputs")
+        previous.any? { |path, checksum| fresh.fetch(path, checksum) != checksum } || !matching_test_load_inputs?(previous)
+      end
+
+      def discard_previous
+        @previous = {}
+      end
+
       def write(results, baseline, metrics, test_load_inputs: {})
         return if @repeated_baseline
 
