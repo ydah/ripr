@@ -5,6 +5,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "shellwords"
 require "tmpdir"
 
 RSpec.describe "ripr merge" do
@@ -110,6 +111,35 @@ RSpec.describe "ripr merge" do
         end
         expect(outputs.map { |path| File.binread(path) }).to eq(previous)
       end
+    end
+  end
+
+  it "keeps the project bootstrap command in merged diagnostic suggestions" do
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+      class SampleTest < Minitest::Test
+        def test_adult
+          assert FIXTURE_BOOTED
+          assert Sample.adult?(20)
+        end
+      end
+    RUBY
+    in_project(test_source: test) do |directory|
+      boot = ".ripr/fixture boot.rb"
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, boot), "FIXTURE_BOOTED = true\n")
+      options = ["--operators", "comparison", "--boot", boot]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+
+      report = ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "agent")
+      gap = JSON.parse(report).fetch("gaps").fetch(0)
+      rerun = Shellwords.split(gap.fetch("rerun"))
+      expect(rerun).to eq(["ripr", "--only", gap.fetch("id"), "--boot", boot])
+      expect(Shellwords.split(gap.fetch("accept"))).to eq(["ripr", "accept", gap.fetch("id"), "--boot", boot, "--reason", "..."])
+      verified = ripr(directory, *rerun.drop(1), "--reporter", "agent")
+      expect(JSON.parse(verified).fetch("gaps").fetch(0)).to include("id" => gap.fetch("id"), "kind" => "not_infected")
     end
   end
 

@@ -662,9 +662,11 @@ RSpec.describe "ripr command" do
       gap = JSON.parse(stdout).fetch("gaps").find { |m| m["operator"] == "comparison" }
       _, stderr, status = command("accept", gap.fetch("id"), "--reason", "Specification excludes the exact boundary", directory: dir)
       expect(status.exitstatus).to eq(0), stderr
-      stdout, stderr, status = command("--reporter", "agent", "--full", directory: dir)
+      stdout, stderr, status = command("--reporter", "agent", directory: dir)
       expect(status.exitstatus).to eq(0), stderr
-      expect(JSON.parse(stdout).fetch("summary").fetch("accepted")).to eq(1)
+      report = JSON.parse(stdout)
+      expect(report.fetch("summary").fetch("accepted")).to eq(1)
+      expect(report.dig("run", "metrics", "baseline_reused")).to be(true)
       source_path = File.join(dir, "lib/sample.rb")
       File.write(source_path, File.read(source_path).sub("age >= 18", "age >= 19"))
       stdout, stderr, status = command("--reporter", "agent", "--full", directory: dir)
