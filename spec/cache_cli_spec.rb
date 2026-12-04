@@ -206,6 +206,37 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  { "plain execution" => [], "custom boot" => %w[--boot setup.rb] }.each do |mode, options|
+    it "rechecks preloaded Ruby helpers reached through an external alias during #{mode}" do
+      with_project do |directory|
+        helper = File.join(directory, "support/age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 18\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= ADULT_AGE"))
+        File.write(File.join(directory, "setup.rb"), "nil\n")
+
+        Dir.mktmpdir("ripr-preload-alias") do |external|
+          link = File.join(external, "age.rb")
+          File.symlink(helper, link)
+          env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{link}"].compact.join(" ") }
+
+          cold, = command(directory, *options, env:)
+          expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+          warm, = command(directory, *options, env:)
+          expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+          File.write(helper, "ADULT_AGE = 20\n")
+          updated, = command(directory, *options, env:)
+          full, = command(directory, *options, "--full", env:)
+          expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+          expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+          expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        end
+      end
+    end
+  end
+
   it "selects changed nodes or their entire method and treats --full as a full run" do
     with_project do |directory|
       source_path = File.join(directory, "lib/sample.rb")

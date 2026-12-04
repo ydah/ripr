@@ -36,7 +36,12 @@ module Ripr
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         project_root = "#{Dir.pwd}/"
         required = $LOADED_FEATURES.filter_map do |path|
-          [path.delete_prefix(project_root), true] if path.start_with?(project_root)
+          next unless path.start_with?("/")
+
+          relative = path.delete_prefix(project_root)
+          [relative, true] if relative != path || File.realpath(path).start_with?(project_root)
+        rescue SystemCallError, ArgumentError
+          nil
         end.to_h
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
         auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
