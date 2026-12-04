@@ -568,6 +568,12 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "prints the version from the executable" do
+    output, error, status = command("--version")
+    expect(status).to be_success, error
+    expect(output.strip).to eq(Ripr::VERSION)
+  end
+
   it "lists operators and writes JSON and offline HTML reports" do
     stdout, _, status = command("list", "operators")
     expect(status.exitstatus).to eq(0)
