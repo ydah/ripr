@@ -695,9 +695,12 @@ module Ripr
 
         ids = @reach_selection.test_ids(adapter.tests, framework: @framework, paths: @test_files, rails: @rails,
                                                        load_reached: load_reached & probe_table.keys)
-        result = probe_baseline(adapter, probe_table, ids, allow_failure: true)
+        result = probe_baseline(adapter, probe_table, ids, allow_failure: true, reach_selection: @reach_selection)
         unless result["success"] && result.fetch("tests").keys == ids && !result.dig("probe", "load_reached").intersect?(probe_table.keys)
           raise ReachSelection::Unusable, "the selected baseline failed or had incomplete observations"
+        end
+        unless result.fetch("reach_inputs_match")
+          raise ReachSelection::Unusable, "required Ruby inputs changed during the selected baseline"
         end
 
         @metrics["baseline_reach_map"] = true
@@ -709,7 +712,7 @@ module Ripr
         nil
       end
 
-      def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false)
+      def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false, reach_selection: nil)
         run_baseline(allow_failure: allow_failure) do
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
@@ -720,6 +723,7 @@ module Ripr
             result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
             result["test_load_inputs"] = inputs
           end
+          result["reach_inputs_match"] = reach_selection.required_inputs_match? if reach_selection && result["success"]
           result.merge("probe" => probe.snapshot)
         end
       end

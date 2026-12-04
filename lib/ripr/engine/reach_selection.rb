@@ -59,6 +59,10 @@ module Ripr
         @capture.capture(methods: false, &)
       end
 
+      def required_inputs_match?
+        @capture.required_inputs <= @required_inputs
+      end
+
       def load_files(paths, framework, allowed:)
         return paths unless @artifact["version"] == ReachMap::VERSION
         return paths unless @artifact.values_at("test_load_order", "framework") == [paths, framework]
@@ -86,7 +90,7 @@ module Ripr
            !@capture.matching_load?(@artifact["load_reads"])
           raise Unusable, "test discovery or load-time reach changed"
         end
-        raise Unusable, "required Ruby inputs changed" unless @capture.required_inputs <= @required_inputs
+        raise Unusable, "required Ruby inputs changed" unless required_inputs_match?
 
         database = @capture.database_inputs(rails)
         raise Unusable, "Rails database inputs changed or are unknown" unless database && database == @artifact["database_inputs"]
