@@ -181,12 +181,23 @@ RSpec.describe "ripr shared shard plan" do
     spec = <<~SOURCE
       require_relative "../lib/subject"
 
+      $ripr_fixture_seed = nil
+      module Kernel
+        alias_method :ripr_fixture_original_srand, :srand
+        def srand(*args)
+          if caller_locations(1, 1).first.path.end_with?("/lib/ripr/integration/rspec.rb")
+            $ripr_fixture_seed = args.first
+          end
+          ripr_fixture_original_srand(*args)
+        end
+      end
+
       RSpec.describe Subject do
         it "uses the expected random seed" do
           if ENV["RIPR_FIXTURE_SEED"]
-            expect(Random.seed).to eq(Integer(ENV.fetch("RIPR_FIXTURE_SEED")))
+            expect($ripr_fixture_seed).to eq(Integer(ENV.fetch("RIPR_FIXTURE_SEED")))
           else
-            expect(Random.seed).to be >= 0
+            expect($ripr_fixture_seed).to be_nil
           end
           expect(Subject.low?(5)).to be(false)
         end
