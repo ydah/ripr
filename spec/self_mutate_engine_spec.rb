@@ -57,9 +57,12 @@ RSpec.describe "Engine and runtime self-mutation" do
     suite = SelfMutateEngine.suite(mutant)
     expect(suite).to include("spec/baseline_stability_cli_spec.rb", "spec/shard_cli_spec.rb",
                              *SelfMutateEngine::SUITES.fetch("runner.rb"))
-    path, line = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).fetch(0).split(":")
-    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-      .to include('it "retains trailing Minitest declarations containing')
+    declarations = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).map do |selector|
+      path, line = selector.split(":")
+      File.readlines(File.join(root, path)).fetch(Integer(line) - 1)
+    end
+    expect(declarations).to include(a_string_including("retains trailing Minitest declarations containing"),
+                                    a_string_including("runs the full baseline when a requested reach map is missing"))
   end
 
   it "keeps the ordinary Runner suite and adds the CLI examples for baseline workflows" do
