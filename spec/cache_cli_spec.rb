@@ -901,6 +901,38 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "retries a timed-out mutation when its Ruby helper changes" do
+    with_project do |directory|
+      helper = File.join(directory, "support/fallback.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "DELAY_FALLBACK = true\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_adult
+            return if Sample.adult?(18)
+
+            require_relative "../support/fallback"
+            sleep 10 if DELAY_FALLBACK
+            assert true
+          end
+        end
+      RUBY
+      options = %w[--timeout-base 500 --jobs 1]
+      interrupted, = command(directory, *options)
+      expect(interrupted.fetch("summary")).to include("timeout" => 1)
+
+      File.write(helper, "DELAY_FALLBACK = false\n")
+      updated, = command(directory, *options)
+      full, = command(directory, *options, "--full")
+      expect(full.fetch("summary")).to include("timeout" => 0, "survived" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
