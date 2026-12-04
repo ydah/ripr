@@ -118,6 +118,36 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "preserves the last merge if an ignored source changes or becomes a directory" do
+    in_project do |directory|
+      source = File.join(directory, ".ripr/generated.rb")
+      FileUtils.mkdir_p(File.dirname(source))
+      File.write(source, "module Generated; def self.ready?(value) = value >= 18; end\n")
+      selection = %w[--operators comparison lib/sample.rb .ripr/generated.rb]
+      ripr(directory, "shard-plan", "1", *selection)
+      ripr(directory, "--shard", "1/1", *selection)
+
+      merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+      ripr(directory, *merge)
+      outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = outputs.map { |path| File.binread(path) }
+      expect(JSON.parse(previous.first).fetch("files")).to have_key(".ripr/generated.rb")
+
+      File.write(source, "module Generated; def self.ready?(value) = value >= 20; end\n")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source has changed: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+
+      File.unlink(source)
+      Dir.mkdir(source)
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source must be a regular file: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+    end
+  end
+
   it "accepts a valid empty diff and rejects malformed merge metadata before publishing" do
     in_project do |directory|
       plan_path = File.join(directory, ".ripr/shard-plan.json")
@@ -165,6 +195,10 @@ RSpec.describe "ripr merge" do
       missing_cache = JSON.parse(empty)
       missing_cache.delete("cache")
       reject.call(missing_cache, "invalid shard report context (KeyError)")
+
+      invalid_sources = JSON.parse(empty)
+      invalid_sources.fetch("identity")["sources"] = []
+      reject.call(invalid_sources, "invalid shard plan metadata")
 
       mixed = JSON.parse(produce.call)
       merged = JSON.parse(ripr(directory, *merge))
