@@ -18,9 +18,11 @@ RSpec.describe "mutation execution" do
   it "reports worker progress from the parent as each task finishes" do
     updates = []
     parent = Process.pid
-    results = Ripr::Engine::Child.batch([1, 2], jobs: 2, timeout: ->(_) { 1000 },
-                                                on_complete: ->(done, total) { updates << [Process.pid, done, total] }) do |task|
-      { "value" => task }
+    results = Timeout.timeout(5) do
+      Ripr::Engine::Child.batch([1, 2], jobs: 2, timeout: ->(_) { 1000 },
+                                        on_complete: ->(done, total) { updates << [Process.pid, done, total] }) do |task|
+        { "value" => task }
+      end
     end
     expect(results.to_h).to eq(1 => { "value" => 1 }, 2 => { "value" => 2 })
     expect(updates).to eq([[parent, 0, 2], [parent, 1, 2], [parent, 2, 2]])
