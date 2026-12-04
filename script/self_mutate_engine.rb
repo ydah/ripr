@@ -65,6 +65,8 @@ module SelfMutateEngine
   VERIFY_REPLAY_SPEC = focused_spec(
     "spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"
   )
+  SHARD_CACHE_REFRESH_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
+                                          "reruns a merged baseline if an added test changes a retained Ruby dependency")
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   REACH_FALLBACK_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
@@ -259,6 +261,7 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if subject == "Ripr::Engine::Scheduler#shard_costs"
     return [*SUITES.fetch(file), VERIFY_REPLAY_SPEC] if subject == "Ripr::Engine::Scheduler#verify_kills"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
+    return [*SUITES.fetch(file), SHARD_CACHE_REFRESH_SPEC] if subject == "Ripr::Engine::ResultCache#test_load_inputs_changed?"
 
     if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
       tests = [*SUITES.fetch(file), "spec/literal_products_spec.rb"]
