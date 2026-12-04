@@ -209,6 +209,20 @@ RSpec.describe "historical mutation test ordering" do
     end
   end
 
+  it "keeps duration order for code reached during test file loading in diff mode" do
+    with_history do |directory, path, _snapshot, _zero, mutant|
+      File.open(File.join(directory, "test/fast_test.rb"), "a") { |file| file.puts "Sample.count" }
+      prepare_diff(directory, path, "test/slow_test.rb")
+      result = run_mutations(directory, "--since", "HEAD", "--only", mutant.fetch("id"), "--profile")
+
+      expect(result.fetch("summary").fetch("killed")).to eq(1)
+      record = JSON.parse(File.read(path)).fetch("mutants").fetch(mutant.fetch("full_id"))
+      expect(record).to include("load_reached" => true, "killed_by" => fast)
+      profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
+      expect(profile.fetch("mutations")).to include("attempted" => 1, "tests_run" => 1)
+    end
+  end
+
   it "schedules mutations by their covering tests' recorded costs" do
     Dir.mktmpdir("ripr-worker-order") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
