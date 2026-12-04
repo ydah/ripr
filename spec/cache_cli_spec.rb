@@ -708,6 +708,49 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "invalidates graph reuse when a fresh baseline rewrites a worker dependency" do
+    with_project do |directory|
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+          def self.refresh? = false
+        end
+      RUBY
+      helper = File.join(directory, "support/fallback.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "REJECT_FALLBACK = true\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_adult
+            return if Sample.adult?(18)
+
+            require_relative "../support/fallback"
+            refute REJECT_FALLBACK
+          end
+
+          def test_refresh
+            File.write(#{helper.dump}, "REJECT_FALLBACK = false\\n") if Sample.refresh?
+            assert File.file?(#{helper.dump})
+          end
+        end
+      RUBY
+      options = %w[--call-graph-reuse]
+      first, = command(directory, *options)
+      expect(first.fetch("summary")).to include("killed" => 1)
+
+      File.write(source, File.read(source).sub("refresh? = false", "refresh? = true"))
+      updated, = command(directory, *options)
+      full, = command(directory, *options, "--full")
+      expect(full.fetch("summary")).to include("killed" => 0, "survived" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
