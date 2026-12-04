@@ -10,6 +10,15 @@ RSpec.describe "Engine and runtime self-mutation" do
   let(:root) { File.expand_path("..", __dir__) }
   let(:script) { File.join(root, "script/self_mutate_engine.rb") }
 
+  it "uses the prepared worker examples for static plan mutations in Runner" do
+    require_relative "../script/self_mutate_engine"
+
+    %w[run_static restore_static_plan].each do |method|
+      mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to include("spec/static_run_spec.rb")
+    end
+  end
+
   it "follows moved example declarations and rejects missing or ambiguous matches" do
     require_relative "../script/self_mutate_engine"
 
