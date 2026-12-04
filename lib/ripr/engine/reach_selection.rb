@@ -213,8 +213,11 @@ module Ripr
         name = node.arguments&.arguments&.first
         return false unless name.is_a?(Prism::StringNode) || name.is_a?(Prism::SymbolNode)
 
-        short_name = name.unescaped.rpartition("::").last
-        classes.any? { |klass| klass.name == short_name }
+        lookup = name.unescaped.delete_prefix("::")
+        classes.any? do |klass|
+          class_name = klass.name
+          class_name && (lookup == class_name || lookup == "Object::#{class_name}")
+        end
       end
 
       def rspec_registry_reference?(node)

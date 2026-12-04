@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -504,6 +505,14 @@ RSpec.describe "ripr reach-map selection" do
 
       expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: true, full_count: 3)
     end
+  end
+
+  it "matches reflective lookups against the fully qualified omitted class name" do
+    node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
+    klass = Struct.new(:name).new("Acme::Billing::LastTest")
+
+    matched = Ripr::Engine::ReachSelection.allocate.send(:omitted_class_reference?, node, [klass])
+    expect(matched).to be(true)
   end
 
   it "omits an independent Minitest file when a retained test calls its own argumentless const_get" do
