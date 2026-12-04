@@ -346,6 +346,39 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "counts a static loading error when the executable also fails" do
+    require_relative "../script/self_mutate_engine"
+
+    mutants = SelfMutateEngine.analyze(root).fetch("lib/ripr/runtime.rb").fetch(:mutants)
+    mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == ["[name, String.instance_method(name)]", "[]"] }
+    report = SelfMutateEngine.run(root, jobs: 1, timeout_seconds: 60, only: [mutant.fetch(:id)])
+
+    expect(report.fetch("mutants")).to contain_exactly(
+      include("status" => "killed", "killed_by" => start_with("ripr command"))
+    )
+  end
+
+  it "keeps the suite error when the executable starts" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-startup") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "PROFILE_FIXTURE = 1\n")
+      File.write(File.join(directory, "spec/profile_spec.rb"), <<~RUBY)
+        require_relative "../lib/ripr/engine/profile"
+        raise "suite load failed" unless PROFILE_FIXTURE == 1
+
+        RSpec.describe("fixture") { it("passes") {} }
+      RUBY
+      mutants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == %w[1 2] }
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 60, only: [mutant.fetch(:id)])
+
+      expect(report.fetch("mutants")).to contain_exactly(include("status" => "error", "error" => include("suite load failed")))
+    end
+  end
+
   it "requires selected Rails examples to pass alongside other specs" do
     require_relative "../script/self_mutate_engine"
 
