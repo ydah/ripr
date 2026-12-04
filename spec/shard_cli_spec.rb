@@ -85,7 +85,7 @@ RSpec.describe "ripr shared shard plan" do
         output, = command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", "--reporter", "agent",
                           "--fail-on-survived", "--threshold", "100")
         report = JSON.parse(output)
-        expect(report.dig("run", "metrics", "baseline_tests_run")).to eq(0)
+        expect(report.dig("run", "metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 0)
         expect(report.fetch("summary").fetch("static")).to eq(0)
         fragment = json(directory, ".ripr/shard-#{index}/shard.json")
         expect(fragment).to include("version" => 1, "index" => index, "total" => 2, "plan_digest" => match(/\A[0-9a-f]{64}\z/))
@@ -97,6 +97,25 @@ RSpec.describe "ripr shared shard plan" do
 
       merged, = command(directory, "merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json", "--reporter", "agent")
       expect(JSON.parse(merged).fetch("summary").fetch("static")).to eq(excluded)
+    end
+  end
+
+  it "preserves an existing shard result when the plan has different cache inputs" do
+    with_project do |directory|
+      command(directory, "--full")
+      command(directory, "shard-plan", "2")
+      command(directory, "--shard", "1/2")
+      paths = %w[.ripr/snapshot.json .ripr/report/shard.json].map { |path| File.join(directory, path) }
+      before = paths.map { |path| File.binread(path) }
+      plan_path = File.join(directory, ".ripr/shard-plan.json")
+      plan = JSON.parse(File.read(plan_path))
+      plan.fetch("cache")["env_hash"] = "0" * 64
+      File.write(plan_path, JSON.generate(plan))
+
+      output, error = command(directory, "--shard", "1/2", "--reporter", "agent", exit_code: 1)
+      expect(error).to include("shard plan does not match the cache inputs")
+      expect(output).to be_empty
+      expect(paths.map { |path| File.binread(path) }).to eq(before)
     end
   end
 
