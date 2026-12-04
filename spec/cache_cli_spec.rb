@@ -77,6 +77,33 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  %w[threshold.txt load-path-cache].each do |name|
+    it "invalidates the boot cache when an application streams a changed #{name} without Bootsnap" do
+      with_project do |directory|
+        threshold = File.join(directory, name)
+        File.write(threshold, "18\n")
+        prelude = File.join(directory, "open_threshold.rb")
+        File.write(prelude, <<~RUBY)
+          Gem.loaded_specs.delete("bootsnap")
+          BOOT_THRESHOLD = File.open(#{threshold.dump}, "rb")
+        RUBY
+        File.write(File.join(directory, "setup.rb"), "THRESHOLD = Integer(BOOT_THRESHOLD.readpartial(16))\nBOOT_THRESHOLD.close\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+        env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{prelude}"].compact.join(" ") }
+
+        command(directory, *options, env:)
+        command(directory, *options, env:)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(threshold, "21\n")
+        _, error = command(directory, *options, env:, expected: 4)
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
   it "reuses results with a warm Bootsnap cache until an application boot input changes" do
     with_project do |directory|
       cache = File.join(directory, "cache")
