@@ -164,7 +164,7 @@ RSpec.describe Ripr::Engine::ResultCache do
   it "rejects merged results after a loaded input changes" do
     input = File.expand_path("boot-support.rb")
     File.write(input, "original\n")
-    cache.write([result], baseline, {})
+    cache(environment_hash: "current").write([result], baseline, {})
     edit_snapshot do |snapshot|
       snapshot["shard_inputs"] = { "environment" => "current", "files" => {}, "features" => { input => Ripr::Snapshot.feature_fingerprint(input) } }
     end
