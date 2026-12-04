@@ -598,6 +598,29 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "rebuilds the baseline when a helper loaded during test setup changes" do
+    with_project do |directory|
+      helper = File.join(directory, "support/age.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "ADULT_AGE = 20\n")
+      test = File.join(directory, "test/sample_test.rb")
+      source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+      File.write(test, "load #{helper.dump}\n#{source}")
+
+      first, = command(directory)
+      expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+      warm, = command(directory)
+      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+      File.write(helper, "ADULT_AGE = 18\n")
+      updated, = command(directory)
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      full, = command(directory, "--full")
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
