@@ -16,6 +16,7 @@ module Ripr
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
                      shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
         @config = config
+        @environment_hash = environment_hash
         @method_hashes = method_hashes
         @snapshot = Snapshot.new
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
@@ -23,7 +24,7 @@ module Ripr
         @load_inputs_stable = setup_inputs.values.all?(String)
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
-        @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"], environment_hash)
+        @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
         @previous = {} if !@previous.empty? && !matching_test_load_inputs?(@previous["test_load_inputs"])
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
@@ -94,8 +95,10 @@ module Ripr
       end
 
       def test_load_inputs_changed?(fresh)
-        previous = @previous.fetch("test_load_inputs")
-        previous.any? { |path, checksum| fresh.fetch(path, checksum) != checksum } || !matching_test_load_inputs?(previous)
+        combined = @previous.fetch("test_load_inputs").merge(fresh) { |_path, before, after| before if before == after }
+        return true unless matching_test_load_inputs?(combined)
+
+        @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous.fetch("shard_inputs"))
       end
 
       def discard_previous
@@ -177,8 +180,8 @@ module Ripr
         inputs.is_a?(Hash) && inputs.values.all?(String) && self.class.test_load_inputs(inputs.keys) == inputs
       end
 
-      def matching_shard_inputs?(inputs, environment_hash)
-        return false unless inputs.is_a?(Hash) && inputs["environment"] == environment_hash
+      def matching_shard_inputs?(inputs)
+        return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash
 
         require_relative "shard_plan"
         ShardPlan.matching_file_inputs?(files: inputs["files"], features: inputs["features"])
