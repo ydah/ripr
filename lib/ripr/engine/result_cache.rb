@@ -14,13 +14,14 @@ module Ripr
       attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
-                     shared_baseline: false, environment_hash: nil, boot_digest: nil)
+                     shared_baseline: false, environment_hash: nil, boot_digest: nil, load_inputs_stable: true)
         @config = config
         @method_hashes = method_hashes
         @snapshot = Snapshot.new
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
-        cacheable = !booted || (boot_digest && !shared_baseline)
+        @load_inputs_stable = load_inputs_stable
+        cacheable = load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"], environment_hash)
         @previous = {} if !@previous.empty? && !matching_test_load_inputs?(@previous["test_load_inputs"])
@@ -107,7 +108,7 @@ module Ripr
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
-                                                         "test_load_inputs" => test_load_inputs)
+                                                         "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil))
         @snapshot.write(snapshot)
       end
 
@@ -124,6 +125,25 @@ module Ripr
         record = result.merge("env_hash" => env_hash, "tests" => test_hashes.slice(*files), "recorded_at" => Time.now.utc.iso8601)
         record.delete("branch_condition")
         record
+      end
+
+      def self.capture_test_load_inputs(sources:, root: Dir.pwd, &)
+        previously_loaded = $LOADED_FEATURES.dup
+        compiled = {}
+        trace = TracePoint.new(:script_compiled) do |event|
+          next if event.eval_script
+
+          script = event.instruction_sequence
+          next unless script.absolute_path
+
+          path = File.expand_path(script.path, root)
+          compiled.merge!(test_load_inputs([path], root:, sources:)) { |_file, before, after| before if before == after }
+        end
+        result = trace.enable(&)
+        features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
+        current = test_load_inputs(features, root:, sources:)
+        inputs = current.to_h { |path, checksum| [path, checksum == compiled[path] ? checksum : nil] }
+        [result, inputs]
       end
 
       def self.test_load_inputs(features, root: Dir.pwd, sources: {})

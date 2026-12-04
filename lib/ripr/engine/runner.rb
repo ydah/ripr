@@ -303,7 +303,8 @@ module Ripr
           @boot_context = BootContext.new(boot: @config[:boot], rails: @config[:rails], source_paths: @sources.keys)
         end
         observer = @sharding || @reach_selection
-        with_project(probe: Probe.new(probe_table, samples: @config[:samples]), observer:) do |adapter|
+        probe = Probe.new(probe_table, samples: @config[:samples])
+        with_project(probe:, observer:, track_cache_inputs: !@sharding) do |adapter, inputs|
           boot_ms = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
           load_reached = R.probe.snapshot.fetch("load_reached")
           R.probe = nil
@@ -330,7 +331,8 @@ module Ripr
             load_dependencies: @load_dependencies,
             shared_baseline: !@sharding.nil?,
             environment_hash:,
-            boot_digest: boot_digest
+            boot_digest: boot_digest,
+            load_inputs_stable: inputs.values.all?(String)
           )
           Process.warmup
           if @sharding
@@ -403,11 +405,12 @@ module Ripr
         @method_targets ||= MethodExits.targets(@mutants)
       end
 
-      def with_project(probe: nil, active: nil, observer: nil)
+      def with_project(probe: nil, active: nil, observer: nil, track_cache_inputs: false)
         previous_ripr = ENV.fetch("RIPR", nil)
         ENV["RIPR"] = "1"
-        adapter = observer ? observer.capture { load_project(probe, active) } : load_project(probe, active)
-        yield adapter
+        load = -> { observer ? observer.capture { load_project(probe, active) } : load_project(probe, active) }
+        adapter, inputs = track_cache_inputs ? ResultCache.capture_test_load_inputs(sources: @sources, &load) : [load.call, {}]
+        yield adapter, inputs
       ensure
         @loader&.uninstall
         @rails&.close
@@ -701,12 +704,12 @@ module Ripr
         run_baseline(allow_failure: allow_failure) do
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
-          root = Dir.pwd
-          loaded_features = $LOADED_FEATURES.dup unless @sharding
-          result = run_baseline_tests(adapter, ids, record_outcomes:)
-          if loaded_features
-            features = $LOADED_FEATURES - loaded_features
-            result["test_load_inputs"] = ResultCache.test_load_inputs(features, root:, sources: @sources)
+          run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
+          if @sharding
+            result = run.call
+          else
+            result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
+            result["test_load_inputs"] = inputs
           end
           result.merge("probe" => probe.snapshot)
         end

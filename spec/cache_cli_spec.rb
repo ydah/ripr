@@ -675,6 +675,48 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  { "during test loading" => false, "during baseline tests" => true }.each do |phase, lazy|
+    it "rebuilds the baseline when a required helper is rewritten #{phase}" do
+      with_project do |directory|
+        helper = File.join(directory, "support/age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 18\n")
+        update = <<~RUBY
+          require_relative "../support/age"
+          File.write(#{helper.dump}, "ADULT_AGE = 18\\n") if ADULT_AGE == 20
+        RUBY
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          #{update unless lazy}
+
+          class SampleTest < Minitest::Test
+            def test_adult
+              #{update if lazy}
+              assert Sample.adult?(ADULT_AGE)
+            end
+          end
+        RUBY
+
+        initial, = command(directory)
+        expect(initial.fetch("summary")).to include("killed" => 1)
+        File.write(helper, "ADULT_AGE = 20\n")
+        rewritten, = command(directory)
+        expect(rewritten.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        expect(rewritten.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        full, = command(directory, "--full")
+        expect(warm.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
