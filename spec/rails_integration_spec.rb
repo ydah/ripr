@@ -182,6 +182,53 @@ if ENV["RIPR_TEST_RAILS"]
       expect(created_test_database).to be(false)
     end
 
+    it "diagnoses zero products using the booted Rails worker database" do
+      status, report, created_test_database = run_fixture(<<~RUBY)
+        require "ripr/cli"
+        require "stringio"
+
+        File.open("app/models/widget.rb", "a") do |file|
+          file.puts <<~MODEL
+            class Widget
+              Duration = Struct.new(:seconds)
+
+              def duration(minute)
+                Duration.new(minute * 60)
+              end
+            end
+          MODEL
+        end
+
+        File.write("test/widget_test.rb", <<~TEST)
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            self.use_transactional_tests = false
+
+            def test_zero_duration
+              assert_equal ["booted"], Widget.order(:id).pluck(:label)
+              widget = Widget.find_by!(label: "booted")
+              assert_equal 0, widget.duration(0).seconds
+              Widget.create!(label: "worker write", stock: 1)
+            end
+          end
+        TEST
+
+        output = StringIO.new
+        args = %w[--rails --jobs 1 --operators arithmetic,integer_literal --reporter agent-v2]
+        status = Ripr::CLI.start(args, stdout: output)
+        puts JSON.generate([status, JSON.parse(output.string), File.exist?("test.sqlite3")])
+      RUBY
+
+      expect(status).to eq(0)
+      gaps = report.fetch("gaps").select { |gap| gap.fetch("original") == "60" }
+      expect(gaps.size).to eq(3)
+      expect(gaps).to all(include("stage" => "not_propagated", "suggested_inputs" => [[3, 60]],
+                                  "hint" => a_string_including("native Integer")))
+      expect(created_test_database).to be(false)
+    end
+
     it "switches a Rails scope's lambda body without static mutations" do
       status, mutants = run_fixture(<<~RUBY)
         require "ripr/cli"
