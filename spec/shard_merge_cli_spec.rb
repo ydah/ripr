@@ -274,6 +274,10 @@ RSpec.describe "ripr merge" do
       invalid_sources.fetch("identity")["sources"] = []
       reject.call(invalid_sources, "invalid shard plan metadata")
 
+      invalid_sources = JSON.parse(empty)
+      invalid_sources.fetch("identity")["sources"] = []
+      reject.call(invalid_sources, "invalid shard plan metadata")
+
       mixed = JSON.parse(produce.call)
       merged = JSON.parse(ripr(directory, *merge))
       expect(merged.dig("run", "framework")).to eq("minitest")
