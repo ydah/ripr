@@ -118,6 +118,53 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  {
+    "shard fragment" => ["shard.json", %w[--shard 1/1]],
+    "shard JSON report" => ["mutation.json", %w[--shard 1/1 --reporter json]],
+    "shard profile" => ["profile.json", %w[--shard 1/1 --profile]],
+    "merged HTML report" => ["index.html", %w[merge .ripr/report/shard.json --reporter html]],
+    "merged JSON report" => ["mutation.json", %w[merge .ripr/report/shard.json --reporter json]]
+  }.each do |output, (filename, arguments)|
+    it "preserves a test fixture that would be replaced by a #{output}" do
+      test = <<~RUBY
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_adult
+            fixture = File.open(File.expand_path("fixtures/#{filename}", __dir__))
+            assert Sample.adult?(18) if fixture.read == "enabled"
+          ensure
+            fixture&.close
+          end
+        end
+      RUBY
+      in_project(test_source: test) do |directory|
+        fixture = File.join(directory, "test/fixtures", filename)
+        FileUtils.mkdir_p(File.dirname(fixture))
+        File.write(fixture, "enabled")
+        options = %w[--operators comparison]
+        preparation = options + (arguments.include?("--profile") ? ["--profile"] : [])
+        ripr(directory, "shard-plan", "1", *preparation)
+        ripr(directory, "--shard", "1/1", *preparation)
+        ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "json", *options)
+        saved = %w[.ripr/snapshot.json .ripr/report/shard.json .ripr/report/mutation.json]
+        saved << ".ripr/report/profile.json" if preparation.include?("--profile")
+        before = saved.to_h do |path|
+          absolute = File.join(directory, path)
+          [absolute, File.binread(absolute)]
+        end
+
+        stdout = ripr(directory, *arguments, "--report-dir", "test/fixtures", *options, expected: 1) do |error|
+          expect(error).to include("cannot replace")
+        end
+        expect(stdout).to be_empty
+        expect(Dir.children(File.dirname(fixture))).to eq([filename])
+        expect(File.binread(fixture)).to eq("enabled")
+        before.each { |path, contents| expect(File.binread(path)).to eq(contents) }
+      end
+    end
+  end
+
   it "preserves the last merge if an ignored source changes or becomes a directory" do
     in_project do |directory|
       source = File.join(directory, ".ripr/generated.rb")

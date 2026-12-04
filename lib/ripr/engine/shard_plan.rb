@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require_relative "../reporters"
 require_relative "../snapshot"
 require_relative "reach_map"
 
@@ -94,11 +95,23 @@ module Ripr
         buckets
       end
 
+      def self.output_conflict?(outputs, identity, inputs: [])
+        project_inputs = identity.values_at("sources", "test_inputs", "loaded_features", "test_load_inputs").grep(Hash).flat_map(&:keys)
+        project_inputs.concat(identity.dig("inputs", "boot_inputs")&.keys || [])
+        protected_paths = (inputs + project_inputs).map { |path| File.expand_path(path) }.uniq
+        outputs.any? do |output|
+          path = File.expand_path(output)
+          protected_paths.include?(path) || (File.exist?(path) && protected_paths.any? { |input| File.identical?(input, path) })
+        end
+      end
+
       def initialize(config, sources, probe_table, index:, total:)
         @index = index
         @total = total
         @path = File.expand_path(config[:shard_plan] || PATH)
         validate_output_path!(config[:report_dir])
+        @report_paths = Reporters.output_paths(config)
+        @report_paths << File.join(config[:report_dir], "profile.json") if config[:profile]
         @git = Git.new
         @since = config[:since]
         if probe_table.values.flatten.tally.any? { |_, count| count > 1 }
@@ -187,6 +200,9 @@ module Ripr
       def write_result(directory, results)
         path = File.expand_path(RESULT, directory)
         raise ArgumentError, "shard report cannot replace its plan" if path == @path || File.identical?(path, @path)
+        if self.class.output_conflict?([path, *@report_paths], @document.data.fetch("identity"))
+          raise ArgumentError, "shard report cannot replace a project input"
+        end
 
         validate_stable_inputs!
         Snapshot.new(path).write("version" => VERSION, "plan_digest" => @document.digest, "index" => @index, "total" => @total,
