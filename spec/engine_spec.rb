@@ -4,6 +4,7 @@ require "io/wait"
 require "json"
 require "open3"
 require "rbconfig"
+require "timeout"
 require "tmpdir"
 require "ripr/engine/child" if File.file?(File.expand_path("../lib/ripr/engine/child.rb", __dir__))
 require "ripr/core/classifier" if File.file?(File.expand_path("../lib/ripr/core/classifier.rb", __dir__))
@@ -48,7 +49,9 @@ RSpec.describe "mutation execution" do
   end
 
   it "isolates state and drains results larger than a pipe buffer" do
-    result = Ripr::Engine::Child.call(timeout_ms: 1000) { { "value" => "x" * 200_000 } }
+    result = Timeout.timeout(5) do
+      Ripr::Engine::Child.call(timeout_ms: 1000) { { "value" => "x" * 200_000 } }
+    end
     expect(result.fetch("value").size).to eq(200_000)
   end
 
