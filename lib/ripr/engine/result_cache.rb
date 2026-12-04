@@ -14,14 +14,14 @@ module Ripr
       attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
-                     shared_baseline: false, environment_hash: nil, boot_digest: nil, load_inputs_stable: true)
+                     shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
         @config = config
         @method_hashes = method_hashes
         @snapshot = Snapshot.new
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
-        @load_inputs_stable = load_inputs_stable
-        cacheable = load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
+        @load_inputs_stable = setup_inputs.values.all?(String)
+        cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"], environment_hash)
         @previous = {} if !@previous.empty? && !matching_test_load_inputs?(@previous["test_load_inputs"])
@@ -37,11 +37,14 @@ module Ripr
         required = $LOADED_FEATURES.filter_map do |path|
           [path.delete_prefix(project_root), true] if path.start_with?(project_root)
         end.to_h
-        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys)).uniq.select do |path|
+        observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
+        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
         dependencies = auxiliary.sort.to_h do |path|
-          checksum = required.key?(path) ? Snapshot.feature_fingerprint(path) : Digest::SHA256.file(path).hexdigest
+          checksum = observed.fetch(path) do
+            required.key?(path) ? Snapshot.feature_fingerprint(path) : Digest::SHA256.file(path).hexdigest
+          end
           [path, checksum]
         end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)

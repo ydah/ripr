@@ -332,7 +332,7 @@ module Ripr
             shared_baseline: !@sharding.nil?,
             environment_hash:,
             boot_digest: boot_digest,
-            load_inputs_stable: inputs.values.all?(String)
+            setup_inputs: inputs
           )
           Process.warmup
           if @sharding
