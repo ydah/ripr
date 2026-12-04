@@ -633,6 +633,7 @@ module Ripr
             @metrics["baseline_tests_run"] += fresh.fetch("tests").length
           end
         end
+        @cache.discard_stale_worker_results if fresh
         fresh&.fetch("tests")&.each_value { |test| test["file"] = relative(test.fetch("file")) }
         @baseline = cache.combine(fresh, load_reached: load_reached)
         @metrics["baseline_reused"] = cache.reused_count.positive?

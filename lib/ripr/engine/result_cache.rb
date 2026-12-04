@@ -26,9 +26,7 @@ module Ripr
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
         @previous = {} if !@previous.empty? && !self.class.current_load_inputs?(@previous["test_load_inputs"])
-        unless self.class.current_load_inputs?(@previous.fetch("worker_load_inputs", {}))
-          @previous = @previous.except("mutants", "worker_load_inputs")
-        end
+        discard_stale_worker_results
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
         lockfiles = %w[Gemfile.lock .rspec .rspec-local]
@@ -106,6 +104,12 @@ module Ripr
 
       def discard_previous
         @previous = {}
+      end
+
+      def discard_stale_worker_results
+        return if self.class.current_load_inputs?(@previous.fetch("worker_load_inputs", {}))
+
+        @previous = @previous.except("mutants", "worker_load_inputs")
       end
 
       def write(results, baseline, metrics, test_load_inputs: {}, worker_load_inputs: {})
