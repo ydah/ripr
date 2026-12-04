@@ -83,6 +83,48 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "reruns a merged baseline if an added test changes a retained Ruby dependency" do
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+
+      class SampleTest < Minitest::Test
+        def test_adult
+          require_relative "../.ripr/age"
+          assert Sample.adult?(ADULT_AGE)
+        end
+      end
+    RUBY
+    in_project(test_source: test) do |directory|
+      dependency = File.join(directory, ".ripr/age.rb")
+      FileUtils.mkdir_p(File.dirname(dependency))
+      File.write(dependency, "ADULT_AGE = 20\n")
+      options = %w[--operators comparison --reporter agent]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      ripr(directory, "merge", ".ripr/report/shard.json", *options)
+      warm = JSON.parse(ripr(directory, *options))
+      expect(warm.fetch("summary")).to include("not_infected" => 1)
+      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+      File.write(File.join(directory, "test/extra_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+
+        class ExtraTest < Minitest::Test
+          def test_prepare_age
+            File.write(#{dependency.dump}, "ADULT_AGE = 18\\n")
+            assert File.file?(#{dependency.dump})
+          end
+        end
+      RUBY
+      updated = JSON.parse(ripr(directory, *options))
+      expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.dig("run", "metrics")).to include("baseline_reused" => false, "baseline_tests_run" => 3, "reused" => 0)
+      full = JSON.parse(ripr(directory, *options, "--full"))
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
   def merged_body(stdout)
     report = JSON.parse(stdout).slice("summary", "gaps", "methods", "weak_tests")
     report.fetch("gaps").each { |gap| gap.fetch("covering_tests").each { |test| test.delete("duration_ms") } }
