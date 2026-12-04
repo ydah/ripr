@@ -621,6 +621,41 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  { "rewrites" => nil, "rewrites and loads" => 'require_relative "../support/age"' }.each do |action, load_helper|
+    it "reruns the full baseline if an added test #{action} a helper used by a retained test" do
+      with_project do |directory|
+        helper = File.join(directory, "support/age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 20\n")
+        test = File.join(directory, "test/sample_test.rb")
+        source = File.read(test).sub("def test_adult\n", "def test_adult\n    require_relative '../support/age'\n")
+        File.write(test, source.sub("adult?(20)", "adult?(ADULT_AGE)"))
+        first, = command(directory)
+        expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        File.write(File.join(directory, "test/extra_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+
+          class ExtraTest < Minitest::Test
+            def test_prepare_age
+              File.write(#{helper.dump}, "ADULT_AGE = 18\\n")
+              #{load_helper}
+              assert_equal "ADULT_AGE = 18\\n", File.read(#{helper.dump})
+            end
+          end
+        RUBY
+
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_reused" => false, "baseline_tests_run" => 4, "reused" => 0)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        full, = command(directory, "--full")
+        expect(warm.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
