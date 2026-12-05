@@ -33,6 +33,28 @@ RSpec.describe "mutation runtime" do
     expect(observe(18, 18)).to be(false)
   end
 
+  it "records the reaching test and evaluates the active mutation" do
+    Ripr::R.configure(table)
+    reached = {}
+    Ripr::R.activate(site, 1, reached)
+    Ripr::R.current_test = "SampleTest#test_unrelated"
+    expect(Ripr::R.ret("unselected-site", :original)).to eq(:original)
+    Ripr::R.current_test = "SampleTest#test_boundary"
+    expect(observe(18, 18)).to be(false)
+    Ripr::R.current_test = "SampleTest#test_return"
+    expect(Ripr::R.ret(site, :original)).to be_nil
+    Ripr::R.current_test = "SampleTest#test_literal"
+    expect(Ripr::R.lit(site, :original, :mutant)).to eq(:mutant)
+    Ripr::R.current_test = "SampleTest#test_condition"
+    expect(Ripr::R.cond(site, true)).to be(false)
+    Ripr::R.current_test = "SampleTest#test_switch"
+    expect(Ripr::R.on?(site)).to be(true)
+    expect(reached.keys).to eq(%w[
+                                 SampleTest#test_boundary SampleTest#test_return SampleTest#test_literal
+                                 SampleTest#test_condition SampleTest#test_switch
+                               ])
+  end
+
   it "clears an active mutation, probe, and current test when starting a new run" do
     start_probe
     Ripr::R.activate(site, 1)
