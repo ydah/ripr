@@ -727,6 +727,48 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  %i[startup discovery execution].each do |phase|
+    it "falls back when an external Ruby dependency loaded during #{phase} changes" do
+      application = "module Sample; def self.calculate(amount) = amount >= 2; end\n"
+      tests = <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        #{'require ENV.fetch("RIPR_EXTERNAL_HELPER")' if phase == :discovery}
+        class SampleTest < Minitest::Test
+          def test_calculate = assert(Sample.calculate(4))
+          def test_boundary
+            #{'require ENV.fetch("RIPR_EXTERNAL_HELPER")' if phase == :execution}
+            assert(Sample.calculate(3)) if CHECK_BOUNDARY
+          end
+        end
+      RUBY
+      files = { ".ripr.yml" => "operators: [comparison]\n", "lib/sample.rb" => application, "test/sample_test.rb" => tests }
+      with_project(files) do |directory|
+        Dir.mktmpdir("ripr-external-helper") do |external|
+          helper = File.join(external, "expectation.rb")
+          environment = { "RIPR_EXTERNAL_HELPER" => helper }
+          environment["RUBYOPT"] = [ENV.fetch("RUBYOPT", nil), "-r#{helper}"].compact.join(" ") if phase == :startup
+          File.write(helper, "CHECK_BOUNDARY = false\n")
+          base = capture(directory, environment:)
+          expect(File.read(File.join(directory, ".ripr/reach-map.json"))).not_to include(external)
+          write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
+
+          if phase != :execution
+            stable = select_report(directory, base, environment:)
+            expect(stable.dig("run", "metrics")).to include("baseline_reach_map" => true, "baseline_tests_run" => 1)
+          end
+
+          File.write(helper, "CHECK_BOUNDARY = true\n")
+          full = report(directory, base, "--full", environment:)
+          expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+          selected = select_report(directory, base, environment:)
+          expect(baseline_count(selected)).to eq(2)
+          expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        end
+      end
+    end
+  end
+
   it "falls back when a Ruby helper was loaded through an alias outside the worktree" do
     application = <<~RUBY
       module Sample
