@@ -144,6 +144,43 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  %w[rand srand].each do |operation|
+    it "reruns the baseline when boot calls Kernel.#{operation}" do
+      with_project do |directory|
+        File.write(File.join(directory, "setup.rb"), "Kernel.#{operation}(1)\n")
+        options = %w[--boot setup.rb --jobs 1]
+        command(directory, *options)
+
+        report, = command(directory, *options)
+        expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
+  it "checks the baseline again when a symlinked boot helper observes a changed path" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-boot-link") do |external|
+        marker = File.join(external, "marker")
+        helper = File.join(directory, "helper.rb")
+        File.write(helper, "THRESHOLD = File.exist?(#{marker.dump}) ? 30 : 18\n")
+        link = File.join(external, "linked-helper.rb")
+        File.symlink(helper, link)
+        File.write(File.join(directory, "setup.rb"), "require #{link.dump}\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+
+        command(directory, *options)
+        command(directory, *options)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(marker, "present")
+        _, error = command(directory, *options, expected: 4)
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
   { "external boot" => 0, "external boot helper" => 1, "delegated external boot helpers" => 3 }.each do |description, hops|
     it "checks the baseline again when #{description} observes a changed path" do
       with_project do |directory|
