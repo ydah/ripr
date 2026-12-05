@@ -37,7 +37,8 @@ RSpec.describe Ripr::Engine::ShardMerge do
   end
 
   def write_artifact(directory, index, total, records, name: "shard-#{index}.json", **overrides)
-    document = { "version" => 1, "plan_digest" => digest, "index" => index, "total" => total, "results" => records }
+    document = { "version" => 1, "plan_digest" => digest, "index" => index, "total" => total,
+                 "results" => records, "worker_load_inputs" => {} }
     path = File.join(directory, name)
     File.write(path, JSON.generate(document.merge(overrides.transform_keys(&:to_s))))
     path
@@ -62,6 +63,10 @@ RSpec.describe Ripr::Engine::ShardMerge do
 
       expect { described_class.call(plan([first], []), digest, [path]) }
         .to raise_error(ArgumentError, /missing shard results for 2/i)
+
+      path = write_artifact(directory, 3, 3, [first])
+      expect { described_class.call(plan([], [], [first]), digest, [path]) }
+        .to raise_error(ArgumentError, "missing shard results for 1, 2")
     end
   end
 
@@ -107,12 +112,44 @@ RSpec.describe Ripr::Engine::ShardMerge do
     end
   end
 
+  it "accepts a result at the byte limit and rejects oversized or non-file results" do
+    record = mutation("a")
+    manifest = plan([record])
+    Dir.mktmpdir do |directory|
+      path = write_artifact(directory, 1, 1, [record])
+      stub_const("Ripr::Engine::ShardPlan::MAX_BYTES", File.size(path))
+      expect(described_class.call(manifest, digest, [path])).to eq([record])
+
+      File.open(path, "ab") { |file| file.write(" ") }
+      expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /shard result is too large/i)
+      expect { described_class.call(manifest, digest, [directory]) }.to raise_error(ArgumentError, /shard result must be a regular file/i)
+    end
+  end
+
   it "rejects an unsupported result version, invalid shard index, or mismatched total" do
     Dir.mktmpdir do |directory|
       [write_artifact(directory, 0, 1, []), write_artifact(directory, 1, 2, []),
        write_artifact(directory, 1, 1, [], name: "unsupported.json", version: 2)].each do |path|
         expect { described_class.call(plan([]), digest, [path]) }.to raise_error(ArgumentError, /invalid shard result/i)
       end
+    end
+  end
+
+  it "requires a well-formed plan before accepting its result" do
+    record = mutation("a")
+    Dir.mktmpdir do |directory|
+      path = write_artifact(directory, 1, 1, [record])
+      { "reach" => [], "samples" => [], "load_reached" => {} }.each do |field, value|
+        manifest = plan([record])
+        manifest.fetch("baseline").fetch("probe")[field] = value
+        expect { described_class.call(manifest, digest, [path]) }
+          .to raise_error(ArgumentError, "invalid shard plan observations or mutation fingerprints")
+      end
+
+      manifest = plan([record])
+      manifest.fetch("identity")["mutation_fingerprints"] = {}
+      expect { described_class.call(manifest, digest, [path]) }
+        .to raise_error(ArgumentError, "invalid shard plan observations or mutation fingerprints")
     end
   end
 
@@ -147,6 +184,59 @@ RSpec.describe Ripr::Engine::ShardMerge do
         path = write_artifact(directory, 1, 1, [record])
 
         expect { described_class.call(plan([record]), digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+      end
+    end
+  end
+
+  it "rejects unregistered covering tests and malformed observation pairs even when the samples match" do
+    record = mutation("a")
+    site = record.fetch("site")
+    Dir.mktmpdir do |directory|
+      path = write_artifact(directory, 1, 1, [record])
+      [["unregistered"], { test_id => true }].each do |test_ids|
+        manifest = plan([record])
+        manifest.fetch("baseline").fetch("probe").fetch("reach")[site] = test_ids
+        expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+      end
+
+      ["xy", [1]].each do |pair|
+        malformed = record.merge("observed" => [pair])
+        manifest = plan([malformed])
+        manifest.fetch("baseline").fetch("probe").fetch("samples")[site] = [pair]
+        path = write_artifact(directory, 1, 1, [malformed])
+        expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+      end
+    end
+  end
+
+  it "accepts a propagation proof only for not-revealed results with two valid exits" do
+    record = mutation("a", status: "not_revealed")
+    other_id = "SampleTest#test_other_boundary"
+    other = test.merge("line" => 12)
+    record.fetch("covering_tests") << other.merge("id" => other_id)
+    proof = { "test_id" => test_id, "call" => 1, "original" => ["return", ["TrueClass", true]],
+              "mutant" => ["return", ["FalseClass", false]] }
+    verified = record.merge("propagation" => proof)
+    manifest = plan([record])
+    manifest.fetch("baseline").fetch("tests")["OtherTest#test_other"] = test
+    manifest.fetch("baseline").fetch("tests")[other_id] = other
+    manifest.fetch("baseline").fetch("probe").fetch("reach").fetch(record.fetch("site")) << other_id
+    Dir.mktmpdir do |directory|
+      path = write_artifact(directory, 1, 1, [verified])
+      expect(described_class.call(manifest, digest, [path])).to eq([verified])
+
+      invalid = [record.merge("propagation" => proof.merge("original" => [1])),
+                 record.merge("propagation" => proof.merge("mutant" => nil)),
+                 record.merge("propagation" => proof.merge("test_id" => "OtherTest#test_other")),
+                 record.merge("propagation" => proof.merge("mutant" => proof.fetch("original"))),
+                 record.merge("propagation" => proof.merge("mutant" => ["return"])),
+                 record.merge("propagation" => proof.merge("mutant" => ["not_called", 1])),
+                 verified.merge("status" => "not_detected")]
+      aggregate_failures do
+        invalid.each do |result|
+          path = write_artifact(directory, 1, 1, [result])
+          expect { described_class.call(manifest, digest, [path]) }.to raise_error(ArgumentError, /invalid shard result record/i)
+        end
       end
     end
   end

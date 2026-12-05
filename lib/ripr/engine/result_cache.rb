@@ -2,26 +2,35 @@
 
 require "digest"
 require "json"
+require "rbconfig"
 require "time"
 require_relative "../snapshot"
 require_relative "../literal_products"
 require_relative "../core/reuse_planner"
+require_relative "method_exits"
 
 module Ripr
   module Engine
     class ResultCache
+      RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
+      private_constant :RUBY_LIBRARY_DIRS
+
       attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
-                     shared_baseline: false, environment_hash: nil, boot_digest: nil)
+                     shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
         @config = config
+        @environment_hash = environment_hash
         @method_hashes = method_hashes
         @snapshot = Snapshot.new
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
-        cacheable = !booted || (boot_digest && !shared_baseline)
+        @load_inputs_stable = setup_inputs.values.all?(String)
+        cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
-        @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"], environment_hash)
+        @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
+        @previous = {} if !@previous.empty? && !self.class.current_load_inputs?(@previous["test_load_inputs"])
+        discard_stale_worker_results
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
         lockfiles = %w[Gemfile.lock .rspec .rspec-local]
@@ -30,10 +39,18 @@ module Ripr
           lockfiles << File.join(File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config")), "rspec", "options")
         end
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
-        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles).uniq.select do |path|
+        project_root = "#{Dir.pwd}/"
+        required = self.class.required_features(project_root)
+        observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
+        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
-        dependencies = auxiliary.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
+        dependencies = auxiliary.sort.to_h do |path|
+          checksum = observed.fetch(path) do
+            required.key?(path) ? Snapshot.feature_fingerprint(path) : Digest::SHA256.file(path).hexdigest
+          end
+          [path, checksum]
+        end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
         context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
                    settings, dependencies, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil)]
@@ -80,12 +97,32 @@ module Ripr
         latest&.fetch("killed_by")
       end
 
-      def write(results, baseline, metrics)
+      def test_load_inputs_changed?(fresh)
+        combined = @previous.fetch("test_load_inputs").merge(fresh) { |_path, before, after| before if before == after }
+        return true unless self.class.current_load_inputs?(combined)
+
+        @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous.fetch("shard_inputs"))
+      end
+
+      def discard_previous
+        @previous = {}
+      end
+
+      def discard_stale_worker_results
+        return if self.class.current_load_inputs?(@previous.fetch("worker_load_inputs", {}))
+
+        @previous = @previous.except("mutants", "worker_load_inputs")
+      end
+
+      def write(results, baseline, metrics, test_load_inputs: {}, worker_load_inputs: {})
         return if @repeated_baseline
 
         records = @previous.fetch("mutants", {}).select do |id, record|
           method_hash = @method_hashes[id]
           method_hash && valid_record?(record) && record["env_hash"] == @env_hash && record["method_hash"] == method_hash
+        end
+        if !records.empty? || results.any? { |result| result["reused"] }
+          worker_load_inputs = self.class.merge_load_inputs!(@previous.fetch("worker_load_inputs", {}).dup, worker_load_inputs)
         end
         results.each do |result|
           record = self.class.snapshot_record(result, @env_hash, @test_hashes)
@@ -97,16 +134,19 @@ module Ripr
         end
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
-                                                         "mutants" => records, "baseline" => baseline, "metrics" => metrics)
+                                                         "mutants" => records, "baseline" => baseline, "metrics" => metrics,
+                                                         "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
+                                                         "worker_load_inputs" => worker_load_inputs)
         @snapshot.write(snapshot)
       end
 
-      def self.write_merged(context, results, baseline, metrics, inputs:)
+      def self.write_merged(context, results, baseline, metrics, inputs:, worker_load_inputs: {})
         env_hash, test_hashes = context.values_at("env_hash", "test_hashes")
         records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, env_hash, test_hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
         Snapshot.new.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
-                                      "metrics" => metrics, "shard_inputs" => inputs))
+                                      "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
+                                      "worker_load_inputs" => worker_load_inputs))
       end
 
       def self.snapshot_record(result, env_hash, test_hashes)
@@ -116,10 +156,94 @@ module Ripr
         record
       end
 
+      def self.capture_test_load_inputs(sources:, root: Dir.pwd, &)
+        previously_loaded = $LOADED_FEATURES.dup
+        installed = nil
+        compiled = {}
+        trace = TracePoint.new(:script_compiled) do |event|
+          next if event.eval_script
+
+          script = event.instruction_sequence
+          next unless script.absolute_path
+
+          path = File.expand_path(script.path, root)
+          installed ||= installed_feature_prefixes
+          merge_load_inputs!(compiled, test_load_inputs([path], root:, sources:, installed:))
+        end
+        result = trace.enable(&)
+        return [result, {}] if compiled.empty? && $LOADED_FEATURES == previously_loaded
+
+        features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
+        current = test_load_inputs(features, root:, sources:, installed:)
+        inputs = (current.keys | compiled.keys).to_h do |path|
+          checksum = current[path]
+          [path, checksum == compiled[path] ? checksum : nil]
+        end
+        [result, inputs]
+      end
+
+      def self.merge_load_inputs!(inputs, added)
+        inputs.merge!(added) { |_path, before, after| before if before == after }
+      end
+
+      def self.current_load_inputs?(inputs)
+        inputs.is_a?(Hash) && inputs.values.all?(String) && test_load_inputs(inputs.keys) == inputs
+      end
+
+      def self.test_load_inputs(features, root: Dir.pwd, sources: {}, installed: nil)
+        prefix = "#{root}/"
+        features.filter_map do |path|
+          next unless path.start_with?("/") && !sources.key?(path.delete_prefix(prefix))
+
+          installed ||= installed_feature_prefixes
+          resolved = File.realpath(path)
+          unless resolved.start_with?(prefix)
+            next [path, nil] if path.start_with?(prefix)
+            next if installed_feature?(path, resolved, installed)
+          end
+          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if File.file?(resolved)
+          [path, checksum]
+        rescue SystemCallError, IOError, ArgumentError
+          [path, nil] if path.start_with?(prefix) || !path.start_with?(*installed)
+        end.sort.to_h
+      end
+
+      def self.required_features(project_root)
+        installed = installed_feature_prefixes
+        $LOADED_FEATURES.filter_map do |path|
+          next unless path.start_with?("/")
+
+          relative = path.delete_prefix(project_root)
+          next [relative, true] if relative != path
+
+          resolved = File.realpath(path)
+          [path, true] if resolved.start_with?(project_root) || !installed_feature?(path, resolved, installed)
+        rescue SystemCallError, ArgumentError
+          nil
+        end.to_h
+      end
+
+      def self.installed_feature?(path, resolved, prefixes)
+        path.start_with?(*prefixes) && resolved.start_with?(*prefixes)
+      end
+
+      def self.installed_feature_prefixes
+        paths = RbConfig::CONFIG.values_at(*RUBY_LIBRARY_DIRS) + [File.expand_path("../..", __dir__)]
+        paths.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } }) if defined?(Gem)
+        paths.compact.uniq.flat_map do |path|
+          next [] unless File.directory?(path)
+
+          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
+        rescue SystemCallError, ArgumentError
+          []
+        end.uniq
+      end
+      private_class_method :installed_feature?, :installed_feature_prefixes
+
       private
 
-      def matching_shard_inputs?(inputs, environment_hash)
-        return false unless inputs.is_a?(Hash) && inputs["environment"] == environment_hash
+      def matching_shard_inputs?(inputs)
+        return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash
 
         require_relative "shard_plan"
         ShardPlan.matching_file_inputs?(files: inputs["files"], features: inputs["features"])
@@ -172,17 +296,13 @@ module Ripr
       def valid_record?(record)
         return false unless record.is_a?(Hash) && samples?(record["observed"]) && record["covering_tests"].is_a?(Array)
         return false unless LiteralProducts.valid_proof?(record)
-        return false if record["status"] == "not_revealed" && !valid_propagation?(record["propagation"])
 
-        record["covering_tests"].all? do |test|
+        return false unless record["covering_tests"].all? do |test|
           test.is_a?(Hash) && test["id"].is_a?(String) && !test["id"].empty? &&
-            test["file"].is_a?(String) && !test["file"].empty? && test["line"].is_a?(Integer) && test["line"].positive?
+          test["file"].is_a?(String) && !test["file"].empty? && test["line"].is_a?(Integer) && test["line"].positive?
         end
-      end
 
-      def valid_propagation?(data)
-        data.is_a?(Hash) && data["test_id"].is_a?(String) && data["call"].is_a?(Integer) && data["call"].positive? &&
-          data["original"].is_a?(Array) && data["mutant"].is_a?(Array)
+        MethodExits.valid_proof?(record)
       end
 
       def samples?(samples)

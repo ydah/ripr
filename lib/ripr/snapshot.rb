@@ -7,7 +7,7 @@ require "tempfile"
 
 module Ripr
   class Snapshot
-    VERSION = 3
+    VERSION = 5
 
     def self.environment_hash
       Digest::SHA256.hexdigest(Marshal.dump(ENV.to_a.sort))

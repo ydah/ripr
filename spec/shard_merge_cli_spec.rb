@@ -25,8 +25,8 @@ RSpec.describe "ripr merge" do
     end
   end
 
-  def ripr(directory, *arguments, expected: 0, environment: {})
-    output, error, status = Open3.capture3(environment, RbConfig.ruby, File.join(root, "exe/ripr"),
+  def ripr(directory, *arguments, expected: 0, environment: {}, executable: File.join(root, "exe/ripr"))
+    output, error, status = Open3.capture3(environment, RbConfig.ruby, executable,
                                            *arguments, "--jobs", "1", "--no-samples", chdir: directory)
     expect(status.exitstatus).to eq(expected), error
     yield error if block_given?
@@ -83,10 +83,131 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "reruns a merged baseline if an added test changes a retained Ruby dependency" do
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+
+      class SampleTest < Minitest::Test
+        def test_adult
+          require_relative "../.ripr/age"
+          assert Sample.adult?(ADULT_AGE)
+        end
+      end
+    RUBY
+    in_project(test_source: test) do |directory|
+      dependency = File.join(directory, ".ripr/age.rb")
+      FileUtils.mkdir_p(File.dirname(dependency))
+      File.write(dependency, "ADULT_AGE = 20\n")
+      options = %w[--operators comparison --reporter agent]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      ripr(directory, "merge", ".ripr/report/shard.json", *options)
+      warm = JSON.parse(ripr(directory, *options))
+      expect(warm.fetch("summary")).to include("not_infected" => 1)
+      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+      File.write(File.join(directory, "test/extra_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+
+        class ExtraTest < Minitest::Test
+          def test_prepare_age
+            File.write(#{dependency.dump}, "ADULT_AGE = 18\\n")
+            assert File.file?(#{dependency.dump})
+          end
+        end
+      RUBY
+      updated = JSON.parse(ripr(directory, *options))
+      expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.dig("run", "metrics")).to include("baseline_reused" => false, "baseline_tests_run" => 3, "reused" => 0)
+      full = JSON.parse(ripr(directory, *options, "--full"))
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
+  %w[project external].each do |location|
+    context "with #{location} Ruby helpers" do
+      it "rejects a stale fragment when a Ruby helper was only loaded by a mutation worker" do
+        Dir.mktmpdir("ripr-shard-worker-input") do |external|
+          external_helper = File.join(external, "fallback.rb")
+          load_helper = location == "project" ? 'require_relative "../.ripr/fallback"' : "require #{external_helper.dump}"
+          test = <<~RUBY
+            require "minitest/autorun"
+            require_relative "../lib/sample"
+
+            class SampleTest < Minitest::Test
+              def test_adult
+                return if Sample.adult?(18)
+
+                #{load_helper}
+                refute REJECT_FALLBACK
+              end
+            end
+          RUBY
+          in_project(test_source: test) do |directory|
+            helper = location == "project" ? File.join(directory, ".ripr/fallback.rb") : external_helper
+            FileUtils.mkdir_p(File.dirname(helper))
+            File.write(helper, "REJECT_FALLBACK = true\n")
+            options = %w[--operators comparison --reporter agent]
+            ripr(directory, "shard-plan", "1", *options)
+            ripr(directory, "--shard", "1/1", *options)
+            fragment = ".ripr/report/shard.json"
+            merged = JSON.parse(ripr(directory, "merge", fragment, *options))
+            expect(merged.fetch("summary")).to include("killed" => 1)
+            path = File.join(directory, ".ripr/snapshot.json")
+            before = File.binread(path)
+
+            fragment_path = File.join(directory, fragment)
+            saved_fragment = File.binread(fragment_path)
+            File.write(fragment_path, JSON.generate(JSON.parse(saved_fragment).except("worker_load_inputs")))
+            ripr(directory, "merge", fragment, *options, expected: 1) do |error|
+              expect(error).to include("invalid shard worker Ruby inputs")
+            end
+            File.binwrite(fragment_path, saved_fragment)
+
+            File.write(helper, "REJECT_FALLBACK = false\n")
+            ripr(directory, "merge", fragment, *options, expected: 1) do |error|
+              expect(error).to include("shard worker Ruby inputs have changed")
+            end
+            expect(File.binread(path)).to eq(before)
+            refreshed = JSON.parse(ripr(directory, *options))
+            expect(refreshed.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+            full = JSON.parse(ripr(directory, *options, "--full"))
+            expect(refreshed.fetch("summary")).to eq(full.fetch("summary")).and include("killed" => 0, "survived" => 1)
+          end
+        end
+      end
+    end
+  end
+
   def merged_body(stdout)
     report = JSON.parse(stdout).slice("summary", "gaps", "methods", "weak_tests")
     report.fetch("gaps").each { |gap| gap.fetch("covering_tests").each { |test| test.delete("duration_ms") } }
     report
+  end
+
+  it "keeps the last merge when a different Ripr implementation reports the same version" do
+    in_project do |directory|
+      options = %w[--operators comparison]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+      outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+
+      Dir.mktmpdir("ripr-other-implementation") do |other|
+        %w[lib exe].each { |path| FileUtils.cp_r(File.join(root, path), other) }
+        executable = File.join(other, "exe/ripr")
+        ripr(directory, *merge, executable:)
+        previous = outputs.map { |path| File.binread(path) }
+
+        version = File.join(other, "lib/ripr/version.rb")
+        File.write(version, File.read(version).sub("VERSION =", "VERSION ||="))
+        ripr(directory, *merge, executable:, expected: 1) do |error|
+          expect(error).to include("shard plan does not match the merge implementation")
+        end
+        expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+      end
+    end
   end
 
   it "rejects a changed ignored test fixture before publishing a merged result" do
@@ -115,6 +236,36 @@ RSpec.describe "ripr merge" do
         expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
       end
       expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
+    end
+  end
+
+  it "preserves the last merge if an ignored source changes or becomes a directory" do
+    in_project do |directory|
+      source = File.join(directory, ".ripr/generated.rb")
+      FileUtils.mkdir_p(File.dirname(source))
+      File.write(source, "module Generated; def self.ready?(value) = value >= 18; end\n")
+      selection = %w[--operators comparison lib/sample.rb .ripr/generated.rb]
+      ripr(directory, "shard-plan", "1", *selection)
+      ripr(directory, "--shard", "1/1", *selection)
+
+      merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+      ripr(directory, *merge)
+      outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = outputs.map { |path| File.binread(path) }
+      expect(JSON.parse(previous.first).fetch("files")).to have_key(".ripr/generated.rb")
+
+      File.write(source, "module Generated; def self.ready?(value) = value >= 20; end\n")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source has changed: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+
+      File.unlink(source)
+      Dir.mkdir(source)
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source must be a regular file: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
     end
   end
 
@@ -165,6 +316,13 @@ RSpec.describe "ripr merge" do
       missing_cache = JSON.parse(empty)
       missing_cache.delete("cache")
       reject.call(missing_cache, "invalid shard report context (KeyError)")
+      missing_implementation = JSON.parse(empty)
+      missing_implementation.fetch("identity").delete("implementation")
+      reject.call(missing_implementation, "invalid shard report context (KeyError)")
+
+      invalid_sources = JSON.parse(empty)
+      invalid_sources.fetch("identity")["sources"] = []
+      reject.call(invalid_sources, "invalid shard plan metadata")
 
       mixed = JSON.parse(produce.call)
       merged = JSON.parse(ripr(directory, *merge))
@@ -200,6 +358,35 @@ RSpec.describe "ripr merge" do
       ordinary = ripr(directory, "--full", "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/ordinary")
       expect(merged_body(ordinary)).to eq(merged_body(merged))
       assert_mte_matches(directory, "merged", "ordinary")
+    end
+  end
+
+  it "rejects results after the checkout changes and preserves the last merge" do
+    in_project do |directory|
+      ripr(directory, "shard-plan", "2")
+      parts = (1..2).map do |index|
+        path = ".ripr/part-#{index}"
+        ripr(directory, "--shard", "#{index}/2", "--report-dir", path)
+        File.join(path, "shard.json")
+      end
+      merge = ["merge", *parts, "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/merged"]
+      expect(JSON.parse(ripr(directory, *merge)).dig("summary", "killed")).to be_positive
+      paths = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = paths.map { |path| File.binread(path) }
+
+      File.write(File.join(directory, ".gitignore"), "\n", mode: "a")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard merge requires a clean Git worktree\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
+
+      _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
+                                        "-c", "maintenance.auto=false", "commit", "-qam", "update ignore file", chdir: directory)
+      expect(status).to be_success, error
+      ripr(directory, *merge, expected: 1) do |merge_error|
+        expect(merge_error.lines).to include("ripr: shard plan does not match the merge checkout\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
     end
   end
 

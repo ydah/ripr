@@ -202,6 +202,19 @@ RSpec.describe "method-exit mutation diagnosis" do
       expect(text.force_encoding(Encoding::UTF_8)).to include(
         "Reused 4", "not propagated", "not revealed", "returned true → returned false in test/sample_test.rb:"
       )
+
+      visible = results.fetch("Sample.visible")
+      proof = visible.fetch("propagation")
+      visible["propagation"] = proof.merge("mutant" => proof.fetch("original"))
+      path = File.join(directory, ".ripr/snapshot.json")
+      File.write(path, JSON.generate(snapshot))
+      report, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
+                                             "--reporter", "agent-v2", chdir: directory)
+      expect(status.exitstatus).to eq(0), error
+      repaired = JSON.parse(report)
+      expect(repaired.dig("run", "metrics", "reused")).to eq(3)
+      gap = repaired.fetch("gaps").find { |item| item.fetch("full_id") == visible.fetch("full_id") }
+      expect(gap).to include("stage" => "not_revealed", "propagation" => proof)
     end
   end
 
@@ -211,6 +224,7 @@ RSpec.describe "method-exit mutation diagnosis" do
       File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
         module Sample
           def self.original_replay(value) = value >= 18
+          def self.repeated_replay(value) = value >= 18
           def self.mutant_replay(value) = value >= 18
           def self.covered(value) = value >= 18
         end
@@ -223,6 +237,11 @@ RSpec.describe "method-exit mutation diagnosis" do
           def test_original_replay
             refute_nil(Sample.original_replay(18))
             refute_equal(3, record_attempt("original"))
+          end
+
+          def test_repeated_replay
+            refute_nil(Sample.repeated_replay(18))
+            refute_equal(4, record_attempt("repeated"))
           end
 
           def test_mutant_replay
@@ -249,11 +268,12 @@ RSpec.describe "method-exit mutation diagnosis" do
       expect(status.exitstatus).to eq(0), error
       gaps = JSON.parse(output).fetch("gaps").to_h { |gap| [gap.fetch("subject"), gap] }
       expect(gaps.transform_values { |gap| gap.fetch("stage") }).to eq(
-        "Sample.original_replay" => "not_detected", "Sample.mutant_replay" => "not_detected",
+        "Sample.original_replay" => "not_detected", "Sample.repeated_replay" => "not_detected",
+        "Sample.mutant_replay" => "not_detected",
         "Sample.covered" => "not_revealed"
       )
       profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
-      expect(profile.fetch("diagnosis")).to include("attempted" => 7, "tests_run" => 10)
+      expect(profile.fetch("diagnosis")).to include("attempted" => 9, "tests_run" => 12)
     end
   end
 
