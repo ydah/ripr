@@ -134,7 +134,9 @@ module Ripr
             active = static_activation(mutant)
           end
         end
-        with_project(active: active) { |adapter| capture_load_output { adapter.run(test_ids, fail_fast: true) } }
+        with_project(active: active) do |adapter|
+          capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes: full_id.nil?) }
+        end
       end
 
       def record_reach_map
