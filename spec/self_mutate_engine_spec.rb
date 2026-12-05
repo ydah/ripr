@@ -569,6 +569,39 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "reaps a timed-out RSpec process when signaling its group is denied" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-denied-signal") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      file = "spec/sleeping_spec.rb"
+      File.write(File.join(directory, file), "sleep 30\n")
+      pid = nil
+      kill_process = Process.method(:kill)
+      allow(Process).to receive(:spawn).and_wrap_original do |spawn, *args, **kwargs|
+        spawn.call(*args, **kwargs).tap { |child| pid ||= child }
+      end
+      allow(Process).to receive(:kill).and_wrap_original do |kill, signal, target|
+        raise Errno::EPERM, "injected group denial" if pid && target == -pid
+
+        kill.call(signal, target)
+      end
+
+      result = SelfMutateEngine.run_specs(directory, [file], timeout_seconds: 0.5, bundle_path: nil)
+      expect(result).to include("status" => "timeout", "cleanup_error" => include("injected group denial"))
+      expect { Process.wait(pid) }.to raise_error(Errno::ECHILD)
+    ensure
+      begin
+        if pid && Process.waitpid(pid, Process::WNOHANG).nil?
+          kill_process.call("KILL", pid)
+          Process.wait(pid)
+        end
+      rescue Errno::ECHILD, Errno::ESRCH
+        nil
+      end
+    end
+  end
+
   it "requires selected Rails examples to pass alongside other specs" do
     require_relative "../script/self_mutate_engine"
 
