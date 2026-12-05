@@ -273,20 +273,20 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
-  { "plain execution" => [], "custom boot" => %w[--boot setup.rb] }.each do |mode, options|
-    it "rechecks preloaded Ruby helpers reached through an external alias during #{mode}" do
+  { "plain execution" => [], "custom boot" => %w[--boot setup.rb] }.to_a.product(%w[external linked]).each do |(mode, options), origin|
+    it "rechecks preloaded #{origin} Ruby helpers during #{mode}" do
       with_project do |directory|
-        helper = File.join(directory, "support/age.rb")
-        FileUtils.mkdir_p(File.dirname(helper))
-        File.write(helper, "ADULT_AGE = 18\n")
         source = File.join(directory, "lib/sample.rb")
         File.write(source, File.read(source).sub("age >= 18", "age >= ADULT_AGE"))
         File.write(File.join(directory, "setup.rb"), "nil\n")
 
-        Dir.mktmpdir("ripr-preload-alias") do |external|
-          link = File.join(external, "age.rb")
-          File.symlink(helper, link)
-          env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{link}"].compact.join(" ") }
+        Dir.mktmpdir("ripr-preloaded-helper") do |external|
+          preload = File.join(external, "age.rb")
+          helper = origin == "linked" ? File.join(directory, "support/age.rb") : preload
+          FileUtils.mkdir_p(File.dirname(helper))
+          File.write(helper, "ADULT_AGE = 18\n")
+          File.symlink(helper, preload) if origin == "linked"
+          env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{preload}"].compact.join(" ") }
 
           cold, = command(directory, *options, env:)
           expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
@@ -298,6 +298,52 @@ RSpec.describe "incremental ripr commands" do
           full, = command(directory, *options, "--full", env:)
           expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
           expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+          expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        end
+      end
+    end
+  end
+
+  it "rechecks a preloaded editable path gem when its Ruby file changes" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-editable-dependency") do |external|
+        dependency = File.join(external, "age")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= ADULT_AGE"))
+        helper = File.join(dependency, "lib", "editable_age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 18\n")
+        File.write(File.join(dependency, "editable_age.gemspec"), <<~RUBY)
+          Gem::Specification.new do |spec|
+            spec.name = "editable_age"
+            spec.version = "1.0.0"
+            spec.summary = "Age fixture"
+            spec.authors = ["Ripr"]
+            spec.files = ["lib/editable_age.rb"]
+          end
+        RUBY
+        gemfile = File.join(external, "Gemfile")
+        ripr = File.expand_path("..", __dir__)
+        File.write(gemfile, <<~RUBY)
+          source "https://rubygems.org"
+          gem "ripr", path: #{ripr.dump}
+          gem "editable_age", path: #{dependency.dump}
+          gem "minitest", ">= 5", "< 7"
+        RUBY
+        path = Bundler.settings[:path]
+        env = { "BUNDLE_GEMFILE" => gemfile, "RUBYOPT" => "-rbundler/setup -reditable_age",
+                "BUNDLE_PATH" => (File.expand_path(path, Bundler.root) if path) }
+
+        Bundler.with_unbundled_env do
+          _, error, status = Open3.capture3(env.except("RUBYOPT"), RbConfig.ruby, "-S", "bundle", "lock", "--local", chdir: external)
+          expect(status).to be_success, error
+          command(directory, "--jobs", "1", env:)
+          warm, = command(directory, "--jobs", "1", env:)
+          expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+          File.write(helper, "ADULT_AGE = 20\n")
+          updated, = command(directory, "--jobs", "1", env:)
+          expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
           expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
         end
       end
