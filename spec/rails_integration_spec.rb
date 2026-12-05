@@ -276,7 +276,7 @@ if ENV["RIPR_TEST_RAILS"]
       expect(original_database).to be(false)
     end
 
-    it "selects Rails tests and invalidates maps when templates or SQLite inputs change" do
+    it "selects Rails tests with a matching reach map and falls back when SQLite inputs change" do
       inputs, reports, diagnostics = run_fixture(<<~RUBY)
         require "fileutils"
         require "json"
