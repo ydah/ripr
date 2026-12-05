@@ -37,7 +37,7 @@ module Ripr
 
         @required_inputs = @artifact["required_inputs"]
         @external_features = @artifact["external_features"]
-        raise Unusable, "required Ruby inputs changed" unless @capture.matching_required_inputs?(@required_inputs)
+        raise Unusable, "required input files changed" unless @capture.matching_required_inputs?(@required_inputs)
 
         validate_sources(current)
         validate_observations(current)
@@ -62,6 +62,7 @@ module Ripr
 
       def required_inputs_match?
         !@capture.untracked_external_feature? && @capture.required_inputs <= @required_inputs &&
+          @capture.matching_required_inputs?(@required_inputs) &&
           @external_features.is_a?(Hash) && @capture.external_required_inputs == @external_features
       end
 
@@ -92,7 +93,7 @@ module Ripr
            !@capture.matching_load?(@artifact["load_reads"])
           raise Unusable, "test discovery or load-time reach changed"
         end
-        raise Unusable, "required Ruby inputs changed" unless required_inputs_match?
+        raise Unusable, "required input files changed" unless required_inputs_match?
 
         database = @capture.database_inputs(rails)
         raise Unusable, "Rails database inputs changed or are unknown" unless database && database == @artifact["database_inputs"]
