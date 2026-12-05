@@ -187,6 +187,36 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
+  it "quarantines changes at earlier sites when the same test reaches an unchanged site last" do
+    with_project(<<~RUBY) do
+      def test_conditional
+        seen = File.exist?("marker")
+        Sample.adult?(18) unless seen
+        assert Sample.eligible?(seen ? 22 : 21)
+        assert Sample.senior?(65)
+        File.write("marker", "seen")
+      end
+
+      def test_stable
+        assert Sample.senior?(65)
+      end
+    RUBY
+      File.write("lib/sample.rb", <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+          def self.eligible?(age) = age >= 21
+          def self.senior?(age) = age >= 65
+        end
+      RUBY
+
+      report, warnings = command("--baseline-runs", "2")
+      warning = "ripr: quarantined SampleTest#test_conditional: mutation reach changed, mutation infection changed"
+      expect(warnings.lines.grep(/\Aripr: quarantined /).map(&:strip)).to eq([warning])
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 6)
+      expect(report.fetch("summary")).to include("killed" => 1, "not_reached" => 2)
+    end
+  end
+
   it "fails if a test always fails even when its mutation reach changes" do
     with_project(<<~RUBY) do
       def test_failing
