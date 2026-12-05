@@ -135,7 +135,14 @@ module Ripr
           end
         end
         with_project(active: active) do |adapter|
-          capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
+          capture_load_output do
+            if full_id && record_outcomes
+              result, reached = R.with_active_reach { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
+              result.merge("reached_tests" => reached)
+            else
+              adapter.run(test_ids, fail_fast: true, record_outcomes:)
+            end
+          end
         end
       end
 
