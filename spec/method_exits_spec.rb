@@ -376,6 +376,14 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(described_class.compare(stable.fetch("A"), {}, ["first"])).to be_nil
   end
 
+  it "requires observations from both runs and at least one comparable test" do
+    observed = { "example" => [returned(1)] }
+
+    expect(described_class.compare(nil, observed, ["example"])).to be_nil
+    expect(described_class.compare(observed, nil, ["example"])).to be_nil
+    expect(described_class.compare(observed, observed, [])).to be_nil
+  end
+
   it "proves a change when a normal non-nil result becomes an ambiguous exit" do
     original = { "test" => [returned(true)] }
     result = described_class.compare(original, { "test" => [["ambiguous_exit"]] }, ["test"])

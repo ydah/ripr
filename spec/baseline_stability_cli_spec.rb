@@ -228,6 +228,60 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
+  it "rejects changed mutation evidence when rerunning the retained tests" do
+    with_project(<<~RUBY) do
+      def test_a_flaky
+        $full_suite = true
+        seen = File.exist?("initial-run")
+        File.write("initial-run", "seen")
+        refute seen
+      end
+
+      def test_b_retained
+        assert Sample.adult?(age)
+      end
+
+      def test_c_retained
+        assert Sample.adult?(age)
+        File.write("retained-run", "seen") unless $full_suite
+      end
+
+      def age
+        $full_suite || File.exist?("retained-run") ? 18 : 21
+      end
+    RUBY
+      _report, error = command("--baseline-runs", "2", expected: 4)
+      expect(error).to include("retained tests changed across runs: SampleTest#test_b_retained, SampleTest#test_c_retained",
+                               "quarantined SampleTest#test_a_flaky: outcome changed")
+    end
+  end
+
+  it "rejects changing RSpec execution order when both examples still pass" do
+    with_project(<<~RUBY, framework: :rspec) do
+      RSpec.configure do |config|
+        config.register_ordering(:alternate) { |items| File.exist?("first-run") ? items.reverse : items }
+      end
+
+      context "with varying execution order", order: :alternate do
+        after(:context) { File.write("first-run", "seen") }
+
+        it "runs the first example" do
+          File.open("order", "a") { |file| file.write("1") }
+          expect(Sample.adult?(18)).to be(true)
+        end
+
+        it "runs the second example" do
+          File.open("order", "a") { |file| file.write("2") }
+          expect(Sample.adult?(21)).to be(true)
+        end
+      end
+    RUBY
+      _report, error = command("--baseline-runs", "2", expected: 4)
+      expect(File.read("order")).to eq("1221")
+      expect(error).to include("test execution order changed across runs")
+    end
+  end
+
   it "rejects a stable failing baseline" do
     with_project("def test_failing; assert Sample.adult?(17), 'always fails'; end") do
       _report, error = command("--baseline-runs", "2", expected: 4)
@@ -335,6 +389,49 @@ RSpec.describe "ripr repeated baselines" do
     RUBY
       _report, error = command("--baseline-runs", "2", expected: 4)
       expect(error).to include("suite failure")
+    end
+  end
+
+  it "preserves the prior snapshot when the repeated baseline worker exits without a result" do
+    with_project(<<~RUBY) do
+      def test_stable
+        exit! 17 if File.exist?("exit-worker")
+        assert Sample.adult?(18)
+      end
+    RUBY
+      command
+      snapshot = File.binread(".ripr/snapshot.json")
+      File.write("exit-worker", "")
+
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: child exited without a valid result")
+      expect(File.binread(".ripr/snapshot.json")).to eq(snapshot)
+    end
+  end
+
+  it "uses the configured timeout base for repeated baseline workers" do
+    with_project(<<~RUBY) do
+      Process.singleton_class.prepend(Module.new do
+        def clock_gettime(clock, ...)
+          time = super
+          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+        end
+      end)
+
+      def test_slow
+        sleep 0.5
+        assert Sample.adult?(18)
+      end
+    RUBY
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: timeout")
+      expect(File).not_to exist(".ripr/snapshot.json")
+
+      report, = command("--baseline-runs", "2", "--timeout-base", "6000000")
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      expect(report.fetch("summary")).to include("killed" => 1, "timeout" => 0)
     end
   end
 
