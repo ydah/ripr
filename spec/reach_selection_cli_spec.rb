@@ -1208,6 +1208,28 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "keeps tests that inspect source through a library file reader" do
+    observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
+    tests = minitest.sub("assert(Sample.positive?)", observer)
+    Dir.mktmpdir("ripr-external-reader") do |library|
+      write(library, "adapter.rb", "module Adapter; def self.read(path) = File.binread(path); end")
+      write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
+      options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
+      environment = { "RUBYOPT" => options.join(" ") }
+
+      with_project("test/sample_test.rb" => tests) do |directory|
+        base = capture(directory, environment:)
+        map = JSON.parse(File.read(File.join(directory, ".ripr/reach-map.json")))
+        expect(map).to include("opaque_load" => false, "opaque_tests" => ["SampleTest#test_positive"])
+
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+        _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json", environment:)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
   it "keeps tests that inspect source through an anonymous file handle" do
     observer = 'File.open("lib/sample.rb") { |file| assert_includes(File.new(file.fileno, autoclose: false).read, "3 + 2") }'
     tests = minitest.sub("assert(Sample.positive?)", observer)

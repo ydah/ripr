@@ -23,6 +23,7 @@ module Ripr
                         file? directory? symlink? readable? writable? executable? empty? readlink glob [] entries children each_child
                         write binwrite syswrite pwrite copy_stream].freeze
       FILE_CALLS = FILE_METHODS.to_h { |name| [name, true] }.freeze
+      CONTENT_READS = %i[read binread readlines].freeze
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
       end.freeze
@@ -69,7 +70,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 5, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 6, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -280,7 +281,8 @@ module Ripr
         return unless EFFECT_NAMES[name]
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
-          return if event.path == LOADER_PATH || !project_invocation?(event.path)
+          indirect_read = CONTENT_READS.include?(name)
+          return if event.path == LOADER_PATH || !project_invocation?(event.path, indirect_read:)
 
           if %i[call return].include?(event.event) && builtin_directory_query?(event)
             if event.event == :return
@@ -366,14 +368,24 @@ module Ripr
         FILE_OWNERS[owner] || (defined?(::Pathname) && owner == ::Pathname)
       end
 
-      def project_invocation?(path)
+      def project_invocation?(path, indirect_read: false)
         return true if project_path?(path)
 
-        caller = caller_locations(2, 12).find do |frame|
+        first_caller = true
+        caller_locations(2, indirect_read ? nil : 12).each do |frame|
           location = frame.absolute_path || frame.path
-          location != __FILE__ && location != path && frame.path != path && !location.start_with?("<internal:")
+          next if location == __FILE__ || location == path || frame.path == path || location.start_with?("<internal:")
+
+          # Deeper eval labels can belong to the CLI launcher.
+          candidate = first_caller ? location : frame.absolute_path
+          return true if project_path?(candidate)
+
+          # Loading Ruby libraries has its own dependency checks.
+          return false if !indirect_read || %w[require require_relative].include?(frame.base_label)
+
+          first_caller = false
         end
-        caller && project_path?(caller.absolute_path || caller.path)
+        false
       end
 
       def project_path?(path)
