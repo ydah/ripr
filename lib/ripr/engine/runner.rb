@@ -134,16 +134,13 @@ module Ripr
             active = static_activation(mutant)
           end
         end
+        reached = {} if full_id && record_outcomes
+        active = [*active, reached] if reached
         with_project(active: active, track_cache_inputs: true) do |adapter, setup|
-          run_tests = -> { capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) } }
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do
-            if full_id && record_outcomes
-              outcome, reached = R.with_active_reach(&run_tests)
-              outcome.merge("reached_tests" => reached)
-            else
-              run_tests.call
-            end
+            capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
           end
+          result["reached_tests"] = reached.keys if reached
           ResultCache.merge_load_inputs!(inputs, setup)
           inputs.empty? ? result : result.merge("worker_load_inputs" => inputs)
         end

@@ -457,17 +457,10 @@ module Ripr
         Thread.current.thread_variable_set(:ripr_current_test, test)
       end
 
-      def activate(site, variant)
+      def activate(site, variant, reached_tests = nil)
         @active_site = site
+        @active_reach = reached_tests
         @active_variant = variant
-      end
-
-      def with_active_reach
-        previous = @active_reach
-        reached = @active_reach = {}
-        [yield, reached.keys]
-      ensure
-        @active_reach = previous
       end
 
       def with_return_observer(observer)
@@ -499,12 +492,18 @@ module Ripr
 
       def lit(site, *values)
         @probe&.reach(site)
-        values[site == @active_site ? @active_variant : 0]
+        return values[0] unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        values[@active_variant]
       end
 
       def cond(site, value)
         @probe&.reach(site)
-        site == @active_site ? !value : value
+        return value unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        !value
       end
 
       def ret(site, value)
@@ -521,7 +520,10 @@ module Ripr
 
       def on?(site)
         @probe&.reach(site)
-        site == @active_site
+        return false unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        true
       end
     end
   end

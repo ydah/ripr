@@ -35,17 +35,24 @@ RSpec.describe "mutation runtime" do
 
   it "records the reaching test and evaluates the active mutation" do
     Ripr::R.configure(table)
-    Ripr::R.activate(site, 1)
-
-    values, reached = Ripr::R.with_active_reach do
-      Ripr::R.current_test = "SampleTest#test_unrelated"
-      unrelated = Ripr::R.ret("unselected-site", :original)
-      Ripr::R.current_test = "SampleTest#test_boundary"
-      [unrelated, observe(18, 18), Ripr::R.ret(site, :original)]
-    end
-
-    expect(values).to eq([:original, false, nil])
-    expect(reached).to eq(["SampleTest#test_boundary"])
+    reached = {}
+    Ripr::R.activate(site, 1, reached)
+    Ripr::R.current_test = "SampleTest#test_unrelated"
+    expect(Ripr::R.ret("unselected-site", :original)).to eq(:original)
+    Ripr::R.current_test = "SampleTest#test_boundary"
+    expect(observe(18, 18)).to be(false)
+    Ripr::R.current_test = "SampleTest#test_return"
+    expect(Ripr::R.ret(site, :original)).to be_nil
+    Ripr::R.current_test = "SampleTest#test_literal"
+    expect(Ripr::R.lit(site, :original, :mutant)).to eq(:mutant)
+    Ripr::R.current_test = "SampleTest#test_condition"
+    expect(Ripr::R.cond(site, true)).to be(false)
+    Ripr::R.current_test = "SampleTest#test_switch"
+    expect(Ripr::R.on?(site)).to be(true)
+    expect(reached.keys).to eq(%w[
+                                 SampleTest#test_boundary SampleTest#test_return SampleTest#test_literal
+                                 SampleTest#test_condition SampleTest#test_switch
+                               ])
   end
 
   it "clears an active mutation, probe, and current test when starting a new run" do
