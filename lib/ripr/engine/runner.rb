@@ -121,7 +121,7 @@ module Ripr
         run_sharding(select_mutants, index: nil, total: ShardPlan.total(count))
       end
 
-      def run_static(full_id, test_ids, prepared: nil)
+      def run_static(full_id, test_ids, prepared: nil, record_outcomes: full_id.nil?)
         if restore_static_plan(prepared, full_id)
           AcceptLedger.new.read
           active = prepared.fetch("activations")[full_id]
@@ -135,7 +135,7 @@ module Ripr
           end
         end
         with_project(active: active) do |adapter|
-          capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes: full_id.nil?) }
+          capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
         end
       end
 

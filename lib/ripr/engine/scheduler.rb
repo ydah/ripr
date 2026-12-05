@@ -125,18 +125,28 @@ module Ripr
             @warnings << error
           end
           verification = mutant["verification_status"]
-          if verification
-            status = verification if outcome["success"]
-            @warnings << "verification discrepancy #{mutant.fetch('id')}: expected #{verification}, got killed" if status == "killed"
+          if verification && status == "not_detected"
+            error = probe_verification_error(mutant, outcome)
+            status = error ? "error" : verification
+            @warnings << error if error
+          elsif verification && status == "killed"
+            @warnings << "verification discrepancy #{mutant.fetch('id')}: expected #{verification}, got killed"
           end
           result = mutant.except("test_ids", "verification_status").merge("status" => status,
                                                                           "killed_by" => failure.is_a?(Hash) ? failure["id"] : failure,
                                                                           "error" => error)
-          result["verified"] = true if verification
+          result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
           result
         end
+      end
+
+      def probe_verification_error(mutant, outcome)
+        return unless mutant["verification_status"] == "not_infected"
+
+        test_id = mutant.fetch("test_ids").find { |id| outcome.dig("outcomes", id) != "passed" }
+        "verification discrepancy #{mutant.fetch('id')}: #{test_id} did not pass during non-infection replay" if test_id
       end
 
       def kill_verification_error(mutant, original, failure)
@@ -155,9 +165,10 @@ module Ripr
 
       def execute(mutant, slot, adapter, original: false, targets: nil, return_sites: [])
         tests = mutant.fetch("test_ids")
+        record_outcomes = original || mutant["verification_status"] == "not_infected"
         run = lambda do
           if mutant["static"]
-            @static_run.call(original ? nil : mutant.fetch("full_id"), tests)
+            @static_run.call(original ? nil : mutant.fetch("full_id"), tests, record_outcomes:)
           else
             unless original
               site = mutant.fetch("site")
@@ -169,10 +180,10 @@ module Ripr
               end
               result.merge("exits" => exits, "implicit_returns" => returns)
             elsif @cache.graph && !original
-              result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true) }
+              result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true, record_outcomes:) }
               result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
             else
-              adapter.run(tests, fail_fast: true, record_outcomes: original)
+              adapter.run(tests, fail_fast: true, record_outcomes:)
             end
           end
         end

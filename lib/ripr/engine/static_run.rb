@@ -41,8 +41,8 @@ module Ripr
         @plan_file = @plan_identity = nil
       end
 
-      def call(full_id, test_ids)
-        request = { config: @config.to_h, paths: @paths, mutant: full_id, tests: test_ids, plan: @plan_identity }
+      def call(full_id, test_ids, record_outcomes: full_id.nil?)
+        request = { config: @config.to_h, paths: @paths, mutant: full_id, tests: test_ids, plan: @plan_identity, record_outcomes: }
         options = @plan_file ? { PLAN_FD => @plan_file } : {}
         script = <<~RUBY
           puts JSON.generate(Ripr::Engine::StaticRun.run(JSON.parse($stdin.read)))
@@ -62,7 +62,10 @@ module Ripr
 
         config = Config.new(request.fetch("config").transform_keys(&:to_sym))
         runner = Runner.new(config, request.fetch("paths"))
-        runner.run_static(request.fetch("mutant"), request.fetch("tests"), prepared: read_plan(request["plan"]))
+        mutant = request.fetch("mutant")
+        record_outcomes = request.fetch("record_outcomes", mutant.nil?)
+        runner.run_static(mutant, request.fetch("tests"), prepared: read_plan(request["plan"]),
+                                                          record_outcomes:)
       end
 
       def self.read_plan(identity)

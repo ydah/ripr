@@ -457,6 +457,77 @@ RSpec.describe "verification of probe verdicts" do
     end
   end
 
+  [
+    %w[minitest dynamic skipped],
+    %w[rspec graph skipped],
+    %w[minitest static skipped],
+    %w[minitest static passed],
+    %w[minitest dynamic crashed]
+  ].each do |framework, mode, outcome|
+    it "records a #{outcome} #{framework} test during #{mode} non-infection verification" do
+      Dir.mktmpdir("ripr-probe-replay") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        static = mode == "static"
+        definition = static ? "BOUNDARY = 19 >= 18" : "def self.boundary? = 19 >= 18"
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        replay = case outcome
+                 when "skipped" then 'skip "skipped in replay" if File.exist?("baseline-ran")'
+                 when "crashed" then 'exit! 23 if File.exist?("baseline-ran")'
+                 end
+        setup = <<~RUBY
+          #{replay}
+          File.write("baseline-ran", "yes")
+          require_relative "../lib/sample"
+        RUBY
+        if framework == "minitest"
+          FileUtils.mkdir_p(File.join(directory, "test"))
+          File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+            require "minitest/autorun"
+            class SampleTest < Minitest::Test
+              def test_boundary
+                #{setup}
+                assert #{static ? 'Sample::BOUNDARY' : 'Sample.boundary?'}
+              end
+            end
+          RUBY
+          id = "SampleTest#test_boundary"
+        else
+          FileUtils.mkdir_p(File.join(directory, "spec"))
+          File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+            RSpec.describe "boundary" do
+              it "accepts a value beyond the boundary" do
+                #{setup}
+                expect(Sample.boundary?).to be(true)
+              end
+            end
+          RUBY
+          id = "./spec/sample_spec.rb[1:1]"
+        end
+
+        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-not-infected --timeout-base 5000]
+        flags << "--static" if static
+        flags << "--call-graph-reuse" if mode == "graph"
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--framework", framework, *flags, chdir: directory)
+        expect(status).to be_success, error
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record.fetch("graph_context")).to be_a(String) if mode == "graph"
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => outcome == "passed" ? 0 : 1)
+        if outcome == "passed"
+          expect(record).to include("status" => "not_infected", "verified" => true, "static" => true)
+        else
+          expect(record).to include("status" => "error", "killed_by" => nil)
+          expect(record).not_to have_key("verified")
+          if outcome == "skipped"
+            expect(record.fetch("error")).to include(id, "did not pass")
+            expect(error).to include("verification discrepancy #{record.fetch('id')}:", record.fetch("error"))
+          else
+            expect(record.fetch("error")).to eq("child exited without a valid result")
+          end
+        end
+      end
+    end
+  end
+
   it "keeps verified non-infection and reports a discrepancy when replay kills a mutant" do
     Dir.mktmpdir("ripr-verify-probe") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
