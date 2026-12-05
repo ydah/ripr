@@ -210,7 +210,8 @@ module SelfMutateEngine
     attempted = results.size - counts.fetch("invalid")
     executed = results.count { |result| result.key?("seconds") }
     score = attempted.zero? ? 0.0 : (100.0 * counts.fetch("killed") / attempted).round(1)
-    { "baselines" => baselines, "summary" => counts.merge("attempted" => attempted, "executed" => executed, "score" => score),
+    { "baselines" => baselines.transform_values { |baseline| baseline.except("passing_examples") },
+      "summary" => counts.merge("attempted" => attempted, "executed" => executed, "score" => score),
       "seconds" => seconds, "warnings" => analyses.values.flat_map { |analysis| analysis.fetch(:warnings) },
       "mutants" => results.sort_by { |result| result.fetch("full_id") } }
   end
@@ -353,34 +354,49 @@ module SelfMutateEngine
         copy_project(project, directory)
         source = analyses.fetch(path).fetch(:source)
         File.binwrite(File.join(directory, path), Ripr::Core::Instrumenter.mutate(source, mutant))
-        run_mutant_specs(directory, mutant, timeout_seconds, bundle)
+        run_mutant_specs(directory, mutant, timeout_seconds, bundle, baselines:)
       end
     end
-    runs.map do |mutant, result|
-      if result.fetch("status") == "not_detected"
-        tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
-        expected = baselines.fetch(tests.join(" ")).fetch("passing_examples_hash")
-        if result.delete("passing_examples_hash") != expected
-          result.merge!("status" => "error", "error" => "RSpec reported different passing examples from the original suite")
-        end
-      end
-      outcome(mutant, result)
-    end
+    runs.map { |mutant, result| outcome(mutant, result) }
   end
 
-  def run_mutant_specs(directory, mutant, timeout_seconds, bundle)
+  def run_mutant_specs(directory, mutant, timeout_seconds, bundle, baselines:)
     tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     result = run_specs(directory, tests, timeout_seconds: timeout_seconds, **bundle)
-    return result unless result.fetch("status") == "error"
+    unless result.fetch("status") == "error"
+      validate_examples!(result, baselines.fetch(tests.join(" ")))
+      return result
+    end
 
     startup = startup_suite(mutant)
     remaining = timeout_seconds - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
     return result unless startup && startup != tests && remaining.positive?
 
     checked = run_specs(directory, startup, timeout_seconds: remaining, **bundle)
+    validate_examples!(checked, baselines.fetch(startup.join(" ")))
     verdict = checked.fetch("status") == "killed" ? checked : result
     verdict.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
+  end
+
+  def validate_examples!(result, baseline)
+    case result.fetch("status")
+    when "not_detected"
+      result.delete("passing_examples")
+      if result.delete("passing_examples_hash") != baseline.fetch("passing_examples_hash")
+        result.merge!("status" => "error", "error" => "RSpec reported different passing examples from the original suite")
+      end
+    when "killed"
+      return if baseline.fetch("passing_examples").include?(result.delete("failed_example"))
+
+      name = result.delete("killed_by")
+      result.delete("failure")
+      result.merge!("status" => "error", "error" => "RSpec example did not pass on original code: #{name}")
+    end
+  end
+
+  def example_identity(example)
+    example.values_at("id", "line_number", "full_description")
   end
 
   def outcome(mutant, result)
@@ -429,17 +445,18 @@ module SelfMutateEngine
     if summary.fetch("errors_outside_of_examples_count").zero?
       if status.success? && fields.fetch("failures").zero?
         passing = data.fetch("examples").filter_map do |example|
-          example.values_at("id", "line_number", "full_description") if example.fetch("status") == "passed"
+          example_identity(example) if example.fetch("status") == "passed"
         end
         return fields.merge("status" => "error", "error" => "RSpec reported zero passing examples") if passing.empty?
 
-        return fields.merge("status" => "not_detected", "passing_examples_hash" => Digest::SHA256.hexdigest(JSON.generate(passing.sort)))
+        hash = Digest::SHA256.hexdigest(JSON.generate(passing.sort))
+        return fields.merge("status" => "not_detected", "passing_examples_hash" => hash, "passing_examples" => passing)
       end
 
       if status.exitstatus == 1 && fields.fetch("failures").positive?
         failure = data.fetch("examples").find { |example| example.fetch("status") == "failed" }
         return fields.merge("status" => "killed", "killed_by" => failure.fetch("full_description"),
-                            "failure" => failure.fetch("exception").fetch("message"))
+                            "failed_example" => example_identity(failure), "failure" => failure.fetch("exception").fetch("message"))
       end
     end
     messages = data.fetch("messages", [])
