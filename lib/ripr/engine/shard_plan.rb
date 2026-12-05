@@ -3,6 +3,7 @@
 require "digest"
 require_relative "../snapshot"
 require_relative "reach_map"
+require_relative "result_cache"
 
 module Ripr
   module Engine
@@ -75,6 +76,12 @@ module Ripr
 
       def self.runtime_identity
         [RUBY_DESCRIPTION, RUBY_PLATFORM, Prism::VERSION, Ripr::VERSION, Snapshot.environment_hash]
+      end
+
+      def self.implementation_hash
+        root = File.expand_path("../..", __dir__)
+        content = Dir.glob("**/*.rb", base: root).sort.to_h { |path| [path, Digest::SHA256.file(File.join(root, path)).hexdigest] }
+        Digest::SHA256.hexdigest(JSON.generate(content))
       end
 
       def self.feature_inputs(features)
@@ -184,13 +191,19 @@ module Ripr
         expected.fetch(@index - 1).map { |id| records.fetch(id) }
       end
 
-      def write_result(directory, results)
+      def write_result(directory, results, worker_load_inputs: {})
         path = File.expand_path(RESULT, directory)
         raise ArgumentError, "shard report cannot replace its plan" if path == @path || File.identical?(path, @path)
+        unless ResultCache.current_load_inputs?(worker_load_inputs)
+          raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
+        end
+        if worker_load_inputs.keys.any? { |input| input == path || File.identical?(input, path) }
+          raise ArgumentError, "shard report cannot replace a worker input"
+        end
 
         validate_stable_inputs!
         Snapshot.new(path).write("version" => VERSION, "plan_digest" => @document.digest, "index" => @index, "total" => @total,
-                                 "results" => results)
+                                 "results" => results, "worker_load_inputs" => worker_load_inputs)
       end
 
       private
@@ -230,7 +243,7 @@ module Ripr
         { "head" => @git.clean_head(operation: "shard plan"), "project_prefix" => @git.project_prefix, "cwd" => Dir.pwd,
           "since_base" => since_base,
           "runtime" => self.class.runtime_identity,
-          "implementation" => implementation_hash,
+          "implementation" => self.class.implementation_hash,
           "preloaded_features" => digest(self.class.feature_inputs($LOADED_FEATURES)),
           "settings" => settings, "sources" => sources.transform_values { |source| Digest::SHA256.hexdigest(source) },
           "probe_table" => Digest::SHA256.hexdigest(JSON.generate(probe_table.sort.to_h)),
@@ -250,12 +263,6 @@ module Ripr
 
       def since_base
         @git.merge_base(@since) if @since
-      end
-
-      def implementation_hash
-        root = File.expand_path("../..", __dir__)
-        content = Dir.glob("**/*.rb", base: root).sort.to_h { |path| [path, Digest::SHA256.file(File.join(root, path)).hexdigest] }
-        digest(content)
       end
 
       def digest(data)

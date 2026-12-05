@@ -174,6 +174,14 @@ RSpec.describe Ripr::Engine::ResultCache do
     expect(cache(environment_hash: "current").result_for(mutant)).to be_nil
   end
 
+  it "recomputes results from snapshots that did not track files loaded during tests" do
+    cache.write([result], baseline, {})
+    expect(cache.result_for(mutant)).to include("reused" => true)
+
+    edit_snapshot { |snapshot| snapshot.delete("test_load_inputs") }
+    expect(cache.result_for(mutant)).to be_nil
+  end
+
   it "keeps valid results from a previous partial run and writes covering test fingerprints" do
     second = result.merge("id" => "second", "full_id" => "#{site}::<", "status" => "not_infected")
     hashes = [mutant, second].to_h { |record| record.values_at("full_id", "method_hash") }
@@ -234,8 +242,55 @@ RSpec.describe Ripr::Engine::ResultCache do
     cache.write([result.merge("status" => "not_revealed", "propagation" => propagation)], baseline, {})
     expect(cache.result_for(mutant)).to include("status" => "not_revealed", "propagation" => propagation)
 
-    edit_snapshot { |data| data.fetch("mutants").fetch(mutant.fetch("full_id")).fetch("propagation")["call"] = 0 }
-    expect(cache.result_for(mutant)).to be_nil
+    record = result.merge("status" => "not_revealed", "propagation" => propagation)
+    invalid = [
+      record.except("propagation"),
+      record.merge("propagation" => []),
+      record.merge("propagation" => propagation.merge("call" => 0)),
+      record.merge("propagation" => propagation.merge("call" => "1")),
+      record.merge("propagation" => propagation.merge("test_id" => "OtherTest#test_other")),
+      record.merge("propagation" => propagation.merge("original" => propagation.fetch("mutant"))),
+      record.merge("propagation" => propagation.merge("mutant" => ["return"])),
+      record.merge("propagation" => propagation.merge("mutant" => ["return", ["NilClass"]])),
+      record.merge("propagation" => propagation.merge("mutant" => ["raise", 1])),
+      record.merge("propagation" => propagation.merge("mutant" => ["raise", ""])),
+      record.merge("propagation" => propagation.merge("mutant" => ["unrecognized"])),
+      record.merge("status" => "not_detected")
+    ]
+    aggregate_failures do
+      invalid.each do |damaged|
+        cache.write([damaged], baseline, {})
+        expect(cache.result_for(mutant)).to be_nil
+      end
+    end
+  end
+
+  it "uses current branch guidance when reusing an older result" do
+    guidance = { "expression" => "value", "patterns" => ["1"] }
+    unreachable = result.merge("status" => "not_reached", "branch_condition" => guidance)
+    cache.write([unreachable], baseline, {})
+    saved = Ripr::Snapshot.new.read.fetch("mutants").fetch(mutant.fetch("full_id"))
+    expect(saved).not_to have_key("branch_condition")
+
+    edit_snapshot { |data| data.fetch("mutants").fetch(mutant.fetch("full_id"))["branch_condition"] = guidance }
+    expect(cache.result_for(mutant)).not_to have_key("branch_condition")
+
+    current = guidance.merge("patterns" => ["2"])
+    expect(cache.result_for(mutant.merge("branch_condition" => current))).to include("reused" => true, "branch_condition" => current)
+  end
+
+  it "reuses diagnostic evidence for exceptions, implicit returns, and incomplete calls" do
+    returned = ["return", ["TrueClass", true]]
+    [
+      [returned, %w[raise ArgumentError]],
+      [%w[return_type Sample::Outcome], ["return", ["NilClass", nil]]],
+      [returned, ["ambiguous_exit"]],
+      [["not_called"], ["unknown"]]
+    ].each do |original, changed|
+      proof = { "test_id" => test.fetch("id"), "call" => 1, "original" => original, "mutant" => changed }
+      cache.write([result.merge("status" => "not_revealed", "propagation" => proof)], baseline, {})
+      expect(cache.result_for(mutant)).to include("status" => "not_revealed", "propagation" => proof, "reused" => true)
+    end
   end
 
   it "uses kill history only while the killing test and its fingerprint still match" do

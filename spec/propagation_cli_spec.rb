@@ -202,6 +202,19 @@ RSpec.describe "method-exit mutation diagnosis" do
       expect(text.force_encoding(Encoding::UTF_8)).to include(
         "Reused 4", "not propagated", "not revealed", "returned true → returned false in test/sample_test.rb:"
       )
+
+      visible = results.fetch("Sample.visible")
+      proof = visible.fetch("propagation")
+      visible["propagation"] = proof.merge("mutant" => proof.fetch("original"))
+      path = File.join(directory, ".ripr/snapshot.json")
+      File.write(path, JSON.generate(snapshot))
+      report, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
+                                             "--reporter", "agent-v2", chdir: directory)
+      expect(status.exitstatus).to eq(0), error
+      repaired = JSON.parse(report)
+      expect(repaired.dig("run", "metrics", "reused")).to eq(3)
+      gap = repaired.fetch("gaps").find { |item| item.fetch("full_id") == visible.fetch("full_id") }
+      expect(gap).to include("stage" => "not_revealed", "propagation" => proof)
     end
   end
 
