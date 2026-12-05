@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -68,7 +69,13 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   def run(directory, *args, environment: {})
-    Open3.capture3(environment, RbConfig.ruby, executable, *args, "--jobs", "1", chdir: directory)
+    program = <<~RUBY
+      require "timeout"
+      executable = ARGV.shift
+      $PROGRAM_NAME = executable
+      Timeout.timeout(30) { load executable }
+    RUBY
+    Open3.capture3(environment, RbConfig.ruby, "-e", program, "--", executable, *args, "--jobs", "1", chdir: directory)
   end
 
   def capture(directory, environment: {})
@@ -111,7 +118,7 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
-  def expect_file_selection(files, loads_trailing:)
+  def expect_file_selection(files, loads_trailing:, full_count: 2)
     with_load_audit do |environment, audit|
       with_project(files) do |directory|
         base = capture(directory, environment: environment)
@@ -122,7 +129,7 @@ RSpec.describe "ripr reach-map selection" do
           expect(diagnostic).not_to include("retrying with all test files")
         end
 
-        expect(baseline_count(full)).to eq(2)
+        expect(baseline_count(full)).to eq(full_count)
         expect(baseline_count(selected)).to eq(1)
         expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
         trailing = File.realpath(File.join(directory, files.keys.last))
@@ -356,6 +363,25 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "retries with all test files when a native alias replaces the registration hook" do
+    first = minitest.sub(/  def test_positive.*\n/, "") + <<~RUBY
+      class Module
+        alias const_added const_defined?
+      end
+    RUBY
+    last = minitest.sub(/  def test_calculate.*\n/, "").sub("SampleTest", "LastTest")
+
+    with_project("test/first_test.rb" => first, "test/last_test.rb" => last) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+      selected = select_report(directory, base, "--reach-map-files", "test/last_test.rb") do |diagnostic|
+        expect(diagnostic).to include("cannot verify minitest registration hooks", "retrying with all test files")
+      end
+      expect(baseline_count(selected)).to eq(2)
+      expect(selected.values_at("summary", "gaps")).to eq(report(directory, base).values_at("summary", "gaps"))
+    end
+  end
+
   {
     "on_example_group_definition" => <<~RUBY,
       config.on_example_group_definition do |group|
@@ -462,6 +488,53 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  {
+    "an absolute class name" => 'Object.const_defined?("::LastTest")',
+    "an Object-qualified class name" => 'Object.const_defined?("::Object::LastTest")',
+    "the source location of a class symbol" => "Object.const_source_location(:LastTest)"
+  }.each do |description, lookup|
+    it "preserves Minitest verdicts when a retained test reads #{description}" do
+      first = minitest.sub("  def test_positive = assert(Sample.positive?)\n", "")
+      first = first.sub(":>=, 5", ":>=, #{lookup} ? 5 : 0")
+      last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+      last << <<~RUBY
+        class OtherTest < Minitest::Test
+          def test_other_positive = assert(Sample.positive?)
+        end
+      RUBY
+
+      expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: true, full_count: 3)
+    end
+  end
+
+  it "matches reflective lookups against the fully qualified omitted class name" do
+    node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
+    klass = Struct.new(:name).new("Acme::Billing::LastTest")
+
+    matched = Ripr::Engine::ReachSelection.allocate.send(:omitted_class_reference?, node, [klass])
+    expect(matched).to be(true)
+  end
+
+  it "omits an independent Minitest file when a retained test calls its own argumentless const_get" do
+    first = minitest.sub("def test_positive = assert(Sample.positive?)", "def const_get = 5").sub(":>=, 5", ":>=, const_get")
+    last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+
+    expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: false)
+  end
+
+  it "omits an independent Minitest file when a retained test expects an invalid constant name to raise" do
+    first = minitest.sub("  def test_positive = assert(Sample.positive?)\n", "")
+    first = first.sub("def test_calculate = assert_operator(Sample.calculate, :>=, 5)", <<~'RUBY'.chomp)
+      def test_calculate
+        assert_raises(NameError, EncodingError) { Object.const_defined?("\xFF") }
+        assert_operator(Sample.calculate, :>=, 5)
+      end
+    RUBY
+    last = minitest.sub("  def test_calculate = assert_operator(Sample.calculate, :>=, 5)\n", "").sub("SampleTest", "LastTest")
+
+    expect_file_selection({ "test/first_test.rb" => first, "test/last_test.rb" => last }, loads_trailing: false)
+  end
+
   it "preserves RSpec verdicts when a retained example reads the spec registry" do
     first = rspec.sub("describe Sample", 'describe "first"').sub(/  it\("is positive"\).*\n/, "")
     first = first.sub("be >= 5", "be >= (RSpec.world.example_groups.size > 1 ? 5 : 0)")
@@ -479,6 +552,14 @@ RSpec.describe "ripr reach-map selection" do
         expect(File.readlines(audit, chomp: true)).to include(File.realpath(File.join(directory, "spec/last_spec.rb")))
       end
     end
+  end
+
+  it "preserves RSpec verdicts when a retained example reads the subclasses of its absolute example group class" do
+    first = rspec.sub("describe Sample", 'describe "first"').sub(/  it\("is positive"\).*\n/, "")
+    first = first.sub("be >= 5", "be >= (::RSpec::Core::ExampleGroup.subclasses.size > 1 ? 5 : 0)")
+    last = rspec.sub("describe Sample", 'describe "last"').sub(/  it\("calculates"\).*\n/, "")
+
+    expect_file_selection({ "spec/first_spec.rb" => first, "spec/last_spec.rb" => last }, loads_trailing: true)
   end
 
   it "restarts from the invoking directory and runs a full baseline after failed narrowing" do
@@ -585,7 +666,10 @@ RSpec.describe "ripr reach-map selection" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("7 + 1", "8 + 1"))
-      expect(baseline_count(select_report(directory, base))).to eq(2)
+      fallback = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: a relevant method has unattributed reach or deferred execution")
+      end
+      expect(baseline_count(fallback)).to eq(2)
     end
   end
 
@@ -602,7 +686,10 @@ RSpec.describe "ripr reach-map selection" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
-      expect(baseline_count(select_report(directory, base, environment: { "RIPR_SELECT_TEST_ENV" => "changed" }))).to eq(2)
+      fallback = select_report(directory, base, environment: { "RIPR_SELECT_TEST_ENV" => "changed" }) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: project structure or boot inputs changed")
+      end
+      expect(baseline_count(fallback)).to eq(2)
     end
   end
 
@@ -628,7 +715,10 @@ RSpec.describe "ripr reach-map selection" do
 
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       File.write(artifact, JSON.generate(original.merge("base" => "stale")))
-      expect(baseline_count(select_report(directory, base))).to eq(2)
+      stale = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: artifact base or project does not match")
+      end
+      expect(baseline_count(stale)).to eq(2)
       File.write(artifact, JSON.generate(original.merge("test_order" => ["stranger"])))
       expect(baseline_count(select_report(directory, base))).to eq(2)
     end
@@ -651,21 +741,66 @@ RSpec.describe "ripr reach-map selection" do
       reach = map.fetch("reach")
       tests = map.fetch("tests")
       changes = {
-        "unsupported format" => { "version" => map.fetch("version") + 1 },
-        "opaque load" => { "opaque_load" => true },
-        "unknown database inputs" => { "database_inputs" => nil },
-        "stale test location" => { "tests" => tests.merge(calculation => tests.fetch(calculation).merge("line" => 3)) },
-        "incomplete test order" => { "test_order" => [calculation] },
-        "obsolete test ID" => { "reach" => reach.merge(reach.key([positive]) => ["SampleTest#test_removed"]) },
-        "truncated method digest" => { "method_hashes" => map.fetch("method_hashes").merge(reach.key([calculation]) => "truncated") },
-        "stale source digest" => { "sources" => map.fetch("sources").merge("lib/sample.rb" => "0" * 64) }
+        "unsupported format" => [{ "version" => map.fetch("version") + 1 }, "artifact version is unsupported"],
+        "opaque load" => [{ "opaque_load" => true }, "boot or test loading made an opaque observation"],
+        "unknown database inputs" => [{ "database_inputs" => nil }, "Rails database inputs changed or are unknown"],
+        "stale test location" => [{ "tests" => tests.merge(calculation => tests.fetch(calculation).merge("line" => 3)) },
+                                  "discovered tests changed"],
+        "incomplete test order" => [{ "test_order" => [calculation] }, "artifact has invalid reach or test IDs"],
+        "obsolete test ID" => [{ "reach" => reach.merge(reach.key([positive]) => ["SampleTest#test_removed"]) },
+                               "artifact has invalid reach or test IDs"],
+        "truncated method digest" => [{ "method_hashes" => map.fetch("method_hashes").merge(reach.key([calculation]) => "truncated") },
+                                      "source or method inventory changed"],
+        "stale source digest" => [{ "sources" => map.fetch("sources").merge("lib/sample.rb" => "0" * 64) },
+                                  "recorded source content does not match the base"]
       }
-      changes.each do |label, overrides|
+      changes.each do |label, (overrides, reason)|
         aggregate_failures(label) do
           File.write(artifact, JSON.generate(map.merge(overrides)))
-          result = select_report(directory, base)
+          result = select_report(directory, base) do |diagnostic|
+            expect(diagnostic).to include("reach-map fallback: #{reason}")
+          end
           expect(baseline_count(result)).to eq(2), "Expected a full baseline for #{label}, got #{baseline_count(result)} tests"
           expect(result.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        end
+      end
+    end
+  end
+
+  it "runs the full baseline when a requested reach map is missing" do
+    with_project("test/sample_test.rb" => minitest) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+      expect(baseline_count(select_report(directory, base))).to eq(1)
+
+      File.unlink(File.join(directory, ".ripr/reach-map.json"))
+      fallback = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
+      end
+      expect(baseline_count(fallback)).to eq(2)
+    end
+  end
+
+  it "runs the full baseline for static, test-diff, and explicit mutation selection" do
+    with_project("test/sample_test.rb" => minitest) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", source.sub("3 >= 2", "4 >= 2"))
+      selected = select_report(directory, base)
+      expect(baseline_count(selected)).to eq(1)
+      id = selected.fetch("gaps").first.fetch("id")
+      snapshot = File.join(directory, ".ripr/snapshot.json")
+
+      [["--static"], ["--include-tests-diff"], ["--only", id]].each do |options|
+        aggregate_failures(options.first) do
+          FileUtils.rm_f(snapshot)
+          fallback = select_report(directory, base, *options) do |diagnostic|
+            expect(diagnostic).to include("reach-map fallback: run options require the full baseline")
+          end
+          expect(baseline_count(fallback)).to eq(2)
+
+          FileUtils.rm_f(snapshot)
+          full = report(directory, base, *options)
+          expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
         end
       end
     end

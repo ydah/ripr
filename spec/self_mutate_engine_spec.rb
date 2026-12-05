@@ -67,6 +67,7 @@ RSpec.describe "Engine and runtime self-mutation" do
 
     workflows = {
       "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
+      "diff_test_priorities" => ["runs remaining covering tests after a changed test passes"],
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
       "run_baseline" => ["honors a higher timeout base when recording a reach map"],
       "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"]
@@ -135,6 +136,19 @@ RSpec.describe "Engine and runtime self-mutation" do
       .to eq(SelfMutateEngine::SUITES.fetch("shard_report.rb"))
   end
 
+  it "exercises exact String guidance for operand sampling mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/runtime.rb" }
+    mutant = { location:, subject: "Ripr::Probe#sample_operands" }
+    suite = SelfMutateEngine.suite(mutant)
+    expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("runtime.rb"))
+    path, line = suite.last.split(":")
+    expect(path).to eq("spec/comparison_inputs_spec.rb")
+    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include("uses exact String observations")
+    expect(SelfMutateEngine.suite(mutant.merge(subject: "Ripr::Probe#record"))).to eq(SelfMutateEngine::SUITES.fetch("runtime.rb"))
+  end
+
   it "uses the merge specifications for merged result-cache mutations" do
     require_relative "../script/self_mutate_engine"
 
@@ -145,6 +159,38 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
     mutant = { location: location, subject: "Ripr::Engine::ResultCache#write" }
     expect(SelfMutateEngine.suite(mutant)).to include("spec/result_cache_spec.rb", "spec/cache_cli_spec.rb")
+  end
+
+  it "runs the literal-product diagnosis specs for the Scheduler's product methods" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/scheduler.rb" }
+    scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
+    %w[diagnose_products execute_product].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to eq([*scheduler_specs, "spec/literal_products_spec.rb"])
+    end
+
+    ordinary_mutant = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
+    expect(SelfMutateEngine.suite(ordinary_mutant)).to eq(scheduler_specs)
+  end
+
+  it "adds the relevant product evidence example to result-cache mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/result_cache.rb" }
+    examples = {
+      "valid_record?" => "reruns a cached result with malformed product evidence",
+      "result_for" => "drops product evidence when call-graph reuse downgrades the diagnosis"
+    }
+    examples.each do |method, description|
+      mutant = { location: location, subject: "Ripr::Engine::ResultCache##{method}" }
+      suite = SelfMutateEngine.suite(mutant)
+      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("result_cache.rb"))
+      path, line = suite.last.split(":")
+      expect(path).to eq("spec/literal_products_spec.rb")
+      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}"))
+    end
   end
 
   it "adds the disjoint shard CLI example to the selection and cost suites" do
@@ -287,6 +333,39 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(absolute, "sleep 30")
       timeout = SelfMutateEngine.run_specs(directory, [file], **config, timeout_seconds: 0.5)
       expect(timeout).to include("status" => "timeout")
+    end
+  end
+
+  it "counts a static loading error when the executable also fails" do
+    require_relative "../script/self_mutate_engine"
+
+    mutants = SelfMutateEngine.analyze(root).fetch("lib/ripr/runtime.rb").fetch(:mutants)
+    mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == ["[name, String.instance_method(name)]", "[]"] }
+    report = SelfMutateEngine.run(root, jobs: 1, timeout_seconds: 60, only: [mutant.fetch(:id)])
+
+    expect(report.fetch("mutants")).to contain_exactly(
+      include("status" => "killed", "killed_by" => start_with("ripr command"))
+    )
+  end
+
+  it "keeps the suite error when the executable starts" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-startup") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "PROFILE_FIXTURE = 1\n")
+      File.write(File.join(directory, "spec/profile_spec.rb"), <<~RUBY)
+        require_relative "../lib/ripr/engine/profile"
+        raise "suite load failed" unless PROFILE_FIXTURE == 1
+
+        RSpec.describe("fixture") { it("passes") {} }
+      RUBY
+      mutants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == %w[1 2] }
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 60, only: [mutant.fetch(:id)])
+
+      expect(report.fetch("mutants")).to contain_exactly(include("status" => "error", "error" => include("suite load failed")))
     end
   end
 
