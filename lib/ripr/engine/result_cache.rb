@@ -7,6 +7,7 @@ require "time"
 require_relative "../snapshot"
 require_relative "../literal_products"
 require_relative "../core/reuse_planner"
+require_relative "method_exits"
 
 module Ripr
   module Engine
@@ -296,17 +297,13 @@ module Ripr
       def valid_record?(record)
         return false unless record.is_a?(Hash) && samples?(record["observed"]) && record["covering_tests"].is_a?(Array)
         return false unless LiteralProducts.valid_proof?(record)
-        return false if record["status"] == "not_revealed" && !valid_propagation?(record["propagation"])
 
-        record["covering_tests"].all? do |test|
+        return false unless record["covering_tests"].all? do |test|
           test.is_a?(Hash) && test["id"].is_a?(String) && !test["id"].empty? &&
-            test["file"].is_a?(String) && !test["file"].empty? && test["line"].is_a?(Integer) && test["line"].positive?
+          test["file"].is_a?(String) && !test["file"].empty? && test["line"].is_a?(Integer) && test["line"].positive?
         end
-      end
 
-      def valid_propagation?(data)
-        data.is_a?(Hash) && data["test_id"].is_a?(String) && data["call"].is_a?(Integer) && data["call"].positive? &&
-          data["original"].is_a?(Array) && data["mutant"].is_a?(Array)
+        MethodExits.valid_proof?(record)
       end
 
       def samples?(samples)
