@@ -387,6 +387,86 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "rejects an original suite with no passing examples" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-pending-suite") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "module Fixture; def self.value = 1; end\n")
+      spec = File.join(directory, "spec/profile_spec.rb")
+      mutant = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants).first
+      ['RSpec.describe("fixture") { it("is pending") { skip "unavailable" } }', ""].each do |source|
+        File.write(spec, source)
+        expect { SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 10, only: [mutant.fetch(:id)]) }
+          .to raise_error(RuntimeError, /Original tests failed.*RSpec reported zero passing examples/m)
+      end
+    end
+  end
+
+  it "requires a surviving mutation to pass the same examples as its baseline" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-example-identity") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "module Fixture; def self.value = 1; end\n")
+      File.write(File.join(directory, "spec/profile_spec.rb"), <<~RUBY)
+        require_relative "../lib/ripr/engine/profile"
+        RSpec.describe "fixture" do
+          it("is pending") { skip "unavailable" }
+
+          if Fixture.value == 2
+            it "checks the alternate value" do
+              expect(Fixture.value).to be > 1
+            end
+          else
+            it "checks the usual value" do
+              expect(Fixture.value).to be < 2
+            end
+          end
+        end
+      RUBY
+      variants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      ids = variants.select { |mutant| %w[0 2].include?(mutant.fetch(:mutated)) }.map { |mutant| mutant.fetch(:id) }
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 10, only: ids)
+
+      expect(report.fetch("mutants")).to contain_exactly(
+        include("mutated" => "0", "status" => "not_detected"),
+        include("mutated" => "2", "status" => "error", "error" => include("different passing examples"))
+      )
+    end
+  end
+
+  it "rejects shards that passed different examples in the same original suite" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-shard-baselines") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "module Fixture; def self.value = 1; end\n")
+      spec = File.join(directory, "spec/profile_spec.rb")
+      original = 'RSpec.describe("fixture") { it("passes the original example") {} }'
+      File.write(spec, original)
+      variants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      ids = variants.select { |mutant| %w[0 2].include?(mutant.fetch(:mutated)) }.map { |mutant| mutant.fetch(:id) }
+
+      write_shard = lambda do |index|
+        fragment = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 10, only: ids, shard: "#{index}/2")
+        report = File.join(directory, "shard-#{index}.json")
+        File.write(report, JSON.generate(fragment))
+        report
+      end
+      reports = [write_shard.call(1), write_shard.call(2)]
+      expect(SelfMutateEngine.merge_reports(directory, reports, only: ids).fetch("mutants").length).to eq(2)
+
+      File.write(spec, original.sub("original example", "replacement example"))
+      write_shard.call(2)
+      expect { SelfMutateEngine.merge_reports(directory, reports, only: ids) }
+        .to raise_error(ArgumentError, "Engine shards passed different baseline examples for spec/profile_spec.rb")
+    end
+  end
+
   it "counts a static loading error when the executable also fails" do
     require_relative "../script/self_mutate_engine"
 

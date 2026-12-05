@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "bundler"
+require "digest"
 require "fileutils"
 require "json"
 require "open3"
@@ -155,7 +156,7 @@ module SelfMutateEngine
 
       baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds * 2, bundle)
       warn "Engine/runtime original tests passed in #{baselines.size} suites"
-      results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle)
+      results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle, baselines:)
       results.concat(invalid.map { |mutant| outcome(mutant, "status" => "invalid") })
       report(analyses, baselines, results, seconds: (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
     end
@@ -174,7 +175,15 @@ module SelfMutateEngine
     end
     raise ArgumentError, "Engine shard reports do not match the mutation inventory" unless matches
 
-    baselines = reports.reduce({}) { |merged, shard| merged.merge(shard.fetch("baselines")) }
+    baselines = reports.reduce({}) do |merged, shard|
+      merged.merge(shard.fetch("baselines")) do |suite, first, other|
+        if first["passing_examples_hash"] != other["passing_examples_hash"]
+          raise ArgumentError, "Engine shards passed different baseline examples for #{suite}"
+        end
+
+        other
+      end
+    end
     report(analyses, baselines, results, seconds: reports.map { |shard| shard.fetch("seconds") }.max)
   end
 
@@ -306,7 +315,7 @@ module SelfMutateEngine
     [spec]
   end
 
-  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle)
+  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle, baselines:)
     completed = 0
     progress = lambda do |_, _, _|
       completed += 1
@@ -322,7 +331,16 @@ module SelfMutateEngine
         run_mutant_specs(directory, mutant, timeout_seconds, bundle)
       end
     end
-    runs.map { |mutant, result| outcome(mutant, result) }
+    runs.map do |mutant, result|
+      if result.fetch("status") == "not_detected"
+        tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
+        expected = baselines.fetch(tests.join(" ")).fetch("passing_examples_hash")
+        if result.delete("passing_examples_hash") != expected
+          result.merge!("status" => "error", "error" => "RSpec reported different passing examples from the original suite")
+        end
+      end
+      outcome(mutant, result)
+    end
   end
 
   def run_mutant_specs(directory, mutant, timeout_seconds, bundle)
@@ -382,8 +400,15 @@ module SelfMutateEngine
 
     summary = data.fetch("summary")
     fields = { "examples" => summary.fetch("example_count"), "failures" => summary.fetch("failure_count") }
-    if summary.fetch("errors_outside_of_examples_count").zero? && fields.fetch("examples").positive?
-      return fields.merge("status" => "not_detected") if status.success? && fields.fetch("failures").zero?
+    if summary.fetch("errors_outside_of_examples_count").zero?
+      if status.success? && fields.fetch("failures").zero?
+        passing = data.fetch("examples").filter_map do |example|
+          example.values_at("id", "line_number", "full_description") if example.fetch("status") == "passed"
+        end
+        return fields.merge("status" => "error", "error" => "RSpec reported zero passing examples") if passing.empty?
+
+        return fields.merge("status" => "not_detected", "passing_examples_hash" => Digest::SHA256.hexdigest(JSON.generate(passing.sort)))
+      end
 
       if status.exitstatus == 1 && fields.fetch("failures").positive?
         failure = data.fetch("examples").find { |example| example.fetch("status") == "failed" }
