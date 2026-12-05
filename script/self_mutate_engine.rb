@@ -101,7 +101,10 @@ module SelfMutateEngine
     "probe_baseline" => [
       focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency")
     ],
-    "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
+    "run_baseline" => [
+      focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map"),
+      focused_spec("spec/baseline_stability_cli_spec.rb", "uses the configured timeout base for repeated baseline workers")
+    ],
     "run_baseline_tests" => [
       focused_spec("spec/baseline_stability_cli_spec.rb",
                    "quarantines changing outcomes, reports observed time and randomness, and uses a fresh retained baseline"),
