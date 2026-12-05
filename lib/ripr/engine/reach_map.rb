@@ -95,7 +95,11 @@ module Ripr
           observe_effect(event, loading)
           record(event) if methods && event.event == :call
         end
-        methods ? trace.enable(&) : capture_tracepoint_calls(trace, loading, &)
+        if methods
+          trace.enable(target_thread: (Thread.current if loading), &)
+        else
+          capture_tracepoint_calls(trace, loading, &)
+        end
       ensure
         directory_returns&.reverse_each(&:disable)
         if template_trace
@@ -274,7 +278,7 @@ module Ripr
           traces << trace
           trace.enable(target:)
         end
-        primary_trace.enable do
+        primary_trace.enable(target_thread: (Thread.current if loading)) do
           observing = true
           yield
         ensure
@@ -345,7 +349,7 @@ module Ripr
           elsif event.event != :return
             observe_file(event, loading)
           end
-        elsif %i[call c_call].include?(event.event) && opaque_call?(event)
+        elsif %i[call c_call].include?(event.event) && opaque_call?(event, loading:)
           record_opaque
         end
       end
@@ -406,11 +410,11 @@ module Ripr
         false
       end
 
-      def opaque_call?(event)
+      def opaque_call?(event, loading:)
         name = event.method_id
         owner = event.defined_class
         return true if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
-        return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && R.current_test
+        return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && !loading
         return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
         return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
 
