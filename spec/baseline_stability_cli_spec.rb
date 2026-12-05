@@ -218,12 +218,13 @@ RSpec.describe "ripr repeated baselines" do
       end
 
       def test_c_covers_mutation
+        adult = Sample.adult?(18)
         assert $initialized, "requires setup from another test"
-        assert Sample.adult?(18)
+        assert adult
       end
     RUBY
       report, warnings = command("--baseline-runs", "2")
-      expect(warnings).to include("could not verify kill", "requires setup from another test")
+      expect(warnings).to include("could not verify kill", "on original code", "requires setup from another test")
       expect(report.fetch("summary")).to include("killed" => 0, "error" => 1)
     end
   end
