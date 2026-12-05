@@ -76,7 +76,8 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
     ],
     "probe_baseline" => [
-      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency")
+      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency"),
+      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests first load a worktree alias")
     ],
     "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
     "run_baseline_tests" => [

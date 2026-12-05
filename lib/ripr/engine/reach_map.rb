@@ -59,7 +59,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 3, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 4, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -89,7 +89,7 @@ module Ripr
       def observations
         { "reach" => @reach.sort.to_h.transform_values { |ids| ids.keys.sort }, "unattributed" => @unattributed.keys.sort,
           "unresolved_files" => @unresolved_files.keys.sort, "opaque_tests" => @opaque_tests.keys.sort,
-          "opaque_load" => @opaque_load, "load_reads" => @load_reads.hexdigest }
+          "opaque_load" => @opaque_load || untracked_external_feature?, "load_reads" => @load_reads.hexdigest }
       end
 
       def matching_load?(digest)
@@ -115,6 +115,17 @@ module Ripr
         prefix = "#{@root}/"
         paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
         fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true)
+      end
+
+      def untracked_external_feature?
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.any? do |path|
+          next false unless path.start_with?("/") && !path.start_with?(prefix)
+
+          File.realpath(path).start_with?(prefix)
+        rescue SystemCallError, ArgumentError
+          true
+        end
       end
 
       def matching_required_inputs?(inputs)
