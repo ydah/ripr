@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq"
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 2
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -94,6 +94,17 @@ RSpec.describe "ripr reach-map" do
         )
         expect(map.fetch("unattributed").map { |key| key.split(":").last }).to eq(["startup"])
         expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
+      end
+    end
+  end
+
+  it "rejects missing or unparseable project sources before loading tests" do
+    [{}, { "lib/sample.rb" => "def incomplete(" }].each do |sources|
+      with_project(sources.merge("test/sample_test.rb" => 'raise "loaded tests"')) do |directory|
+        _, error, status = capture(directory)
+        expect(status.exitstatus).to eq(1)
+        expect(error).to include("reach-map requires parseable project Ruby files")
+        expect(File).not_to exist(artifact(directory))
       end
     end
   end
@@ -167,6 +178,10 @@ RSpec.describe "ripr reach-map" do
           assert_instance_of RubyVM::InstructionSequence, instruction
         end
 
+        def test_prism_inspection
+          assert Prism.parse_file("lib/sample.rb").success?
+        end
+
         def test_trace_point
           TracePoint.new(:call) {}.enable { assert(Sample.positive?) }
         end
@@ -185,8 +200,8 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      expect(map).to include("opaque_load" => false,
-                             "opaque_tests" => %w[SampleTest#test_inspection SampleTest#test_trace_function SampleTest#test_trace_point])
+      opaque = %w[test_inspection test_prism_inspection test_trace_function test_trace_point]
+      expect(map).to include("opaque_load" => false, "opaque_tests" => opaque.map { |name| "SampleTest##{name}" })
       expect(map.fetch("reach").transform_keys { |key| key.split(":").last }).to include("enable" => ["SampleTest#test_application_enable"])
     end
   end
@@ -349,6 +364,30 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "stops recording directory reads when capture ends" do
+    listing = "module Listing; def self.files(pattern) = Dir.glob(pattern); end\n"
+    files = { "lib/listing.rb" => listing, "first.txt" => "", "second.txt" => "" }
+    with_project(files) do |directory|
+      script = <<~RUBY
+        require_relative "lib/listing"
+        sources = { "lib/listing.rb" => File.read("lib/listing.rb") }
+        observer = Ripr::Engine::ReachMap.new(sources, Ripr::Config.load({}))
+        before = observer.observations.fetch("load_reads")
+        observer.capture { Listing.files("first.*") }
+        captured = observer.observations.fetch("load_reads")
+        Listing.files("second.*")
+        puts JSON.generate([before, captured, observer.observations.fetch("load_reads")])
+      RUBY
+      lib = File.expand_path("../lib", __dir__)
+      output, error, status = Open3.capture3(RbConfig.ruby, "-I", lib, "-rripr/config", "-rripr/runtime", "-rripr/engine/reach_map",
+                                             "-e", script, chdir: directory)
+      expect(status).to be_success, error
+      before, captured, after = JSON.parse(output)
+      expect(captured).not_to eq(before)
+      expect(after).to eq(captured)
+    end
+  end
+
   it "fingerprints scalar boot reads without publishing their contents" do
     boot = <<~RUBY
       raise unless File.size?('empty.txt').nil?
@@ -466,6 +505,43 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "fingerprints both default RSpec settings files under the home directory" do
+    Dir.mktmpdir("ripr-reach-home") do |home|
+      settings = {
+        File.join(home, ".rspec") => "# home options\n",
+        File.join(home, ".config/rspec/options") => "# default XDG options\n"
+      }
+      settings.each do |path, content|
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, content)
+      end
+
+      with_project do |directory|
+        _, error, status = capture(directory, environment: { "HOME" => home, "XDG_CONFIG_HOME" => nil })
+        expect(status.exitstatus).to eq(0), error
+        raw = File.read(artifact(directory))
+        fingerprints = settings.to_h { |path, content| [Digest::SHA256.hexdigest(path), Digest::SHA256.hexdigest(content)] }
+        expect(JSON.parse(raw).fetch("external_inputs")).to include(fingerprints)
+        expect(raw).not_to include(home, "home options", "default XDG options")
+      end
+    end
+  end
+
+  it "preserves an existing reach map outside a symlinked output directory" do
+    files = { ".gitignore" => "/.ripr\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
+    Dir.mktmpdir("ripr-reach-output") do |output|
+      outside = File.join(output, "reach-map.json")
+      File.write(outside, "existing reach map")
+      with_project(files) do |directory|
+        File.symlink(output, File.dirname(artifact(directory)))
+        _, error, status = capture(directory)
+        expect(status.exitstatus).to eq(1), error
+        expect(error).to include("reach-map requires .ripr inside the Git worktree")
+        expect(File.binread(outside)).to eq("existing reach map")
+      end
+    end
+  end
+
   it "does not publish failed baseline results" do
     tests = test_code.sub("3, Sample.calculate", "9, Sample.calculate")
     with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
@@ -473,6 +549,30 @@ RSpec.describe "ripr reach-map" do
       expect(status.exitstatus).to eq(4), error
       expect(error).to include("baseline failed")
       expect(File).not_to exist(artifact(directory))
+    end
+  end
+
+  it "preserves the previous reach map when an ignored boot input changes during capture" do
+    tests = test_code.sub(/^end$/, <<~RUBY.chomp)
+        def setup
+          File.write(".env.local", "changed") if ENV["RIPR_TEST_CHANGE_BOOT_INPUT"] == "1"
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n/.env.local\n", ".env.local" => "original",
+              "lib/sample.rb" => source, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      _, error, status = capture(directory, environment: { "RIPR_TEST_CHANGE_BOOT_INPUT" => "0" })
+      expect(status).to be_success, error
+      previous = File.binread(artifact(directory))
+      expect(JSON.parse(previous).fetch("boot_inputs")).to include(".env.local" => Digest::SHA256.hexdigest("original"))
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_CHANGE_BOOT_INPUT" => "1" })
+      expect(status.exitstatus).to eq(1), error
+      expect(error).to include("project inputs changed during reach-map capture")
+      expect(File.read(File.join(directory, ".env.local"))).to eq("changed")
+      expect(git(directory, "status", "--porcelain")).to be_empty
+      expect(File.binread(artifact(directory))).to eq(previous)
     end
   end
 

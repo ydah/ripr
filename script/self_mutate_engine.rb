@@ -91,7 +91,7 @@ module SelfMutateEngine
     "baseline_stability.rb" => %w[spec/baseline_stability_cli_spec.rb],
     "boot_context.rb" => %w[spec/boot_context_spec.rb spec/cache_cli_spec.rb],
     "child.rb" => %w[spec/engine_spec.rb],
-    "implicit_returns.rb" => %w[spec/propagation_cli_spec.rb],
+    "implicit_returns.rb" => %w[spec/implicit_returns_spec.rb spec/propagation_cli_spec.rb],
     "method_exits.rb" => %w[spec/method_exits_spec.rb spec/propagation_cli_spec.rb],
     "mutant.rb" => %w[spec/mutation_plan_spec.rb spec/cli_spec.rb],
     "profile.rb" => %w[spec/profile_spec.rb],

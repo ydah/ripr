@@ -280,7 +280,8 @@ module Ripr
 
         @baseline = empty_baseline
         if @sharding.document
-          unless @sharding.document.data.values_at("baseline", "cache") == [@baseline, nil]
+          data = @sharding.document.data
+          unless data.key?("cache") && data.values_at("baseline", "cache") == [@baseline, nil]
             raise ArgumentError, "shard plan has an invalid empty baseline"
           end
 
