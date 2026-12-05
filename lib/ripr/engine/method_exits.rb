@@ -162,6 +162,33 @@ module Ripr
       end
       private_class_method :revealed
 
+      def self.valid_proof?(record)
+        return !record.key?("propagation") unless record["status"] == "not_revealed"
+
+        proof = record["propagation"]
+        return false unless proof.is_a?(Hash) && proof["call"].is_a?(Integer) && proof["call"].positive?
+        return false unless record.fetch("covering_tests").any? { |test| test.fetch("id") == proof["test_id"] }
+
+        original, mutant = proof.values_at("original", "mutant")
+        original != mutant && valid_exit?(original) && valid_exit?(mutant)
+      end
+
+      def self.valid_exit?(exit)
+        return false unless exit.is_a?(Array)
+
+        case exit.first
+        when "return"
+          exit.size == 2 && exit.last.is_a?(Array) && exit.last.size >= 2 && exit.last.first.is_a?(String)
+        when "raise", "return_type"
+          exit.size == 2 && exit.last.is_a?(String) && !exit.last.empty?
+        when "ambiguous_exit", "not_called", "unknown"
+          exit.size == 1
+        else
+          false
+        end
+      end
+      private_class_method :valid_exit?
+
       def initialize(targets)
         @subjects = targets.transform_values { |target| Subject.new(target, {}, 0) }
         @frames = {}.compare_by_identity
