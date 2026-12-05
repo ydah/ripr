@@ -192,6 +192,15 @@ RSpec.describe Ripr::Engine::MethodExits do
     end
   end
 
+  it "returns the result and a frozen empty observation map when no methods are selected" do
+    result = { "success" => true }
+    actual, observations = described_class.observe({}) { result }
+
+    expect(actual).to be(result)
+    expect(observations).to eq({})
+    expect(observations).to be_frozen
+  end
+
   it "records ordered exits from the selected body and keeps test identities separate" do
     instance = subject_class.new
     targets = { "Sample#compute" => subject_class.instance_method(:compute) }
@@ -328,6 +337,14 @@ RSpec.describe Ripr::Engine::MethodExits do
                           })
     expect(described_class.compare(stable.fetch("A"), { "first" => [nil] }, ["first"])).to be_nil
     expect(described_class.compare(stable.fetch("A"), {}, ["first"])).to be_nil
+  end
+
+  it "requires observations from both runs and at least one comparable test" do
+    observed = { "example" => [returned(1)] }
+
+    expect(described_class.compare(nil, observed, ["example"])).to be_nil
+    expect(described_class.compare(observed, nil, ["example"])).to be_nil
+    expect(described_class.compare(observed, observed, [])).to be_nil
   end
 
   it "proves a change when a normal non-nil result becomes an ambiguous exit" do

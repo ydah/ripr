@@ -14,6 +14,36 @@ RSpec.describe "ripr command" do
     Open3.capture3(env, RbConfig.ruby, executable, *args, chdir: directory)
   end
 
+  it "reports analysis and instrumentation warnings and counts excluded static variants across files" do
+    Dir.mktmpdir("ripr-planning-warnings") do |directory|
+      FileUtils.mkdir_p(File.join(directory, "lib"))
+      File.write(File.join(directory, "lib/threshold.rb"), <<~RUBY)
+        ENABLED = true
+        class << Object.new
+          def active?(score) = score >= 18
+        end
+      RUBY
+      File.write(File.join(directory, "lib/label.rb"), <<~'RUBY')
+        VERBOSE = false
+        def label(score)
+          text = <<~TEXT
+            #{score >= 18}
+          TEXT
+          text
+        end
+      RUBY
+
+      output, error, status = command("list", "mutants", "--operators", "comparison,boolean_literal", "--reporter", "agent",
+                                      directory:)
+
+      expect(status).to be_success, error
+      expect(JSON.parse(output).fetch("summary")).to include("static" => 2)
+      warnings = error.lines.grep(/\Aripr: /)
+      expect(warnings).to contain_exactly("ripr: lib/label.rb: excluded 1 unsupported instrumentation sites\n",
+                                          "ripr: lib/threshold.rb:2: skipped unsupported singleton receiver\n")
+    end
+  end
+
   it "restores runtime state, loaders, output, and the caller's environment after a boot failure" do
     Dir.mktmpdir("ripr-boot-cleanup") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
@@ -326,7 +356,8 @@ RSpec.describe "ripr command" do
         end
       RUBY
 
-      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--reporter", "agent", directory: dir)
+      stdout, stderr, status = command("--static", "--operators", "integer_literal", "--timeout-base", "5000", "--reporter", "agent",
+                                       directory: dir)
       expect(status.exitstatus).to eq(0), stderr
       expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "static" => 0)
       snapshot = JSON.parse(File.read(File.join(dir, ".ripr/snapshot.json")))
@@ -374,7 +405,8 @@ RSpec.describe "ripr command" do
 
         env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', nil)} -r#{File.join(dir, 'trace.rb')}", "STATIC_PLAN_SCENARIO" => scenario }
         stdout, stderr, status = command("--full", "--static", "--verify-killed", "--operators", "integer_literal", "--jobs", "2",
-                                         "--boot", "boot.rb", "--reporter", "agent", directory: dir, env: env)
+                                         "--timeout-base", "5000", "--boot", "boot.rb", "--reporter", "agent",
+                                         directory: dir, env: env)
         expect(status).to be_success, stderr
         expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 2, "error" => 0), scenario
         boots = File.readlines(File.join(dir, "booted.log"), chomp: true)
@@ -459,12 +491,19 @@ RSpec.describe "ripr command" do
     end
   end
 
-  it "checks directly mutated source and excludes mutations rejected by a type checker" do
+  it "typechecks runnable mutations and skips accepted ones" do
     Dir.mktmpdir("ripr-typed") do |dir|
       FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "test"), File.join(dir, "bin")])
       File.write(File.join(dir, "Gemfile"), "source 'https://rubygems.org'\n")
       source = File.join(dir, "lib/sample.rb")
-      File.write(source, "module Sample; def self.label; 'label'; end; end\n")
+      original = <<~RUBY
+        module Sample
+          def self.label; 'label'; end
+          def self.count; 7; end
+          def self.ignored; 'ignored'; end
+        end
+      RUBY
+      File.write(source, original)
       File.write(File.join(dir, "test/sample_test.rb"), <<~RUBY)
         require "minitest/autorun"
         require_relative "../lib/sample"
@@ -472,25 +511,49 @@ RSpec.describe "ripr command" do
           def test_label
             assert_equal "label", Sample.label
           end
+
+          def test_count
+            assert_equal 7, Sample.count
+          end
         end
       RUBY
       bundle = File.join(dir, "bin/bundle")
-      File.write(bundle, <<~SH)
+      File.write(bundle, <<~'SH')
         #!/bin/sh
         test "$*" = "exec srb tc" || exit 1
-        if grep -q '; nil)' lib/sample.rb; then
-          echo 'lib/sample.rb:1: Expected String, found NilClass'
+        mutation=$(grep '; nil)' lib/sample.rb || true)
+        printf '%s\n' "${mutation:-baseline}" >> "$RIPR_TEST_TYPECHECK_LOG"
+        if grep -q 'def self.label.*; nil)' lib/sample.rb; then
+          echo 'lib/sample.rb:2: Expected String, found NilClass'
           exit 100
         fi
       SH
       File.chmod(0o700, bundle)
-      env = { "PATH" => "#{File.join(dir, 'bin')}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}" }
-      stdout, stderr, status = command("--typecheck", "sorbet", "--operators", "return_nil", "--reporter", "agent",
-                                       directory: dir, env: env)
+      log = File.join(dir, "typechecks")
+      env = { "PATH" => "#{File.join(dir, 'bin')}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", "RIPR_TEST_TYPECHECK_LOG" => log }
+      flags = %w[--full --operators return_nil --reporter agent]
+      stdout, stderr, status = command(*flags, directory: dir)
       expect(status.exitstatus).to eq(0), stderr
-      expect(JSON.parse(stdout).fetch("summary")).to include("invalid" => 1, "killed" => 0)
+      accepted = JSON.parse(stdout).fetch("gaps").find { |gap| gap["subject"] == "Sample.ignored" }.fetch("id")
+      _, stderr, status = command("accept", accepted, "--operators", "return_nil", "--reason", "Outside the fixture scope", directory: dir)
+      expect(status.exitstatus).to eq(0), stderr
+
+      stdout, stderr, status = command(*flags, "--typecheck", "sorbet", "--only", accepted, directory: dir, env: env)
+      expect(status.exitstatus).to eq(0), stderr
+      expect(JSON.parse(stdout).fetch("summary")).to include("accepted" => 1)
+      expect(File).not_to exist(log)
+
+      stdout, stderr, status = command(*flags, "--typecheck", "sorbet", directory: dir, env: env)
+      expect(status.exitstatus).to eq(0), stderr
+      expect(JSON.parse(stdout).fetch("summary")).to include("accepted" => 1, "invalid" => 1, "killed" => 1)
+      expect(File.readlines(log, chomp: true)).to contain_exactly("baseline", a_string_including("def self.label"),
+                                                                  a_string_including("def self.count"))
+      records = JSON.parse(File.read(File.join(dir, ".ripr/snapshot.json"))).fetch("mutants").values
+      expect(records.map { |record| record.values_at("subject", "status") }).to contain_exactly(
+        ["Sample.ignored", "accepted"], ["Sample.label", "invalid"], ["Sample.count", "killed"]
+      )
       expect(stderr).to include("Expected String")
-      expect(File.read(source)).to eq("module Sample; def self.label; 'label'; end; end\n")
+      expect(File.read(source)).to eq(original)
     end
   end
 
@@ -534,6 +597,12 @@ RSpec.describe "ripr command" do
       expect(status.exitstatus).to eq(0)
       expect(File.read(target)).to eq(File.read(bundled))
     end
+  end
+
+  it "prints the version from the executable" do
+    output, error, status = command("--version")
+    expect(status).to be_success, error
+    expect(output.strip).to eq(Ripr::VERSION)
   end
 
   it "lists operators and writes JSON and offline HTML reports" do
