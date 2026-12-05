@@ -218,12 +218,13 @@ RSpec.describe "ripr repeated baselines" do
       end
 
       def test_c_covers_mutation
+        adult = Sample.adult?(18)
         assert $initialized, "requires setup from another test"
-        assert Sample.adult?(18)
+        assert adult
       end
     RUBY
       report, warnings = command("--baseline-runs", "2")
-      expect(warnings).to include("could not verify kill", "requires setup from another test")
+      expect(warnings).to include("could not verify kill", "on original code", "requires setup from another test")
       expect(report.fetch("summary")).to include("killed" => 0, "error" => 1)
     end
   end
@@ -389,6 +390,49 @@ RSpec.describe "ripr repeated baselines" do
     RUBY
       _report, error = command("--baseline-runs", "2", expected: 4)
       expect(error).to include("suite failure")
+    end
+  end
+
+  it "preserves the prior snapshot when the repeated baseline worker exits without a result" do
+    with_project(<<~RUBY) do
+      def test_stable
+        exit! 17 if File.exist?("exit-worker")
+        assert Sample.adult?(18)
+      end
+    RUBY
+      command
+      snapshot = File.binread(".ripr/snapshot.json")
+      File.write("exit-worker", "")
+
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: child exited without a valid result")
+      expect(File.binread(".ripr/snapshot.json")).to eq(snapshot)
+    end
+  end
+
+  it "uses the configured timeout base for repeated baseline workers" do
+    with_project(<<~RUBY) do
+      Process.singleton_class.prepend(Module.new do
+        def clock_gettime(clock, ...)
+          time = super
+          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+        end
+      end)
+
+      def test_slow
+        sleep 0.5
+        assert Sample.adult?(18)
+      end
+    RUBY
+      report, error = command("--baseline-runs", "2", expected: 4)
+      expect(report).to be_nil
+      expect(error).to include("baseline failed: timeout")
+      expect(File).not_to exist(".ripr/snapshot.json")
+
+      report, = command("--baseline-runs", "2", "--timeout-base", "6000000")
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      expect(report.fetch("summary")).to include("killed" => 1, "timeout" => 0)
     end
   end
 
