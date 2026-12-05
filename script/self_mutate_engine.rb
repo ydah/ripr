@@ -62,6 +62,11 @@ module SelfMutateEngine
                                    "loads a project boot file after installing mutation switches without mixing its output into reports")
   MERGE_STARTUP_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
                                     "aggregates all verdicts and rebuilds the cache before applying the project gate")
+  STATIC_REPLAY_SPECS = [
+    "reports replay reach absent from the \#{mode} baseline",
+    "checks \#{framework} \#{mode} non-infection verification for \#{outcome} tests",
+    "requires \#{mode} mutation reach before replaying an apparent kill on original code"
+  ].map { |description| focused_spec("spec/kill_order_spec.rb", description) }.freeze
   VERIFY_REPLAY_SPEC = focused_spec(
     "spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"
   )
@@ -251,6 +256,9 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
+    return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
+
     if file == "shard_plan.rb" && (mutant[:static] || subject == "Ripr::Engine::ShardPlan.read")
       return ["spec/shard_plan_spec.rb", *SUITES.fetch(file)]
     end
@@ -263,7 +271,7 @@ module SelfMutateEngine
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
     end
-    return ["spec/static_run_spec.rb", *SUITES.fetch(file)] if file == "runner.rb" && %w[run_static restore_static_plan].include?(method)
+    return ["spec/static_run_spec.rb", *SUITES.fetch(file)] if file == "runner.rb" && method == "restore_static_plan"
     return %w[spec/result_cache_spec.rb spec/shard_merge_spec.rb] if PROPAGATION_PROOF_METHODS.include?(subject)
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
