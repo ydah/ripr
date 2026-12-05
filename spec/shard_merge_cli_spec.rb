@@ -143,50 +143,58 @@ RSpec.describe "ripr merge" do
     end
   end
 
-  it "rejects a stale fragment when a Ruby helper was only loaded by a mutation worker" do
-    test = <<~RUBY
-      require "minitest/autorun"
-      require_relative "../lib/sample"
+  %w[project external].each do |location|
+    context "with #{location} Ruby helpers" do
+      it "rejects a stale fragment when a Ruby helper was only loaded by a mutation worker" do
+        Dir.mktmpdir("ripr-shard-worker-input") do |external|
+          external_helper = File.join(external, "fallback.rb")
+          load_helper = location == "project" ? 'require_relative "../.ripr/fallback"' : "require #{external_helper.dump}"
+          test = <<~RUBY
+            require "minitest/autorun"
+            require_relative "../lib/sample"
 
-      class SampleTest < Minitest::Test
-        def test_adult
-          return if Sample.adult?(18)
+            class SampleTest < Minitest::Test
+              def test_adult
+                return if Sample.adult?(18)
 
-          require_relative "../.ripr/fallback"
-          refute REJECT_FALLBACK
+                #{load_helper}
+                refute REJECT_FALLBACK
+              end
+            end
+          RUBY
+          in_project(test_source: test) do |directory|
+            helper = location == "project" ? File.join(directory, ".ripr/fallback.rb") : external_helper
+            FileUtils.mkdir_p(File.dirname(helper))
+            File.write(helper, "REJECT_FALLBACK = true\n")
+            options = %w[--operators comparison --reporter agent]
+            ripr(directory, "shard-plan", "1", *options)
+            ripr(directory, "--shard", "1/1", *options)
+            fragment = ".ripr/report/shard.json"
+            merged = JSON.parse(ripr(directory, "merge", fragment, *options))
+            expect(merged.fetch("summary")).to include("killed" => 1)
+            path = File.join(directory, ".ripr/snapshot.json")
+            before = File.binread(path)
+
+            fragment_path = File.join(directory, fragment)
+            saved_fragment = File.binread(fragment_path)
+            File.write(fragment_path, JSON.generate(JSON.parse(saved_fragment).except("worker_load_inputs")))
+            ripr(directory, "merge", fragment, *options, expected: 1) do |error|
+              expect(error).to include("invalid shard worker Ruby inputs")
+            end
+            File.binwrite(fragment_path, saved_fragment)
+
+            File.write(helper, "REJECT_FALLBACK = false\n")
+            ripr(directory, "merge", fragment, *options, expected: 1) do |error|
+              expect(error).to include("shard worker Ruby inputs have changed")
+            end
+            expect(File.binread(path)).to eq(before)
+            refreshed = JSON.parse(ripr(directory, *options))
+            expect(refreshed.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+            full = JSON.parse(ripr(directory, *options, "--full"))
+            expect(refreshed.fetch("summary")).to eq(full.fetch("summary")).and include("killed" => 0, "survived" => 1)
+          end
         end
       end
-    RUBY
-    in_project(test_source: test) do |directory|
-      helper = File.join(directory, ".ripr/fallback.rb")
-      FileUtils.mkdir_p(File.dirname(helper))
-      File.write(helper, "REJECT_FALLBACK = true\n")
-      options = %w[--operators comparison --reporter agent]
-      ripr(directory, "shard-plan", "1", *options)
-      ripr(directory, "--shard", "1/1", *options)
-      fragment = ".ripr/report/shard.json"
-      merged = JSON.parse(ripr(directory, "merge", fragment, *options))
-      expect(merged.fetch("summary")).to include("killed" => 1)
-      path = File.join(directory, ".ripr/snapshot.json")
-      before = File.binread(path)
-
-      fragment_path = File.join(directory, fragment)
-      saved_fragment = File.binread(fragment_path)
-      File.write(fragment_path, JSON.generate(JSON.parse(saved_fragment).except("worker_load_inputs")))
-      ripr(directory, "merge", fragment, *options, expected: 1) do |error|
-        expect(error).to include("invalid shard worker Ruby inputs")
-      end
-      File.binwrite(fragment_path, saved_fragment)
-
-      File.write(helper, "REJECT_FALLBACK = false\n")
-      ripr(directory, "merge", fragment, *options, expected: 1) do |error|
-        expect(error).to include("shard worker Ruby inputs have changed")
-      end
-      expect(File.binread(path)).to eq(before)
-      refreshed = JSON.parse(ripr(directory, *options))
-      expect(refreshed.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
-      full = JSON.parse(ripr(directory, *options, "--full"))
-      expect(refreshed.fetch("summary")).to eq(full.fetch("summary")).and include("killed" => 0, "survived" => 1)
     end
   end
 
