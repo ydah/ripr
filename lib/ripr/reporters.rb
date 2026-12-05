@@ -113,6 +113,14 @@ module Ripr
       { "schemaVersion" => "2", "thresholds" => thresholds.slice("high", "low"), "files" => files }
     end
 
+    def self.output_paths(config)
+      reporters = config[:reporters]
+      paths = []
+      paths << File.join(config[:report_dir], "mutation.json") if reporters.intersect?(%w[json html])
+      paths << File.join(config[:report_dir], "index.html") if reporters.include?("html")
+      paths
+    end
+
     def self.write(results, runner, config, stdout: $stdout, string_samples: {})
       reporters = config[:reporters]
       if reporters.intersect?(%w[text agent-v2 json html])
