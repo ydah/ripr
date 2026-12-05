@@ -48,6 +48,15 @@ module Ripr
       MAX_LOAD_STRING_BYTES = 2 * 1024 * 1024
       MAX_LOAD_BYTES = 16 * 1024 * 1024
 
+      def self.external_fingerprints
+        config_home = File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config"))
+        paths = [File.join(Dir.home, ".rspec"), File.join(config_home, "rspec", "options")]
+        paths << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
+        paths.uniq.sort.select { |path| File.file?(path) }.to_h do |path|
+          [Digest::SHA256.hexdigest(File.expand_path(path)), Digest::SHA256.file(path).hexdigest]
+        end
+      end
+
       def initialize(sources, config)
         @root = Dir.pwd
         @graph = Core::CallGraph.new(sources)
@@ -58,7 +67,7 @@ module Ripr
         @test_patterns = TEST_INPUTS + Array(config[:tests])
         @test_inputs = glob_fingerprints(@test_patterns)
         @boot_inputs = boot_fingerprints
-        @external_inputs = external_fingerprints
+        @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
                      "ripr" => Ripr::VERSION, "reach_observer" => 5, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
@@ -170,7 +179,7 @@ module Ripr
 
       def stable_inputs?
         Dir.pwd == @root && @sources == fingerprints(@sources.keys) && glob_fingerprints(@test_patterns) == @test_inputs &&
-          boot_fingerprints == @boot_inputs && external_fingerprints == @external_inputs
+          boot_fingerprints == @boot_inputs && self.class.external_fingerprints == @external_inputs
       end
 
       def write(result, discovered, test_files, framework, base, git, database_inputs:)
@@ -401,12 +410,6 @@ module Ripr
       def boot_fingerprints
         inputs = glob_fingerprints(BOOT_INPUTS)
         @boot ? inputs.merge(fingerprints([@boot])) : inputs
-      end
-
-      def external_fingerprints
-        paths = [File.join(Dir.home, ".rspec"), File.join(File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config")), "rspec/options")]
-        paths << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
-        paths.uniq.sort.select { |path| File.file?(path) }.to_h { |path| [digest(File.expand_path(path)), Digest::SHA256.file(path).hexdigest] }
       end
 
       def digest(content)

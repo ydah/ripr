@@ -23,6 +23,7 @@ module SelfMutateEngine
     "#{path}:#{lines.first}"
   end
 
+  PROPAGATION_PROOF_METHODS = %w[Ripr::Engine::MethodExits.valid_proof? Ripr::Engine::MethodExits.valid_exit?].freeze
   CALL_GRAPH_REUSE_TEST = "spec/call_graph_reuse_cli_spec.rb"
   CACHE_TESTS = ["spec/cache_cli_spec.rb", "spec/kill_order_spec.rb", CALL_GRAPH_REUSE_TEST].freeze
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
@@ -47,6 +48,8 @@ module SelfMutateEngine
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
+                                             "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                      "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
   STARTUP_SPEC = focused_spec("spec/cli_spec.rb", "prints the version from the executable")
@@ -59,6 +62,12 @@ module SelfMutateEngine
     "checks \#{framework} \#{mode} non-infection verification for \#{outcome} tests",
     "requires \#{mode} mutation reach before replaying an apparent kill on original code"
   ].map { |description| focused_spec("spec/kill_order_spec.rb", description) }.freeze
+  SHARD_CACHE_REFRESH_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
+                                          "reruns a merged baseline if an added test changes a retained Ruby dependency")
+  WORKER_LOAD_CACHE_SPEC = focused_spec("spec/cache_cli_spec.rb",
+                                        "reruns a mutation after a Ruby helper loaded only by a \#{mode} mutation worker changes")
+  WORKER_LOAD_SHARD_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
+                                        "rejects a stale fragment when a Ruby helper was only loaded by a mutation worker")
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
@@ -94,7 +103,11 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
       RAILS_BASELINE_SPEC
     ],
-    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC]
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC],
+    "with_project" => [
+      focused_spec("spec/reach_map_cli_spec.rb", "records the full baseline with the \#{loader || 'default'} loader"),
+      SHARD_BASELINE_SPEC
+    ]
   }.freeze
   SUITES = {
     "baseline_cache.rb" => ["spec/baseline_cache_spec.rb", *CACHE_TESTS],
@@ -236,6 +249,7 @@ module SelfMutateEngine
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
     end
+    return %w[spec/result_cache_spec.rb spec/shard_merge_spec.rb] if PROPAGATION_PROOF_METHODS.include?(subject)
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
 
@@ -247,11 +261,15 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
     return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
+    return [*SUITES.fetch(file), SHARD_CACHE_REFRESH_SPEC] if subject == "Ripr::Engine::ResultCache#test_load_inputs_changed?"
     return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
+    return [*SUITES.fetch(file), WORKER_LOAD_CACHE_SPEC, WORKER_LOAD_SHARD_SPEC] if subject == "Ripr::Engine::Scheduler#run_workers"
 
     if file == "result_cache.rb" && (evidence_specs = RESULT_CACHE_EVIDENCE_SPECS[subject])
       return [*SUITES.fetch(file), *evidence_specs]
     end
+
+    return [*SUITES.fetch(file), SHARD_EXTERNAL_OPTIONS_SPEC] if subject == "Ripr::Engine::ShardReport.verified_inputs"
 
     if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
       return [*SUITES.fetch(file), STRING_SHARD_SPEC]

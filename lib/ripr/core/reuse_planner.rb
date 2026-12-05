@@ -5,7 +5,7 @@ require_relative "classifier"
 module Ripr
   module Core
     module ReusePlanner
-      REUSABLE_STATUSES = (%w[killed timeout] + Classifier::SURVIVORS).freeze
+      REUSABLE_STATUSES = (["killed"] + Classifier::SURVIVORS).freeze
 
       def self.reusable?(record, mutant, env_hash:, test_hashes:, newly_reached: [])
         return false unless record.is_a?(Hash) && REUSABLE_STATUSES.include?(record["status"])

@@ -191,7 +191,7 @@ RSpec.describe "incremental mutation results" do
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, test_hashes: {})).to be(false)
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, test_hashes: { "test/a_test.rb" => "changed" })).to be(false)
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, newly_reached: [mutant.fetch("id")])).to be(false)
-    %w[accepted invalid error static].each do |status|
+    %w[accepted invalid error static timeout].each do |status|
       expect(Ripr::Core::ReusePlanner.reusable?(record.merge("status" => status), mutant, **options)).to be(false)
     end
     expect(Ripr::Core::ReusePlanner.reusable?(nil, mutant, **options)).to be(false)
