@@ -194,7 +194,6 @@ module Ripr
           root: @plan_root,
           sources: @sources.transform_values { |source| Digest::SHA256.hexdigest(source) },
           codes: @codes.transform_values { |code| [code.encoding.name, [code].pack("m0")] },
-          table: @table,
           activations: @mutants.each_with_object({}) do |mutant, activations|
             activations[mutant.full_id] ||= static_activation(mutant) if mutant.static && !mutant.invalid
           end
@@ -208,9 +207,7 @@ module Ripr
         sources = prepared.fetch("sources")
         return unless source_paths == sources.keys && sources.all? { |path, digest| Digest::SHA256.file(path).hexdigest == digest }
 
-        codes = prepared.fetch("codes").transform_values { |encoding, bytes| bytes.unpack1("m0").force_encoding(encoding) }
-        @table = prepared.fetch("table")
-        @codes = codes
+        @codes = prepared.fetch("codes").transform_values { |encoding, bytes| bytes.unpack1("m0").force_encoding(encoding) }
         true
       rescue KeyError, TypeError, ArgumentError, SystemCallError, IOError
         false
