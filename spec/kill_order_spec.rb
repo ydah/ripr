@@ -636,6 +636,41 @@ RSpec.describe "verification of probe verdicts" do
     end
   end
 
+  %w[dynamic static].each do |mode|
+    it "requires #{mode} mutation reach before replaying an apparent kill on original code" do
+      Dir.mktmpdir("ripr-verify-kill-reach") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        FileUtils.mkdir_p(File.join(directory, "test"))
+        static = mode == "static"
+        definition = static ? "ADULT = 18 >= 18" : "def self.adult? = 18 >= 18"
+        read = static ? "Sample::ADULT" : "Sample.adult?"
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          class SampleTest < Minitest::Test
+            def test_adult
+              File.write("runs", "run\\n", mode: "a")
+              flunk "failed before reach" if File.readlines("runs").size == 2
+              require_relative "../lib/sample"
+              assert #{read}
+            end
+          end
+        RUBY
+
+        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-killed --timeout-base 5000]
+        flags << "--static" if static
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, *flags, chdir: directory)
+        expect(status).to be_success, error
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "killed_by" => nil)
+        expect(record).not_to have_key("verified")
+        expect(error).to include("could not verify kill #{record.fetch('id')}:", "SampleTest#test_adult failed before the mutation ran")
+        expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run])
+      end
+    end
+  end
+
   it "keeps verified non-infection and reports a discrepancy when replay kills a mutant" do
     Dir.mktmpdir("ripr-verify-probe") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
