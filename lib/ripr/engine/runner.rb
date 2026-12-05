@@ -621,6 +621,7 @@ module Ripr
         fresh&.fetch("tests")&.each_value { |test| test["file"] = relative(test.fetch("file")) }
         @baseline = cache.combine(fresh, load_reached: load_reached)
         @metrics["baseline_reused"] = cache.reused_count.positive?
+        @profile&.baseline_tests_reused = cache.reused_count
         return unless @sharding
 
         @baseline["outcomes"] = fresh.fetch("outcomes")
@@ -641,6 +642,7 @@ module Ripr
         @baseline = data.fetch("baseline")
         validate_shard_baseline(cache, tests, probe_table)
         @metrics["baseline_reused"] = true
+        @profile&.baseline_tests_reused = @baseline.fetch("tests").length
       end
 
       def validate_shard_baseline(cache, tests, probe_table)
