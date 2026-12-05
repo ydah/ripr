@@ -121,7 +121,7 @@ module Ripr
         run_sharding(select_mutants, index: nil, total: ShardPlan.total(count))
       end
 
-      def run_static(full_id, test_ids, prepared: nil)
+      def run_static(full_id, test_ids, prepared: nil, record_outcomes: full_id.nil?)
         if restore_static_plan(prepared, full_id)
           AcceptLedger.new.read
           active = prepared.fetch("activations")[full_id]
@@ -136,7 +136,7 @@ module Ripr
         end
         with_project(active: active, track_cache_inputs: true) do |adapter, setup|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do
-            capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes: full_id.nil?) }
+            capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
           end
           ResultCache.merge_load_inputs!(inputs, setup)
           inputs.empty? ? result : result.merge("worker_load_inputs" => inputs)
