@@ -129,9 +129,12 @@ jobs:
           bundle exec ruby script/self_mutate.rb --check
           bundle exec ruby script/self_mutate.rb > .ripr/self-application.json
           bundle exec ruby -rjson -e '
-            score = JSON.parse(File.read(".ripr/self-application.json")).fetch("summary").fetch("score")
-            puts "Core mutation score: #{score}%"
-            abort "Core mutation score is below the required 90%" if score < 90
+            summary = JSON.parse(File.read(".ripr/self-application.json")).fetch("summary")
+            detected = summary.fetch("killed") + summary.fetch("timeout")
+            total = detected + summary.fetch("survived") + summary.fetch("error")
+            abort "Core self-mutation evaluated no variants" if total.zero?
+            puts "Core mutation score: #{summary.fetch("score")}% (#{detected}/#{total})"
+            abort "Core mutation score is below the required 90%" if detected * 100 < total * 90
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.ruby == '4.0' && matrix.os == 'ubuntu-latest'
