@@ -1173,7 +1173,7 @@ RSpec.describe "ripr reach-map selection" do
       end
       with_project(files) do |directory|
         environment = if wrapped
-                        options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(directory, 'wrap-dir.rb')}"].compact
+                        options = [ENV.fetch("RUBYOPT", nil), "-r#{File.realpath(File.join(directory, 'wrap-dir.rb'))}"].compact
                         { "RUBYOPT" => options.join(" ") }
                       else
                         {}

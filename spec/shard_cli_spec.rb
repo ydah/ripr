@@ -113,7 +113,7 @@ RSpec.describe "ripr shared shard plan" do
         Etc.define_singleton_method(:nprocessors) { 4 }
         Ripr::Engine::WorkerMemory.define_singleton_method(:limit) { File.exist?(".ripr/limited") ? 1 : 2 }
       RUBY
-      env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{helper}" }
+      env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{File.realpath(helper)}" }
       command(directory, "shard-plan", "2", "--jobs", "auto", env:)
       File.write(File.join(directory, ".ripr/limited"), "")
       output, = command(directory, "--shard", "1/2", "--jobs", "auto", "--reporter", "agent", env:)
@@ -465,8 +465,8 @@ RSpec.describe "ripr shared shard plan" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, ".ripr"))
       dependency = File.join(directory, ".ripr/preload.rb")
-      env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{dependency}" }
       File.write(dependency, "SHARD_PRELOADED = 1\n")
+      env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{File.realpath(dependency)}" }
       command(directory, "shard-plan", "2", env:)
       File.write(dependency, "SHARD_PRELOADED = 2\n")
       _, error = command(directory, "--shard", "1/2", env:, exit_code: 1)
