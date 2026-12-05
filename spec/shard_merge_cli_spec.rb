@@ -474,7 +474,7 @@ RSpec.describe "ripr merge" do
       ".ripr/unloaded.rb" => "module Dormant; def self.reached?(age) = age >= 1; end\n",
       "config/local.yml" => "enabled: true\n",
       ".ripr/loaded.rb" => "CHECK_BOUNDARY = true\n",
-      ".ripr/late.rb" => "AGE = 18\n",
+      ".ripr/late.rb" => "# Loaded by the baseline\n",
       ".ripr/worker.rb" => "# Loaded by a mutation worker\n"
     }
     test = <<~RUBY
@@ -484,9 +484,12 @@ RSpec.describe "ripr merge" do
 
       class SampleTest < Minitest::Test
         def test_adult
-          require_relative "../.ripr/late"
-          eligible = Sample.adult?(AGE)
-          require_relative "../.ripr/worker" unless eligible
+          eligible = Sample.adult?(18)
+          if eligible
+            require_relative "../.ripr/late"
+          else
+            require_relative "../.ripr/worker"
+          end
           assert eligible if CHECK_BOUNDARY
         end
       end
@@ -502,6 +505,7 @@ RSpec.describe "ripr merge" do
       expect(plan.fetch("test_load_inputs").keys).to include(File.join(directory, ".ripr/late.rb"))
       fragment = JSON.parse(File.read(File.join(directory, ".ripr/report/shard.json")))
       expect(fragment.fetch("worker_load_inputs").keys).to include(File.join(directory, ".ripr/worker.rb"))
+      expect(fragment.fetch("worker_load_inputs")).not_to have_key(File.join(directory, ".ripr/late.rb"))
 
       report_dir = ".ripr/guarded"
       FileUtils.mkdir_p(File.join(directory, report_dir))
