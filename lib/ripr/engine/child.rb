@@ -46,11 +46,12 @@ module Ripr
       ensure
         active&.each_value do |state|
           stop(state)
-          begin
-            Process.waitpid(state.fetch(:pid)) unless state[:wait_status]
-          rescue Errno::ECHILD
-            nil
-          end
+          Process.waitpid(state.fetch(:pid)) unless state[:wait_status]
+        rescue Errno::ECHILD
+          nil
+        rescue Errno::EPERM
+          Process.detach(state.fetch(:pid)) unless state[:wait_status]
+        ensure
           state.fetch(:reader).close unless state.fetch(:reader).closed?
         end
       end
@@ -91,11 +92,12 @@ module Ripr
       end
 
       def self.stop(state)
-        Process.kill("KILL", -state.fetch(:pid))
-      rescue Errno::ESRCH
+        pid = state.fetch(:pid)
+        Process.kill("KILL", -pid)
+      rescue Errno::ESRCH, Errno::EPERM
         begin
-          Process.kill("KILL", state.fetch(:pid))
-        rescue StandardError
+          Process.kill("KILL", pid) unless state[:wait_status]
+        rescue Errno::ESRCH
           nil
         end
       end
