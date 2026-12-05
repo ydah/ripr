@@ -47,6 +47,8 @@ module SelfMutateEngine
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
+                                             "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                      "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
   STARTUP_SPEC = focused_spec("spec/cli_spec.rb", "prints the version from the executable")
@@ -249,6 +251,8 @@ module SelfMutateEngine
     if file == "result_cache.rb" && (product_spec = RESULT_CACHE_PRODUCT_SPECS[subject])
       return [*SUITES.fetch(file), product_spec]
     end
+
+    return [*SUITES.fetch(file), SHARD_EXTERNAL_OPTIONS_SPEC] if subject == "Ripr::Engine::ShardReport.verified_inputs"
 
     if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
       return [*SUITES.fetch(file), STRING_SHARD_SPEC]
