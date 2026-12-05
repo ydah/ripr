@@ -5,12 +5,15 @@ require_relative "../snapshot"
 module Ripr
   module Engine
     class Profile
+      attr_writer :baseline_tests_reused
+
       def initialize
         @phases = %w[plan instrument boot baseline mutation report].to_h { |phase| [phase, 0.0] }
         @mutations = []
         @replays = []
         @diagnoses = []
         @probe_skipped = 0
+        @baseline_tests_reused = 0
       end
 
       def now
@@ -40,15 +43,14 @@ module Ripr
       def write(directory, selected, metrics, baseline)
         baseline_total = baseline ? baseline.fetch("tests").size : 0
         baseline_run = metrics.fetch("baseline_tests_run")
-        baseline_reused = baseline_total - baseline_run
         cached = metrics.fetch("reused")
         skipped = @probe_skipped + cached
         eligible = @mutations.length + skipped
         Snapshot.new(File.join(directory, "profile.json")).write(
           "schema" => "ripr.profile/v1",
           "phases_ms" => @phases.merge("plan" => @phases.fetch("plan") - @phases.fetch("instrument")),
-          "baseline" => { "tests_run" => baseline_run, "tests_reused" => baseline_reused,
-                          "cache_hit_fraction" => fraction(baseline_reused, baseline_total) },
+          "baseline" => { "tests_run" => baseline_run, "tests_reused" => @baseline_tests_reused,
+                          "cache_hit_fraction" => fraction(@baseline_tests_reused, baseline_total) },
           "mutations" => execution(@mutations).merge("selected" => selected, "cached" => cached, "probe_skipped" => @probe_skipped,
                                                      "cache_hit_fraction" => fraction(cached, eligible),
                                                      "skipped_fraction" => fraction(skipped, eligible)),

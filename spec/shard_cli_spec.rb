@@ -75,19 +75,23 @@ RSpec.describe "ripr shared shard plan" do
       snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
       expected = JSON.parse(snapshot).fetch("mutants").transform_values { |result| result.fetch("status") }
 
-      command(directory, "shard-plan", "2")
+      command(directory, "shard-plan", "2", "--profile")
       plan = json(directory, ".ripr/shard-plan.json")
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(2)
       expect(plan.dig("report", "static")).to eq(excluded)
       expect(plan.fetch("shards").flatten).to match_array(expected.keys)
       expect(plan.fetch("shards").map(&:size)).to all(be_positive)
       fragments = (1..2).flat_map do |index|
-        output, = command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", "--reporter", "agent",
-                          "--fail-on-survived", "--threshold", "100")
+        report_dir = ".ripr/shard-#{index}"
+        output, = command(directory, "--shard", "#{index}/2", "--report-dir", report_dir, "--reporter", "agent",
+                          "--fail-on-survived", "--threshold", "100", "--profile")
         report = JSON.parse(output)
         expect(report.dig("run", "metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 0)
         expect(report.fetch("summary").fetch("static")).to eq(0)
-        fragment = json(directory, ".ripr/shard-#{index}/shard.json")
+        expect(json(directory, "#{report_dir}/profile.json").fetch("baseline")).to eq(
+          "tests_run" => 0, "tests_reused" => 2, "cache_hit_fraction" => 1.0
+        )
+        fragment = json(directory, "#{report_dir}/shard.json")
         expect(fragment).to include("version" => 1, "index" => index, "total" => 2, "plan_digest" => match(/\A[0-9a-f]{64}\z/))
         expect(fragment.fetch("results").map { |result| result.fetch("full_id") }).to match_array(plan.fetch("shards").fetch(index - 1))
         fragment.fetch("results")
