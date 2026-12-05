@@ -497,6 +497,64 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "preserves the previous artifact when the clean Git HEAD advances during capture" do
+    tests = test_code.sub(/^end$/, <<~RUBY.chomp)
+        def test_advance_head
+          if ENV["RIPR_TEST_ADVANCE_HEAD"] == "1"
+            system("git", "-c", "maintenance.auto=false", "commit", "--allow-empty", "-qm", "advance HEAD", exception: true)
+          end
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      git(directory, "config", "user.name", "Ripr Test")
+      git(directory, "config", "user.email", "test@example.test")
+      _, error, status = capture(directory, environment: { "RIPR_TEST_ADVANCE_HEAD" => "0" })
+      expect(status.exitstatus).to eq(0), error
+      previous = File.binread(artifact(directory))
+      head = git(directory, "rev-parse", "HEAD")
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_ADVANCE_HEAD" => "1" })
+
+      expect(status.exitstatus).to eq(1), error
+      expect(error).to include("Git HEAD changed during reach-map capture")
+      expect(git(directory, "rev-parse", "HEAD^")).to eq(head)
+      expect(git(directory, "status", "--porcelain")).to be_empty
+      expect(File.binread(artifact(directory))).to eq(previous)
+    end
+  end
+
+  it "preserves the previous artifact when a custom RSpec order omits a discovered example" do
+    spec = <<~RUBY
+      require "sample"
+
+      RSpec.configure do |config|
+        config.register_ordering(:fixture_order) do |examples|
+          ENV["RIPR_TEST_SHORT_ORDER"] == "1" ? examples.take(1) : examples
+        end
+      end
+
+      RSpec.describe Sample, order: :fixture_order do
+        it("calculates") { expect(Sample.calculate).to eq(3) }
+        it("checks positivity") { expect(Sample.positive?).to be(true) }
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "spec/sample_spec.rb" => spec }
+    with_project(files) do |directory|
+      _, error, status = capture(directory, environment: { "RIPR_TEST_SHORT_ORDER" => "0" })
+      expect(status.exitstatus).to eq(0), error
+      previous = File.binread(artifact(directory))
+      expect(JSON.parse(previous).fetch("tests").size).to eq(2)
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_SHORT_ORDER" => "1" })
+
+      expect(status.exitstatus).to eq(4), error
+      expect(error).to include("reach-map requires a complete baseline")
+      expect(File.binread(artifact(directory))).to eq(previous)
+    end
+  end
+
   it "requires a clean Git worktree and rejects partial run arguments" do
     with_project do |directory|
       [["--since", "HEAD"], ["--only", "sample"], ["--dry-run"]].each do |arguments|
