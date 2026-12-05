@@ -343,7 +343,7 @@ RSpec.describe Ripr::Engine::MethodExits do
       as_test("data") { instance.compute([Data.define(:x).new(1)]) }
     end
 
-    expect(observations).to eq("Sample#compute" => { "opaque" => [nil], "data" => [nil] })
+    expect(observations).to eq("Sample#compute" => { "opaque" => [["unknown"]], "data" => [["unknown"]] })
     expect(described_class.stable(observations, observations)).to be_empty
     _, unowned = described_class.observe("Sample#compute" => method) { instance.compute(true) }
     expect(unowned).to eq("Sample#compute" => nil)
@@ -361,7 +361,7 @@ RSpec.describe Ripr::Engine::MethodExits do
       as_test("example") { [fits, exceeds].each { |value| instance.compute(value) } }
     end
 
-    expect(observations).to eq("Sample#compute" => { "example" => [returned(fits), nil] })
+    expect(observations).to eq("Sample#compute" => { "example" => [returned(fits), ["unknown"]] })
   end
 
   it "compares repeatable original observations with calls in the mutant's test subset" do
@@ -478,13 +478,14 @@ RSpec.describe Ripr::Engine::MethodExits do
 
   it "uses a repeatable known exit even when other calls are unknown" do
     ambiguous = described_class::AMBIGUOUS_EXIT
-    original = { "test" => [ambiguous, returned(true), ambiguous], "unfinished" => [nil, returned(true)] }
-    repeated = { "test" => [ambiguous, returned(true), ambiguous], "unfinished" => [nil, returned(true)] }
-    stable = described_class.stable({ "Sample" => original }, { "Sample" => repeated })
+    unknown = described_class::UNKNOWN_EXIT
+    original = { "test" => [unknown, returned(true), ambiguous], "unfinished" => [nil, returned(true)] }
+    stable = described_class.stable({ "Sample" => original }, { "Sample" => original })
 
     expect(stable).to eq("Sample" => { "test" => original.fetch("test") })
     unchanged = { "test" => [returned(false), returned(true), returned(3)] }
     expect(described_class.compare(stable.fetch("Sample"), unchanged, ["test"])).to be_nil
+    expect(described_class.compare({ "test" => [returned(true)] }, { "test" => [unknown] }, ["test"])).to be_nil
     changed = { "test" => [returned(false), returned(false), returned(3)] }
     expect(described_class.compare(stable.fetch("Sample"), changed, ["test"])).to eq(
       "status" => "not_revealed",
