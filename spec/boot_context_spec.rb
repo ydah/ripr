@@ -246,6 +246,7 @@ RSpec.describe Ripr::Engine::BootContext do
       RubyVM::AbstractSyntaxTree.parse('true')
       RubyVM::InstructionSequence.compile('true').label
       Class.new { def enable = true }.new.enable
+      Class.new { def rand(limit) = limit }.new.rand(7)
     RUBY
 
     initial = fingerprint
@@ -269,21 +270,25 @@ RSpec.describe Ripr::Engine::BootContext do
     Object.send(:remove_method, :ripr_boot_example) if Object.private_method_defined?(:ripr_boot_example, false)
   end
 
-  it "requires prepared Rails snapshots and observes both the pristine and ready state" do
-    write("setup.rb", "true\n")
-    expect(fingerprint(rails: true)).to be_nil
-    expect(fingerprint(rails: true, snapshots: [])).to match(/\A[a-f0-9]{64}\z/)
+  it "requires observed Rails boot and fingerprints both prepared snapshots" do
+    boot = "config/environment.rb"
+    write(boot, "true\n")
+    context = described_class.new(boot: nil, rails: true)
+    expect(context.fingerprint(sqlite_snapshots: [])).to be_nil
+    context.observe { load File.expand_path(boot) }
+    expect(context.fingerprint).to be_nil
+    expect(context.fingerprint(sqlite_snapshots: [])).to match(/\A[a-f0-9]{64}\z/)
 
     Dir.mktmpdir("ripr-rails-snapshots") do |directory|
       snapshots = %w[pristine ready].map { |name| File.join(directory, name) }
       snapshots.each { |path| File.write(path, "starting database state\n") }
-      first = fingerprint(rails: true, snapshots: snapshots)
+      first = context.fingerprint(sqlite_snapshots: snapshots)
       expect(first).to match(/\A[a-f0-9]{64}\z/)
       File.write(snapshots.first, "modified pristine state\n")
-      second = fingerprint(rails: true, snapshots: snapshots)
+      second = context.fingerprint(sqlite_snapshots: snapshots)
       expect(second).not_to eq(first)
       File.write(snapshots.last, "modified ready state\n")
-      expect(fingerprint(rails: true, snapshots: snapshots)).not_to eq(second)
+      expect(context.fingerprint(sqlite_snapshots: snapshots)).not_to eq(second)
     end
   end
 

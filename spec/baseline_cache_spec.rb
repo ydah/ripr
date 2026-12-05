@@ -59,14 +59,16 @@ RSpec.describe Ripr::Engine::BaselineCache do
 
   it "retains exact String evidence only for displayed pairs after partial reuse" do
     probe = previous.fetch("probe")
-    probe["samples"] = { "a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[old old]] }
+    probe["samples"] = { "a" => [%w[a a], %w[b b]], "shared" => [%w[old old]] }
     probe["string_samples"] = probe.fetch("samples").transform_values(&:dup)
     baseline = cache(test_hashes: hashes.merge("spec/b_spec.rb" => "b2"))
     fresh = { "tests" => { "b" => tests.last },
               "probe" => { "reach" => { "a" => ["b"], "shared" => ["b"] }, "infect" => {},
-                           "samples" => { "a" => [%w[d d]], "shared" => [%w[new new]] },
-                           "string_samples" => { "a" => [%w[d d]], "shared" => [%w[new new]] }, "load_reached" => [] } }
+                           "samples" => { "a" => [%w[b b], %w[c c], %w[d d]], "shared" => [%w[old old], %w[new new]] },
+                           "string_samples" => { "a" => [%w[b b], %w[c c], %w[d d]], "shared" => [%w[new new]] },
+                           "load_reached" => [] } }
     result = baseline.combine(fresh).fetch("probe")
+    expect(result.fetch("samples")).to eq("a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[old old], %w[new new]])
     expect(result.fetch("string_samples")).to eq("a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[new new]])
     expect(Ripr::Value.string_samples?(result.fetch("string_samples"), result.fetch("samples"))).to be(true)
   end

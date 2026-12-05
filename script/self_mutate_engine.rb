@@ -27,32 +27,63 @@ module SelfMutateEngine
   CALL_GRAPH_REUSE_TEST = "spec/call_graph_reuse_cli_spec.rb"
   CACHE_TESTS = ["spec/cache_cli_spec.rb", "spec/kill_order_spec.rb", CALL_GRAPH_REUSE_TEST].freeze
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
+  PROBE_PROFILE_SPEC = focused_spec("spec/profile_spec.rb",
+                                    "writes phase timings and actual mutation test counts without changing the agent report")
   RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
+  PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
+  RESULT_CACHE_PRODUCT_SPECS = {
+    "Ripr::Engine::ResultCache#valid_record?" => focused_spec(
+      "spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"
+    ),
+    "Ripr::Engine::ResultCache#result_for" => focused_spec(
+      "spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"
+    )
+  }.freeze
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                      "plans one baseline and runs disjoint slices without replacing the ordinary snapshot")
+  STARTUP_SPEC = focused_spec("spec/cli_spec.rb", "prints the version from the executable")
+  BOOT_STARTUP_SPEC = focused_spec("spec/cli_spec.rb",
+                                   "loads a project boot file after installing mutation switches without mixing its output into reports")
+  MERGE_STARTUP_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
+                                    "aggregates all verdicts and rebuilds the cache before applying the project gate")
+  STATIC_REPLAY_SPECS = [
+    "reports replay reach absent from the \#{mode} baseline",
+    "checks \#{framework} \#{mode} non-infection verification for \#{outcome} tests",
+    "requires \#{mode} mutation reach before replaying an apparent kill on original code"
+  ].map { |description| focused_spec("spec/kill_order_spec.rb", description) }.freeze
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
                                    "preserves exact String guidance through a shared shard baseline and merge")
+  STRING_OBSERVATION_SPEC = focused_spec(
+    "spec/comparison_inputs_spec.rb", "uses exact String observations for the remaining comparison steps without changing numeric guidance"
+  )
   independent_declarations = focused_spec("spec/reach_selection_cli_spec.rb",
                                           "loads fewer \#{framework} files when a trailing declaration is independent")
   RUNNER_BASELINE_SPECS = {
     "call" => [SHARD_BASELINE_SPEC, independent_declarations],
+    "diff_test_priorities" => [
+      focused_spec("spec/kill_order_spec.rb", "runs remaining covering tests after a changed test passes in diff mode")
+    ],
     "load_project" => [RAILS_BASELINE_SPEC],
     "load_tests" => [
       independent_declarations,
       focused_spec("spec/reach_selection_cli_spec.rb",
-                   "restarts from the invoking directory and runs a full baseline after failed narrowing")
+                   "restarts from the invoking directory and runs a full baseline after failed narrowing"),
+      focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
     ],
-    "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
+    "run_baseline" => [
+      focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map"),
+      focused_spec("spec/baseline_stability_cli_spec.rb", "uses the configured timeout base for repeated baseline workers")
+    ],
     "run_baseline_tests" => [
       focused_spec("spec/baseline_stability_cli_spec.rb",
                    "quarantines changing outcomes, reports observed time and randomness, and uses a fresh retained baseline"),
@@ -66,7 +97,7 @@ module SelfMutateEngine
     "baseline_stability.rb" => %w[spec/baseline_stability_cli_spec.rb],
     "boot_context.rb" => %w[spec/boot_context_spec.rb spec/cache_cli_spec.rb],
     "child.rb" => %w[spec/engine_spec.rb],
-    "implicit_returns.rb" => %w[spec/propagation_cli_spec.rb],
+    "implicit_returns.rb" => %w[spec/implicit_returns_spec.rb spec/propagation_cli_spec.rb],
     "method_exits.rb" => %w[spec/method_exits_spec.rb spec/propagation_cli_spec.rb],
     "mutant.rb" => %w[spec/mutation_plan_spec.rb spec/cli_spec.rb],
     "profile.rb" => %w[spec/profile_spec.rb],
@@ -167,7 +198,7 @@ module SelfMutateEngine
     index, total = match.captures.map(&:to_i) if match
     raise ArgumentError, "--shard must be INDEX/TOTAL with 1 <= INDEX <= TOTAL" unless match && index <= total
 
-    mutants.sort_by { |mutant| mutant.fetch(:full_id) }.each_with_index.filter_map do |mutant, position|
+    mutants.sort_by { |mutant| [mutant.fetch(:id), mutant.fetch(:full_id)] }.each_with_index.filter_map do |mutant, position|
       mutant if position % total == index - 1
     end
   end
@@ -186,6 +217,13 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
+    return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
+
+    if file == "shard_plan.rb" && (mutant[:static] || subject == "Ripr::Engine::ShardPlan.read")
+      return ["spec/shard_plan_spec.rb", *SUITES.fetch(file)]
+    end
+
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
       return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb",
@@ -204,17 +242,27 @@ module SelfMutateEngine
       return tests
     end
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
+    return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
+    return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
+
+    if file == "result_cache.rb" && (product_spec = RESULT_CACHE_PRODUCT_SPECS[subject])
+      return [*SUITES.fetch(file), product_spec]
+    end
 
     if file == "shard_report.rb" && mutant.fetch(:subject) == "Ripr::Engine::ShardReport.write"
       return [*SUITES.fetch(file), STRING_SHARD_SPEC]
     end
 
+    return [*SUITES.fetch(file), STRING_OBSERVATION_SPEC] if subject == "Ripr::Probe#sample_operands"
+
     SUITES.fetch(file) { ["spec/engine_spec.rb", *CLI_TESTS] }
   end
 
   def run_baselines(project, workspace, mutants, jobs, timeout_seconds, bundle)
-    suites = mutants.map { |mutant| suite(mutant, gemfile: bundle.fetch(:gemfile)) }.uniq
+    suites = mutants.flat_map do |mutant|
+      [suite(mutant, gemfile: bundle.fetch(:gemfile)), startup_suite(mutant)].compact
+    end.uniq
     results = Ripr::Engine::Child.batch(suites, jobs: jobs, timeout: ->(_) { (timeout_seconds + 10) * 1000 }) do |tests, _|
       Dir.mktmpdir("baseline-", workspace) do |directory|
         copy_project(project, directory)
@@ -231,6 +279,17 @@ module SelfMutateEngine
     end
   end
 
+  def startup_suite(mutant)
+    return unless mutant[:static]
+
+    spec = case File.basename(mutant.fetch(:location).fetch(:file))
+           when "boot_context.rb" then BOOT_STARTUP_SPEC
+           when "shard_merge.rb", "shard_plan.rb" then MERGE_STARTUP_SPEC
+           else STARTUP_SPEC
+           end
+    [spec]
+  end
+
   def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle)
     completed = 0
     progress = lambda do |_, _, _|
@@ -244,10 +303,25 @@ module SelfMutateEngine
         copy_project(project, directory)
         source = analyses.fetch(path).fetch(:source)
         File.binwrite(File.join(directory, path), Ripr::Core::Instrumenter.mutate(source, mutant))
-        run_specs(directory, suite(mutant, gemfile: bundle.fetch(:gemfile)), timeout_seconds: timeout_seconds, **bundle)
+        run_mutant_specs(directory, mutant, timeout_seconds, bundle)
       end
     end
     runs.map { |mutant, result| outcome(mutant, result) }
+  end
+
+  def run_mutant_specs(directory, mutant, timeout_seconds, bundle)
+    tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    result = run_specs(directory, tests, timeout_seconds: timeout_seconds, **bundle)
+    return result unless result.fetch("status") == "error"
+
+    startup = startup_suite(mutant)
+    remaining = timeout_seconds - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+    return result unless startup && startup != tests && remaining.positive?
+
+    checked = run_specs(directory, startup, timeout_seconds: remaining, **bundle)
+    verdict = checked.fetch("status") == "killed" ? checked : result
+    verdict.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
   end
 
   def outcome(mutant, result)
