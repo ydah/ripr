@@ -291,8 +291,9 @@ RSpec.describe "ripr command" do
           end
 
           def test_b_shared
+            shared = Sample.shared
             assert $prepared, "missing setup from another test"
-            assert Sample.shared
+            assert shared
           end
 
           def test_c_independent

@@ -71,16 +71,20 @@ RSpec.describe "ripr shared shard plan" do
       snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
       expected = JSON.parse(snapshot).fetch("mutants").transform_values { |result| result.fetch("status") }
 
-      command(directory, "shard-plan", "2")
+      command(directory, "shard-plan", "2", "--profile")
       plan = json(directory, ".ripr/shard-plan.json")
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(2)
       expect(plan.fetch("shards").flatten).to match_array(expected.keys)
       expect(plan.fetch("shards").map(&:size)).to all(be_positive)
       fragments = (1..2).flat_map do |index|
-        output, = command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", "--reporter", "agent",
-                          "--fail-on-survived", "--threshold", "100")
+        report_dir = ".ripr/shard-#{index}"
+        output, = command(directory, "--shard", "#{index}/2", "--report-dir", report_dir, "--reporter", "agent",
+                          "--fail-on-survived", "--threshold", "100", "--profile")
         expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(0)
-        fragment = json(directory, ".ripr/shard-#{index}/shard.json")
+        expect(json(directory, "#{report_dir}/profile.json").fetch("baseline")).to eq(
+          "tests_run" => 0, "tests_reused" => 2, "cache_hit_fraction" => 1.0
+        )
+        fragment = json(directory, "#{report_dir}/shard.json")
         expect(fragment).to include("version" => 1, "index" => index, "total" => 2, "plan_digest" => match(/\A[0-9a-f]{64}\z/))
         expect(fragment.fetch("results").map { |result| result.fetch("full_id") }).to match_array(plan.fetch("shards").fetch(index - 1))
         fragment.fetch("results")
@@ -117,17 +121,53 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "rejects incompatible baseline options while planning or running a shard" do
+    with_project do |directory|
+      options = [%w[--dry-run], %w[--reach-map previous.json], %w[--baseline-runs 2]]
+      commands = [%w[shard-plan 2], %w[--shard 1/2]]
+      commands.product(options).each do |arguments, flags|
+        _, error = command(directory, *arguments, *flags, exit_code: 1)
+        expect(error).to include("sharding requires one full baseline")
+      end
+      expect(File).not_to exist(File.join(directory, ".ripr/shard-plan.json"))
+      expect(File).not_to exist(File.join(directory, ".ripr/report/shard.json"))
+    end
+  end
+
   it "emits an empty fragment without booting when the diff has no mutations" do
     with_project do |directory|
-      command(directory, "shard-plan", "2", "--since", "HEAD", "--shard-plan", ".ripr/empty.json")
+      File.open(File.join(directory, "lib/subject.rb"), "a") do |file|
+        file.puts("BOUNDARY = 20 >= 18", 'raise "empty shard loaded the application"')
+      end
+      commit(directory)
+      flags = %w[--since HEAD --shard-plan .ripr/empty.json]
+      command(directory, "shard-plan", "2", *flags)
       plan = json(directory, ".ripr/empty.json")
       expect(plan.fetch("shards")).to eq([[], []])
       expect(plan.fetch("cache")).to be_nil
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(0)
+      expect(plan.dig("report", "static")).to be_positive
 
-      command(directory, "--shard", "2/2", "--since", "HEAD", "--shard-plan", ".ripr/empty.json")
-      expect(json(directory, ".ripr/report/shard.json").fetch("results")).to be_empty
-      expect(File.exist?(File.join(directory, ".ripr/snapshot.json"))).to be(false)
+      output, = command(directory, "--shard", "2/2", *flags, "--reporter", "agent")
+      expect(JSON.parse(output).fetch("summary")).to include("static" => 0, "killed" => 0, "survived" => 0)
+      fragment = File.join(directory, ".ripr/report/shard.json")
+      previous = File.binread(fragment)
+      expect(JSON.parse(previous).fetch("results")).to be_empty
+
+      invalid_baseline = plan.fetch("baseline").merge("success" => false)
+      invalid_plans = [
+        [plan.merge("baseline" => invalid_baseline), "shard plan has an invalid empty baseline"],
+        [plan.merge("cache" => {}), "shard plan has an invalid empty baseline"],
+        [plan.except("cache"), "shard plan has an invalid empty baseline"],
+        [plan.merge("shards" => [[], ["unexpected-mutation"]]), "shard plan does not match the selected mutations"]
+      ]
+      invalid_plans.each do |invalid, message|
+        File.write(File.join(directory, ".ripr/empty.json"), JSON.generate(invalid))
+        _, error = command(directory, "--shard", "2/2", *flags, exit_code: 1)
+        expect(error).to include(message)
+        expect(File.binread(fragment)).to eq(previous)
+      end
+      expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
     end
   end
 

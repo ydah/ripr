@@ -443,6 +443,7 @@ module Ripr
       def reset
         @active_site = nil
         @active_variant = 0
+        @active_reach = nil
         @probe = nil
         @return_observer = nil
         self.current_test = nil
@@ -456,8 +457,9 @@ module Ripr
         Thread.current.thread_variable_set(:ripr_current_test, test)
       end
 
-      def activate(site, variant)
+      def activate(site, variant, reached_tests = nil)
         @active_site = site
+        @active_reach = reached_tests
         @active_variant = variant
       end
 
@@ -480,31 +482,48 @@ module Ripr
           end
           probe.observe_bin(site, left, right, original, pure, array_copy) { |variant| yield(left, right, variant) }
           original
+        elsif site == @active_site
+          @active_reach[current_test] = true if @active_reach
+          yield(left, right, @active_variant)
         else
-          yield(left, right, site == @active_site ? @active_variant : 0)
+          yield(left, right, 0)
         end
       end
 
       def lit(site, *values)
         @probe&.reach(site)
-        values[site == @active_site ? @active_variant : 0]
+        return values[0] unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        values[@active_variant]
       end
 
       def cond(site, value)
         @probe&.reach(site)
-        site == @active_site ? !value : value
+        return value unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        !value
       end
 
       def ret(site, value)
         @probe&.observe_ret(site, value)
-        result = site == @active_site ? nil : value
+        result = if site == @active_site
+                   @active_reach[current_test] = true if @active_reach
+                   nil
+                 else
+                   value
+                 end
         @return_observer&.call(site, result)
         result
       end
 
       def on?(site)
         @probe&.reach(site)
-        site == @active_site
+        return false unless site == @active_site
+
+        @active_reach[current_test] = true if @active_reach
+        true
       end
     end
   end
