@@ -78,7 +78,9 @@ module Ripr
         options.on("--only IDS") { |v| @overrides[:only] = v.split(",") }
         options.on("--threshold N", Float) { |v| @overrides[:thresholds] = { "break" => v } }
         options.on("--timeout-factor F", Float) { |v| (@overrides[:timeout] ||= {})["factor"] = v }
-        options.on("--timeout-base MS", Float) { |v| (@overrides[:timeout] ||= {})["base_ms"] = v }
+        options.on("--timeout-base MS", Float, "Set the base timeout in milliseconds (at least 60000 for a baseline)") do |v|
+          (@overrides[:timeout] ||= {})["base_ms"] = v
+        end
         options.on("--seed N", Integer) { |v| @overrides[:seed] = v }
         options.on("--baseline-runs N", Integer, "Repeat the baseline to detect unstable tests") { |v| @overrides[:baseline_runs] = v }
         options.on("--no-samples") { @overrides[:samples] = false }

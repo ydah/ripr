@@ -321,7 +321,7 @@ module Ripr
 
         caller = caller_locations(2, 12).find do |frame|
           location = frame.absolute_path || frame.path
-          location != __FILE__ && location != path && !location.start_with?("<internal:")
+          location != __FILE__ && location != path && frame.path != path && !location.start_with?("<internal:")
         end
         caller && project_path?(caller.absolute_path || caller.path)
       end

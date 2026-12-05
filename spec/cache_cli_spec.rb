@@ -77,6 +77,33 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  %w[threshold.txt load-path-cache].each do |name|
+    it "invalidates the boot cache when an application streams a changed #{name} without Bootsnap" do
+      with_project do |directory|
+        threshold = File.join(directory, name)
+        File.write(threshold, "18\n")
+        prelude = File.join(directory, "open_threshold.rb")
+        File.write(prelude, <<~RUBY)
+          Gem.loaded_specs.delete("bootsnap")
+          BOOT_THRESHOLD = File.open(#{threshold.dump}, "rb")
+        RUBY
+        File.write(File.join(directory, "setup.rb"), "THRESHOLD = Integer(BOOT_THRESHOLD.readpartial(16))\nBOOT_THRESHOLD.close\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+        env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{prelude}"].compact.join(" ") }
+
+        command(directory, *options, env:)
+        command(directory, *options, env:)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(threshold, "21\n")
+        _, error = command(directory, *options, env:, expected: 4)
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
   it "reuses results with a warm Bootsnap cache until an application boot input changes" do
     with_project do |directory|
       cache = File.join(directory, "cache")
@@ -114,6 +141,43 @@ RSpec.describe "incremental ripr commands" do
       File.write(threshold, "19\n")
       _, error = command(directory, *options, env: env, expected: 4)
       expect(error).to include("baseline failed")
+    end
+  end
+
+  %w[rand srand].each do |operation|
+    it "reruns the baseline when boot calls Kernel.#{operation}" do
+      with_project do |directory|
+        File.write(File.join(directory, "setup.rb"), "Kernel.#{operation}(1)\n")
+        options = %w[--boot setup.rb --jobs 1]
+        command(directory, *options)
+
+        report, = command(directory, *options)
+        expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
+  it "checks the baseline again when a symlinked boot helper observes a changed path" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-boot-link") do |external|
+        marker = File.join(external, "marker")
+        helper = File.join(directory, "helper.rb")
+        File.write(helper, "THRESHOLD = File.exist?(#{marker.dump}) ? 30 : 18\n")
+        link = File.join(external, "linked-helper.rb")
+        File.symlink(helper, link)
+        File.write(File.join(directory, "setup.rb"), "require #{link.dump}\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+
+        command(directory, *options)
+        command(directory, *options)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(marker, "present")
+        _, error = command(directory, *options, expected: 4)
+        expect(error).to include("baseline failed")
+      end
     end
   end
 
