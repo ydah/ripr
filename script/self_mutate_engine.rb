@@ -74,7 +74,10 @@ module SelfMutateEngine
                    "restarts from the invoking directory and runs a full baseline after failed narrowing"),
       focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
     ],
-    "run_baseline" => [focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map")],
+    "run_baseline" => [
+      focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map"),
+      focused_spec("spec/baseline_stability_cli_spec.rb", "uses the configured timeout base for repeated baseline workers")
+    ],
     "run_baseline_tests" => [
       focused_spec("spec/baseline_stability_cli_spec.rb",
                    "quarantines changing outcomes, reports observed time and randomness, and uses a fresh retained baseline"),
