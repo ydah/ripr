@@ -219,7 +219,13 @@ module Ripr
         return false unless node.is_a?(Prism::CallNode) && %i[const_get const_defined? const_source_location].include?(node.name)
 
         name = node.arguments&.arguments&.first
-        (name.is_a?(Prism::StringNode) || name.is_a?(Prism::SymbolNode)) && classes.include?(name.unescaped.delete_prefix("::").to_sym)
+        return false unless name.is_a?(Prism::StringNode) || name.is_a?(Prism::SymbolNode)
+
+        lookup = name.unescaped.delete_prefix("::")
+        classes.any? do |klass|
+          class_name = klass.name
+          class_name && (lookup == class_name || lookup == "Object::#{class_name}")
+        end
       end
 
       def rspec_registry_reference?(node)

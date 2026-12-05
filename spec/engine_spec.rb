@@ -31,23 +31,24 @@ RSpec.describe "mutation execution" do
   it "reports each result and its wall time in milliseconds from the parent" do
     parent = Process.pid
     reports = []
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-    report = lambda do |task, payload, milliseconds|
-      finished = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      reports << [Process.pid, task, payload, milliseconds, finished - started]
+    clock = 10.0
+    allow(Ripr::Engine::Child).to receive(:monotonic) { clock }
+    allow(Process).to receive(:waitpid2).and_wrap_original do |wait, *arguments|
+      waited = wait.call(*arguments)
+      clock += 0.125 if waited
+      waited
     end
-    results = Ripr::Engine::Child.batch(%i[first second], jobs: 2, timeout: ->(_) { 1000 }, on_result: report) do |task|
-      before = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      sleep 0.02
-      after = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      { "task" => task.to_s, "elapsed" => after - before }
+    report = ->(task, payload, milliseconds) { reports << [Process.pid, task, payload, milliseconds] }
+    results = Timeout.timeout(5) do
+      Ripr::Engine::Child.batch(%i[first second], jobs: 2, timeout: ->(_) { 1000 }, on_result: report) do |task|
+        { "task" => task.to_s }
+      end
     end
 
-    expect(reports.map { |pid, task, payload, _, _| [pid, task, payload] })
+    expect(results.to_h).to eq(first: { "task" => "first" }, second: { "task" => "second" })
+    expect(reports.map { |pid, task, payload, _| [pid, task, payload] })
       .to eq(results.map { |task, payload| [parent, task, payload] })
-    reports.each do |_, _, payload, milliseconds, upper_bound|
-      expect(milliseconds).to be_between(payload.fetch("elapsed"), upper_bound)
-    end
+    expect(reports.map(&:last)).to eq([125.0, 250.0])
   end
 
   it "isolates state and drains results larger than a pipe buffer" do
