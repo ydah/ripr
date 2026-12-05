@@ -15,6 +15,7 @@ module Ripr
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
                      sources: {}, priority_test_ids: {})
         @config = config
+        @verify_killed = config[:verify_killed] || config[:baseline_runs] > 1
         @baseline = baseline
         @table = table
         @cache = cache
@@ -37,8 +38,7 @@ module Ripr
                                        on_result: @profile&.method(:record_mutation)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end
-        verify = @config[:verify_killed] || @config[:baseline_runs] > 1
-        originals = verify ? verify_kills(completed, adapter, timeout) : {}
+        originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
         diagnoses = diagnose(completed, adapter)
         results.concat(record_results(completed, originals, diagnoses)).sort_by { |mutant| mutant.fetch("full_id") }
       ensure
@@ -71,9 +71,9 @@ module Ripr
           data = mutant.to_record.merge("load_reached" => unknown_reach,
                                         "observed" => probe.fetch("samples").fetch(mutant.site, []),
                                         "covering_tests" => reach.filter_map { |id| tests[id]&.merge("id" => id) })
-          cached = @cache.result_for(data, probe: probe) unless %w[accepted invalid].include?(status)
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
+          cached = @cache.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
           if cached
             @metrics["reused"] += 1
             cached
@@ -118,56 +118,116 @@ module Ripr
           status = outcome["status"] || (outcome["success"] ? "not_detected" : "killed")
           failure = outcome["failures"]&.first
           error = outcome["error"]
-          if (original = originals[mutant]) && !original["success"]
+          verification = mutant["verification_status"]
+          verification_error = kill_verification_error(mutant, originals[mutant], failure) ||
+                               replay_verification_error(mutant, outcome, status)
+          if verification_error
             status = "error"
             failure = nil
-            detail = original.dig("failures", 0, "message") || original["error"] || original["status"]
-            error = "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
+            error = verification_error
             @warnings << error
-          end
-          verification = mutant["verification_status"]
-          if verification
-            status = verification if outcome["success"]
-            @warnings << "verification discrepancy #{mutant.fetch('id')}: expected #{verification}, got killed" if status == "killed"
+          elsif verification && status == "not_detected"
+            status = verification
+          elsif verification && status == "killed"
+            @warnings << "verification discrepancy #{mutant.fetch('id')}: expected #{verification}, got killed"
           end
           result = mutant.except("test_ids", "verification_status").merge("status" => status,
                                                                           "killed_by" => failure.is_a?(Hash) ? failure["id"] : failure,
                                                                           "error" => error)
-          result["verified"] = true if verification
+          result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
           result
         end
       end
 
+      def replay_verification_error(mutant, outcome, status)
+        verification = mutant["verification_status"]
+        reached = outcome["reached_tests"]
+        return unless reached
+
+        if status == "killed"
+          return unless reached.empty?
+
+          failure = outcome["failures"]&.first
+          test = failure.is_a?(Hash) ? failure["id"] : failure
+          reason = failure["message"] if failure.is_a?(Hash)
+          detail = "#{test || 'tests'} failed before the mutation ran"
+          detail += " (#{reason})" if reason && !reason.empty?
+        elsif status == "not_detected"
+          case verification
+          when "not_reached"
+            unless reached.empty?
+              test = reached.compact.first
+              detail = test ? "#{test} reached the mutation" : "the mutation ran outside a test"
+            end
+          when "not_infected"
+            tests = mutant.fetch("test_ids")
+            if (test = tests.find { |id| outcome.dig("outcomes", id) != "passed" })
+              detail = "#{test} did not pass during non-infection replay"
+            elsif (test = (tests - reached).first)
+              detail = "#{test} did not reach the mutation during non-infection replay"
+            end
+          end
+        end
+
+        return unless detail
+
+        prefix = verification ? "verification discrepancy" : "could not verify kill"
+        "#{prefix} #{mutant.fetch('id')}: #{detail}"
+      end
+
+      def kill_verification_error(mutant, original, failure)
+        return unless original
+
+        if original["success"]
+          test_id = failure["id"] if failure.is_a?(Hash)
+          return unless test_id && original.dig("outcomes", test_id) != "passed"
+
+          detail = "#{test_id} did not pass"
+        else
+          detail = original.dig("failures", 0, "message") || original["error"] || original["status"]
+        end
+        "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
+      end
+
       def execute(mutant, slot, adapter, original: false, targets: nil, return_sites: [])
         tests = mutant.fetch("test_ids")
+        verification = mutant["verification_status"]
+        track_reach = !original && (@verify_killed || !verification.nil?)
+        record_outcomes = original || verification == "not_infected"
         run = lambda do
           if mutant["static"]
-            @static_run.call(original ? nil : mutant.fetch("full_id"), tests)
+            @static_run.call(original ? nil : mutant.fetch("full_id"), tests, record_outcomes:, track_reach:)
           else
+            reached = {} if track_reach
             unless original
               site = mutant.fetch("site")
-              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1)
+              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached)
             end
-            if targets
-              (result, exits), returns = ImplicitReturns.observe(return_sites, tests) do
-                MethodExits.observe(targets) { adapter.run(tests, fail_fast: true) }
+            outcome =
+              if targets
+                (result, exits), returns = ImplicitReturns.observe(return_sites, tests) do
+                  MethodExits.observe(targets) { adapter.run(tests, fail_fast: true) }
+                end
+                result.merge("exits" => exits, "implicit_returns" => returns)
+              elsif @cache.graph && !original
+                result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true, record_outcomes:) }
+                result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
+              else
+                adapter.run(tests, fail_fast: true, record_outcomes:)
               end
-              result.merge("exits" => exits, "implicit_returns" => returns)
-            elsif @cache.graph && !original
-              result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true) }
-              result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
-            else
-              adapter.run(tests, fail_fast: true)
-            end
+            outcome["reached_tests"] = reached.keys if reached
+            outcome
           end
         end
         @rails ? @rails.with_worker(slot, fresh_boot: mutant["static"] == true, &run) : run.call
       end
 
       def verify_kills(completed, adapter, timeout)
-        killed = completed.filter_map { |mutant, result| mutant if !result["status"] && !result["success"] }
+        killed = completed.filter_map do |mutant, result|
+          mutant if !result["status"] && !result["success"] && !result["reached_tests"]&.empty?
+        end
         Child.batch(killed, jobs: @config[:jobs], timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
         end.to_h

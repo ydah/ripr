@@ -53,6 +53,11 @@ module SelfMutateEngine
                                    "loads a project boot file after installing mutation switches without mixing its output into reports")
   MERGE_STARTUP_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
                                     "aggregates all verdicts and rebuilds the cache before applying the project gate")
+  STATIC_REPLAY_SPECS = [
+    "reports replay reach absent from the \#{mode} baseline",
+    "checks \#{framework} \#{mode} non-infection verification for \#{outcome} tests",
+    "requires \#{mode} mutation reach before replaying an apparent kill on original code"
+  ].map { |description| focused_spec("spec/kill_order_spec.rb", description) }.freeze
   DECLARATION_MATRIX_SPEC = focused_spec("spec/reach_selection_cli_spec.rb",
                                          "retains trailing Minitest declarations containing \#{declaration}")
   STRING_SHARD_SPEC = focused_spec("spec/comparison_inputs_spec.rb",
@@ -211,6 +216,9 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
+    return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
+
     if file == "shard_plan.rb" && (mutant[:static] || subject == "Ripr::Engine::ShardPlan.read")
       return ["spec/shard_plan_spec.rb", *SUITES.fetch(file)]
     end
