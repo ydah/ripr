@@ -221,6 +221,44 @@ RSpec.describe "ripr reach-map" do
     expect(JSON.parse(output)).to eq([23, false, true])
   end
 
+  it "reruns the full baseline when an external helper's load-time input changes" do
+    Dir.mktmpdir("ripr-external-reader") do |temporary|
+      directory = File.realpath(temporary)
+      helper = File.join(directory, "reader.rb")
+      File.write(helper, <<~RUBY)
+        module ExternalReader
+          def self.read(path, depth)
+            return File.read(path) if depth.zero?
+
+            read(path, depth - 1)
+          end
+        end
+      RUBY
+      link = File.join(directory, "linked-reader.rb")
+      File.symlink(helper, link)
+      tests = "require #{link.dump}\nFLAG = ExternalReader.read('flag.txt', 9)\n#{test_code}"
+      files = { ".gitignore" => "/.ripr/\n/flag.txt\n", "flag.txt" => "first", "lib/sample.rb" => source,
+                "test/sample_test.rb" => tests }
+      with_project(files) do |project|
+        _, error, status = capture(project)
+        expect(status).to be_success, error
+        base = git(project, "rev-parse", "HEAD")
+        File.write(File.join(project, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
+        flags = ["--since", base, "--reach-map", artifact(project), "--reporter", "agent", "--jobs", "1"]
+
+        output, error, status = capture(project, *flags, command: "run")
+        expect(status).to be_success, error
+        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(1)
+
+        File.write(File.join(project, "flag.txt"), "second")
+        output, error, status = capture(project, *flags, command: "run")
+        expect(status).to be_success, error
+        expect(error).to include("reach-map fallback: test discovery or load-time reach changed")
+        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(2)
+      end
+    end
+  end
+
   it "runs the full baseline for a reach map recorded before tracing was observed" do
     with_project(".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code) do |directory|
       _, error, status = capture(directory)
