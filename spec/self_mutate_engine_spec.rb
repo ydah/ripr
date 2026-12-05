@@ -122,6 +122,17 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "adds the Rails product case when mutating product replays with the Rails bundle" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/scheduler.rb" }, subject: "Ripr::Engine::Scheduler#execute_product" }
+    ordinary = SelfMutateEngine.suite(mutant)
+    expect(ordinary).to include("spec/literal_products_spec.rb")
+    expect(ordinary).not_to include(SelfMutateEngine::RAILS_PRODUCT_SPEC)
+    expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+      .to eq([*ordinary, SelfMutateEngine::RAILS_PRODUCT_SPEC])
+  end
+
   it "uses the shard specifications for shard-only mutations in Runner" do
     require_relative "../script/self_mutate_engine"
 
@@ -500,7 +511,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
-  it "requires the Rails example to pass when it selects it alongside other specs" do
+  it "requires selected Rails examples to pass alongside other specs" do
     require_relative "../script/self_mutate_engine"
 
     Dir.mktmpdir("ripr-engine-rails-spec") do |directory|
@@ -509,10 +520,11 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(File.join(directory, "spec/rails_integration_spec.rb"), "")
 
       config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
-      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC]
+      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC, SelfMutateEngine::RAILS_PRODUCT_SPEC]
       result = SelfMutateEngine.run_specs(directory, tests, **config)
 
-      expect(result).to include("status" => "error", "error" => include("Rails baseline example"))
+      expect(result).to include("status" => "error")
+      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products")
     end
   end
 end
