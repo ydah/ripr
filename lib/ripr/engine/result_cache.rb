@@ -2,6 +2,7 @@
 
 require "digest"
 require "json"
+require "rbconfig"
 require "time"
 require_relative "../snapshot"
 require_relative "../literal_products"
@@ -10,6 +11,9 @@ require_relative "../core/reuse_planner"
 module Ripr
   module Engine
     class ResultCache
+      RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
+      private_constant :RUBY_LIBRARY_DIRS
+
       attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
@@ -35,14 +39,7 @@ module Ripr
         end
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         project_root = "#{Dir.pwd}/"
-        required = $LOADED_FEATURES.filter_map do |path|
-          next unless path.start_with?("/")
-
-          relative = path.delete_prefix(project_root)
-          [relative, true] if relative != path || File.realpath(path).start_with?(project_root)
-        rescue SystemCallError, ArgumentError
-          nil
-        end.to_h
+        required = required_features(project_root)
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
         auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
@@ -207,6 +204,39 @@ module Ripr
       end
 
       private
+
+      def required_features(project_root)
+        installed = installed_feature_prefixes
+        $LOADED_FEATURES.filter_map do |path|
+          next unless path.start_with?("/")
+
+          relative = path.delete_prefix(project_root)
+          next [relative, true] if relative != path
+
+          resolved = File.realpath(path)
+          [path, true] if resolved.start_with?(project_root) || !resolved.start_with?(*installed)
+        rescue SystemCallError, ArgumentError
+          nil
+        end.to_h
+      end
+
+      def installed_feature_prefixes
+        runtime_paths = RbConfig::CONFIG.values_at(*RUBY_LIBRARY_DIRS) + [File.expand_path("../..", __dir__)]
+        prefixes = directory_prefixes(runtime_paths)
+        return prefixes unless defined?(Gem)
+
+        gem_roots = directory_prefixes(Gem.path)
+        gem_paths = directory_prefixes(Gem.loaded_specs.values.flat_map(&:full_require_paths))
+        prefixes + gem_paths.select { |path| path.start_with?(*gem_roots) }
+      end
+
+      def directory_prefixes(paths)
+        paths.compact.uniq.filter_map do |path|
+          "#{File.realpath(path)}/" if File.directory?(path)
+        rescue SystemCallError, ArgumentError
+          nil
+        end
+      end
 
       def matching_shard_inputs?(inputs)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash && inputs["files"].is_a?(Hash)
