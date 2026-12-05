@@ -312,6 +312,60 @@ end
 RSpec.describe "verification of probe verdicts" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
 
+  %w[minitest rspec].product(%w[dynamic static]).each do |framework, mode|
+    it "rejects a #{mode} kill when its #{framework} test is skipped on replay" do
+      Dir.mktmpdir("ripr-replay-skip") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        definition = if mode == "static"
+                       "VALID = 18 >= 18; def self.valid? = VALID"
+                     else
+                       "def self.valid? = 18 >= 18"
+                     end
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        replay = <<~'RUBY'
+          File.write("runs", "run\n", mode: "a")
+          skip "skipped in replay" if File.readlines("runs").length == 3
+        RUBY
+        if framework == "minitest"
+          FileUtils.mkdir_p(File.join(directory, "test"))
+          File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+            require "minitest/autorun"
+            require_relative "../lib/sample"
+            class SampleTest < Minitest::Test
+              def test_boundary
+                #{replay}
+                assert Sample.valid?
+              end
+            end
+          RUBY
+          id = "SampleTest#test_boundary"
+        else
+          FileUtils.mkdir_p(File.join(directory, "spec"))
+          File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+            require_relative "../lib/sample"
+            RSpec.describe "boundary" do
+              it "accepts the boundary" do
+                #{replay}
+                expect(Sample.valid?).to be(true)
+              end
+            end
+          RUBY
+          id = "./spec/sample_spec.rb[1:1]"
+        end
+
+        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-killed --timeout-base 5000]
+        flags << "--static" if mode == "static"
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--framework", framework, *flags, chdir: directory)
+        expect(status).to be_success, error
+        expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run run])
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "killed_by" => nil, "error" => a_string_including(id, "did not pass"))
+        expect(error).to include(record.fetch("error"))
+      end
+    end
+  end
+
   it "reports an original replay crash or timeout without keeping the mutant's killing test" do
     Dir.mktmpdir("ripr-replay-failure") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
@@ -403,6 +457,220 @@ RSpec.describe "verification of probe verdicts" do
     end
   end
 
+  [
+    %w[minitest dynamic skipped],
+    %w[minitest dynamic unreached],
+    %w[rspec graph skipped],
+    %w[rspec graph unreached],
+    %w[minitest static skipped],
+    %w[minitest static unreached],
+    %w[minitest static passed],
+    %w[minitest return unreached],
+    %w[minitest return passed],
+    %w[minitest dynamic crashed]
+  ].each do |framework, mode, outcome|
+    it "checks #{framework} #{mode} non-infection verification for #{outcome} tests" do
+      Dir.mktmpdir("ripr-probe-replay") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        static = mode == "static"
+        definition = case mode
+                     when "static" then "BOUNDARY = 19 >= 18"
+                     when "return" then "def self.boundary? = [].first"
+                     else "def self.boundary? = 19 >= 18"
+                     end
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        pass_without_reach = framework == "minitest" ? "return assert(true)" : "next expect(true).to be(true)"
+        replay = case outcome
+                 when "skipped" then 'skip "skipped in replay" if File.exist?("baseline-ran")'
+                 when "crashed" then 'exit! 23 if File.exist?("baseline-ran")'
+                 when "unreached" then %(#{pass_without_reach} if File.exist?("baseline-ran"))
+                 end
+        setup = <<~RUBY
+          #{replay}
+          File.write("baseline-ran", "yes")
+          require_relative "../lib/sample"
+        RUBY
+        if framework == "minitest"
+          assertion = case mode
+                      when "static" then "assert Sample::BOUNDARY"
+                      when "return" then "assert_nil Sample.boundary?"
+                      else "assert Sample.boundary?"
+                      end
+          second_test = <<~RUBY if mode == "dynamic" && outcome == "unreached"
+            def test_still_reaches
+              require_relative "../lib/sample"
+              assert Sample.boundary?
+            end
+          RUBY
+          FileUtils.mkdir_p(File.join(directory, "test"))
+          File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+            require "minitest/autorun"
+            class SampleTest < Minitest::Test
+              def test_boundary
+                #{setup}
+                #{assertion}
+              end
+              #{second_test}
+            end
+          RUBY
+          id = "SampleTest#test_boundary"
+        else
+          FileUtils.mkdir_p(File.join(directory, "spec"))
+          File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+            RSpec.describe "boundary" do
+              it "accepts a value beyond the boundary" do
+                #{setup}
+                expect(Sample.boundary?).to be(true)
+              end
+            end
+          RUBY
+          id = "./spec/sample_spec.rb[1:1]"
+        end
+
+        operator = mode == "return" ? "return_nil" : "comparison"
+        flags = %w[--jobs 1 --reporter agent --verify-not-infected --timeout-base 5000] + ["--operators", operator]
+        flags << "--static" if static
+        flags << "--call-graph-reuse" if mode == "graph"
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--framework", framework, *flags, chdir: directory)
+        expect(status).to be_success, error
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record.fetch("graph_context")).to be_a(String) if mode == "graph"
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => outcome == "passed" ? 0 : 1)
+        if outcome == "passed"
+          expect(record).to include("status" => "not_infected", "verified" => true)
+          expect(record.fetch("static")).to be(true) if static
+        else
+          expect(record).to include("status" => "error", "killed_by" => nil)
+          expect(record).not_to have_key("verified")
+          if outcome == "crashed"
+            expect(record.fetch("error")).to eq("child exited without a valid result")
+          else
+            message = outcome == "skipped" ? "did not pass" : "did not reach the mutation"
+            expect(record.fetch("error")).to include(id, message)
+            expect(error).to include("verification discrepancy #{record.fetch('id')}:", record.fetch("error"))
+          end
+        end
+      end
+    end
+  end
+
+  %w[dynamic static].each do |mode|
+    it "reports replay reach absent from the #{mode} baseline" do
+      Dir.mktmpdir("ripr-verify-reached") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        FileUtils.mkdir_p(File.join(directory, "test"))
+        static = mode == "static"
+        source = static ? "module Sample; ENABLED = true; end\n" : "module Sample; def self.enabled? = true; end\n"
+        File.write(File.join(directory, "lib/sample.rb"), source)
+        variants = Ripr::Core::Analyzer.call(source, "lib/sample.rb", operators: ["boolean_literal"], static: static).fetch(:mutants)
+        mutation = variants.fetch(0)
+        if static
+          File.write(File.join(directory, "boot.rb"), <<~RUBY)
+            if File.exist?("baseline-ran")
+              require_relative "lib/sample"
+              File.write("replay-value", Sample::ENABLED.to_s)
+            end
+          RUBY
+        end
+        test_replay = <<~RUBY unless static
+          if File.exist?("baseline-ran")
+            require_relative "../lib/sample"
+            File.write("replay-value", Sample.enabled?.to_s)
+          end
+        RUBY
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          class SampleTest < Minitest::Test
+            def test_enabled
+              #{test_replay}
+              File.write("baseline-ran", "yes")
+              assert true
+            end
+          end
+        RUBY
+
+        flags = %w[--jobs 1 --operators boolean_literal --reporter agent --timeout-base 5000]
+        flags.push("--static", "--boot", "boot.rb") if static
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, *flags, "--only", mutation.fetch(:id), chdir: directory)
+        expect(status).to be_success, error
+        expect(File.read(File.join(directory, "replay-value"))).to eq("false")
+        expect(JSON.parse(output).fetch("summary")).to include("not_reached" => 0, "killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "covering_tests" => [], "killed_by" => nil)
+        expect(record).not_to have_key("verified")
+        detail = static ? "the mutation ran outside a test" : "SampleTest#test_enabled reached the mutation"
+        expect(error).to include("verification discrepancy #{mutation.fetch(:id)}:", detail)
+      end
+    end
+  end
+
+  it "reports a failed replay before any mutation reach without counting a kill" do
+    Dir.mktmpdir("ripr-verify-failure-without-reach") do |directory|
+      FileUtils.mkdir_p(File.join(directory, "lib"))
+      FileUtils.mkdir_p(File.join(directory, "test"))
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample; def self.adult? = 19 >= 18; end\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~'RUBY')
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_adult
+            File.write("runs", "run\n", mode: "a")
+            flunk "failed before reach" if File.readlines("runs").size > 1
+            assert Sample.adult?
+          end
+        end
+      RUBY
+
+      flags = %w[--full --jobs 1 --operators comparison --reporter agent --verify-not-infected]
+      [[], ["--verify-killed"]].each do |options|
+        File.write(File.join(directory, "runs"), "")
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, *flags, *options, chdir: directory)
+        expect(status).to be_success, error
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "killed_by" => nil)
+        expect(record).not_to have_key("verified")
+        expect(error).to include("verification discrepancy #{record.fetch('id')}:", "SampleTest#test_adult failed before the mutation ran")
+        expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run])
+      end
+    end
+  end
+
+  %w[dynamic static].each do |mode|
+    it "requires #{mode} mutation reach before replaying an apparent kill on original code" do
+      Dir.mktmpdir("ripr-verify-kill-reach") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        FileUtils.mkdir_p(File.join(directory, "test"))
+        static = mode == "static"
+        definition = static ? "ADULT = 18 >= 18" : "def self.adult? = 18 >= 18"
+        read = static ? "Sample::ADULT" : "Sample.adult?"
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          class SampleTest < Minitest::Test
+            def test_adult
+              File.write("runs", "run\\n", mode: "a")
+              flunk "failed before reach" if File.readlines("runs").size == 2
+              require_relative "../lib/sample"
+              assert #{read}
+            end
+          end
+        RUBY
+
+        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-killed --timeout-base 5000]
+        flags << "--static" if static
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, *flags, chdir: directory)
+        expect(status).to be_success, error
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "killed_by" => nil)
+        expect(record).not_to have_key("verified")
+        expect(error).to include("could not verify kill #{record.fetch('id')}:", "SampleTest#test_adult failed before the mutation ran")
+        expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run])
+      end
+    end
+  end
+
   it "keeps verified non-infection and reports a discrepancy when replay kills a mutant" do
     Dir.mktmpdir("ripr-verify-probe") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
@@ -431,8 +699,8 @@ RSpec.describe "verification of probe verdicts" do
         end
       RUBY
 
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter",
-                                             "agent", "--verify-not-infected", chdir: directory)
+      command = [RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter", "agent", "--profile"]
+      output, error, status = Open3.capture3(*command, "--verify-not-infected", chdir: directory)
       expect(status).to be_success, error
       expect(JSON.parse(output).fetch("summary")).to include("not_infected" => 1, "not_reached" => 1, "killed" => 1)
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
@@ -446,99 +714,25 @@ RSpec.describe "verification of probe verdicts" do
       expect(error.lines.grep(/verification discrepancy/).map(&:chomp)).to eq(
         ["ripr: verification discrepancy #{killed.fetch('id')}: expected not_infected, got killed"]
       )
-    end
-  end
-end
 
-RSpec.describe "verification of probe verdicts" do
-  let(:executable) { File.expand_path("../exe/ripr", __dir__) }
+      profile_path = File.join(directory, ".ripr/report/profile.json")
+      profile = JSON.parse(File.read(profile_path)).fetch("mutations")
+      attempts = profile.fetch("attempts").map { |attempt| attempt.values_at("id", "tests_run") }
+      expect(attempts).to contain_exactly([mutations.fetch("Sample.stable?").fetch("id"), 1], [killed.fetch("id"), 1])
 
-  it "preserves a crashed worker's error without replaying it as a killed mutation" do
-    Dir.mktmpdir("ripr-worker-verdict") do |directory|
-      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
-      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
-        module Sample
-          def self.crash?(age) = age >= 18
-          def self.boundary?(age) = age >= 18
-        end
-      RUBY
-      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
-        require "minitest/autorun"
-        require_relative "../lib/sample"
-
-        class SampleTest < Minitest::Test
-          def test_crash
-            File.open("crash-tests", "a") { |file| file.puts "run" }
-            exit! 23 unless Sample.crash?(18)
-            assert true
-          end
-
-          def test_boundary
-            assert Sample.boundary?(18)
-          end
-        end
-      RUBY
-
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
-                                             "--reporter", "agent", "--verify-killed", chdir: directory)
+      File.unlink(File.join(directory, "external-state"))
+      output, error, status = Open3.capture3(*command, "--verify-not-infected", chdir: directory)
       expect(status).to be_success, error
-      expect(JSON.parse(output).fetch("summary")).to include("error" => 1, "killed" => 1)
-      snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
-      results = snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant] }
-      expect(results.fetch("Sample.crash?")).to include(
-        "status" => "error", "killed_by" => nil, "error" => "child exited without a valid result"
-      )
-      expect(results.fetch("Sample.boundary?")).to include(
-        "status" => "killed", "killed_by" => "SampleTest#test_boundary", "error" => nil
-      )
-      expect(File.readlines(File.join(directory, "crash-tests"), chomp: true)).to eq(%w[run run])
-      expect(error).not_to include("could not verify kill")
-    end
-  end
+      report = JSON.parse(output)
+      expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 0)
+      expect(report.fetch("summary")).to include("not_infected" => 2, "not_reached" => 1, "killed" => 0)
+      expect(JSON.parse(File.read(profile_path)).dig("mutations", "attempted")).to eq(2)
 
-  it "keeps verified non-infection and reports a discrepancy when replay kills a mutant" do
-    Dir.mktmpdir("ripr-verify-probe") do |directory|
-      FileUtils.mkdir_p(File.join(directory, "lib"))
-      FileUtils.mkdir_p(File.join(directory, "test"))
-      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
-        module Sample
-          def self.stable?(age) = age >= 18
-          def self.stateful?(age) = age >= 18
-          def self.uncovered?(age) = age >= 18
-        end
-      RUBY
-      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
-        require "minitest/autorun"
-        require_relative "../lib/sample"
-
-        class SampleTest < Minitest::Test
-          def test_stable
-            assert Sample.stable?(19)
-          end
-
-          def test_stateful
-            age = File.exist?("external-state") ? 18 : 19
-            File.write("external-state", "baseline ran")
-            assert Sample.stateful?(age)
-          end
-        end
-      RUBY
-
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter",
-                                             "agent", "--verify-not-infected", chdir: directory)
+      output, error, status = Open3.capture3(*command, "--only", uncovered.fetch("id"), chdir: directory)
       expect(status).to be_success, error
-      expect(JSON.parse(output).fetch("summary")).to include("not_infected" => 1, "not_reached" => 1, "killed" => 1)
-      snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
-      mutations = snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant] }
-      expect(mutations.fetch("Sample.stable?")).to include("status" => "not_infected", "verified" => true)
-      uncovered = mutations.fetch("Sample.uncovered?")
-      expect(uncovered).to include("status" => "not_reached")
-      expect(uncovered).not_to have_key("verified")
-      killed = mutations.fetch("Sample.stateful?")
-      expect(killed).to include("status" => "killed", "verified" => true, "killed_by" => "SampleTest#test_stateful")
-      expect(error.lines.grep(/verification discrepancy/).map(&:chomp)).to eq(
-        ["ripr: verification discrepancy #{killed.fetch('id')}: expected not_infected, got killed"]
-      )
+      expect(JSON.parse(output).fetch("summary")).to include("not_reached" => 1, "error" => 0)
+      profile = JSON.parse(File.read(profile_path)).fetch("mutations")
+      expect(profile).to include("attempted" => 1, "tests_run" => 2)
     end
   end
 end
