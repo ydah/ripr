@@ -118,6 +118,36 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "preserves the last merge if an ignored source changes or becomes a directory" do
+    in_project do |directory|
+      source = File.join(directory, ".ripr/generated.rb")
+      FileUtils.mkdir_p(File.dirname(source))
+      File.write(source, "module Generated; def self.ready?(value) = value >= 18; end\n")
+      selection = %w[--operators comparison lib/sample.rb .ripr/generated.rb]
+      ripr(directory, "shard-plan", "1", *selection)
+      ripr(directory, "--shard", "1/1", *selection)
+
+      merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+      ripr(directory, *merge)
+      outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = outputs.map { |path| File.binread(path) }
+      expect(JSON.parse(previous.first).fetch("files")).to have_key(".ripr/generated.rb")
+
+      File.write(source, "module Generated; def self.ready?(value) = value >= 20; end\n")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source has changed: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+
+      File.unlink(source)
+      Dir.mkdir(source)
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard source must be a regular file: .ripr/generated.rb\n")
+      end
+      expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+    end
+  end
+
   it "accepts a valid empty diff and rejects malformed merge metadata before publishing" do
     in_project do |directory|
       plan_path = File.join(directory, ".ripr/shard-plan.json")
@@ -166,6 +196,10 @@ RSpec.describe "ripr merge" do
       missing_cache.delete("cache")
       reject.call(missing_cache, "invalid shard report context (KeyError)")
 
+      invalid_sources = JSON.parse(empty)
+      invalid_sources.fetch("identity")["sources"] = []
+      reject.call(invalid_sources, "invalid shard plan metadata")
+
       mixed = JSON.parse(produce.call)
       merged = JSON.parse(ripr(directory, *merge))
       expect(merged.dig("run", "framework")).to eq("minitest")
@@ -200,6 +234,35 @@ RSpec.describe "ripr merge" do
       ordinary = ripr(directory, "--full", "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/ordinary")
       expect(merged_body(ordinary)).to eq(merged_body(merged))
       assert_mte_matches(directory, "merged", "ordinary")
+    end
+  end
+
+  it "rejects results after the checkout changes and preserves the last merge" do
+    in_project do |directory|
+      ripr(directory, "shard-plan", "2")
+      parts = (1..2).map do |index|
+        path = ".ripr/part-#{index}"
+        ripr(directory, "--shard", "#{index}/2", "--report-dir", path)
+        File.join(path, "shard.json")
+      end
+      merge = ["merge", *parts, "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/merged"]
+      expect(JSON.parse(ripr(directory, *merge)).dig("summary", "killed")).to be_positive
+      paths = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+      previous = paths.map { |path| File.binread(path) }
+
+      File.write(File.join(directory, ".gitignore"), "\n", mode: "a")
+      ripr(directory, *merge, expected: 1) do |error|
+        expect(error.lines).to include("ripr: shard merge requires a clean Git worktree\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
+
+      _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
+                                        "-c", "maintenance.auto=false", "commit", "-qam", "update ignore file", chdir: directory)
+      expect(status).to be_success, error
+      ripr(directory, *merge, expected: 1) do |merge_error|
+        expect(merge_error.lines).to include("ripr: shard plan does not match the merge checkout\n")
+      end
+      expect(paths.map { |path| File.binread(path) }).to eq(previous)
     end
   end
 
