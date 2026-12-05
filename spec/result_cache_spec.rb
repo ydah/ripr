@@ -174,6 +174,14 @@ RSpec.describe Ripr::Engine::ResultCache do
     expect(cache(environment_hash: "current").result_for(mutant)).to be_nil
   end
 
+  it "recomputes results from snapshots that did not track files loaded during tests" do
+    cache.write([result], baseline, {})
+    expect(cache.result_for(mutant)).to include("reused" => true)
+
+    edit_snapshot { |snapshot| snapshot.delete("test_load_inputs") }
+    expect(cache.result_for(mutant)).to be_nil
+  end
+
   it "keeps valid results from a previous partial run and writes covering test fingerprints" do
     second = result.merge("id" => "second", "full_id" => "#{site}::<", "status" => "not_infected")
     hashes = [mutant, second].to_h { |record| record.values_at("full_id", "method_hash") }

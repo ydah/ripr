@@ -3,6 +3,7 @@
 require_relative "child"
 require_relative "implicit_returns"
 require_relative "method_exits"
+require_relative "result_cache"
 require_relative "../literal_products"
 
 module Ripr
@@ -11,6 +12,7 @@ module Ripr
       Trial = Data.define(:mutant, :targets, :return_sites)
       ProductTrial = Data.define(:mutant, :products)
       private_constant :Trial, :ProductTrial
+      attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
                      sources: {}, priority_test_ids: {})
@@ -27,6 +29,7 @@ module Ripr
         @profile = profile
         @sources = sources
         @priority_test_ids = priority_test_ids
+        @worker_load_inputs = {}
       end
 
       def call(selected, adapter, &progress)
@@ -34,7 +37,7 @@ module Ripr
         @static_run&.prepare if @config[:static] && ready.count { |mutant| mutant["static"] } > 1
         ready.sort_by! { |mutant| estimated_cost(mutant) }
         timeout = method(:deadline)
-        completed = Child.batch(ready, jobs: @config[:jobs], timeout: timeout, on_complete: progress,
+        completed = run_workers(ready, jobs: @config[:jobs], timeout: timeout, on_complete: progress,
                                        on_result: @profile&.method(:record_mutation)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end
@@ -228,7 +231,7 @@ module Ripr
         killed = completed.filter_map do |mutant, result|
           mutant if !result["status"] && !result["success"] && !result["reached_tests"]&.empty?
         end
-        Child.batch(killed, jobs: @config[:jobs], timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
+        run_workers(killed, jobs: @config[:jobs], timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
         end.to_h
       end
@@ -349,13 +352,27 @@ module Ripr
         jobs = @rails ? 1 : @config[:jobs]
         timeout = ->(trial) { deadline(trial.mutant) }
         on_result = ->(trial, outcome, elapsed) { @profile.record_diagnosis(trial.mutant, outcome, elapsed) } if @profile
-        Child.batch(trials, jobs: jobs, timeout: timeout, on_result:) do |trial, slot|
+        run_workers(trials, jobs: jobs, timeout: timeout, on_result:) do |trial, slot|
           if products
             execute_product(trial, slot, adapter, original: original)
           else
             execute(trial.mutant, slot, adapter, original: original, targets: trial.targets, return_sites: trial.return_sites)
           end
         end
+      end
+
+      def run_workers(tasks, **)
+        completed = Child.batch(tasks, **) do |task, slot|
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { yield task, slot }
+          next result if inputs.empty?
+
+          ResultCache.merge_load_inputs!(inputs, result.fetch("worker_load_inputs", {}))
+          result.merge("worker_load_inputs" => inputs)
+        end
+        completed.each do |pair|
+          ResultCache.merge_load_inputs!(@worker_load_inputs, pair.last.fetch("worker_load_inputs", {}))
+        end
+        completed
       end
     end
   end
