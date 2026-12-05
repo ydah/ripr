@@ -133,6 +133,29 @@ RSpec.describe "Engine and runtime self-mutation" do
       .to eq([*ordinary, SelfMutateEngine::RAILS_PRODUCT_SPEC])
   end
 
+  it "runs the Rails reach-map case for input tracking mutations with the Rails bundle" do
+    require_relative "../script/self_mutate_engine"
+
+    description = "selects Rails tests with a matching reach map and falls back when SQLite inputs change"
+    example = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb", description)
+    subjects = {
+      "reach_map.rb" => %w[ReachMap#capture ReachMap#matching_required_inputs? ReachMap#record_template
+                           ReachMap#required_inputs ReachMap#start_template_trace],
+      "reach_selection.rb" => %w[ReachSelection#required_inputs_match? ReachSelection#test_ids]
+    }
+    subjects.each do |file, methods|
+      methods.each do |method|
+        mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: "Ripr::Engine::#{method}" }
+        ordinary = SelfMutateEngine.suite(mutant)
+        expect(ordinary).not_to include(example)
+        expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq([example, *ordinary])
+      end
+    end
+
+    unrelated = { location: { file: "lib/ripr/engine/reach_map.rb" }, subject: "Ripr::Engine::ReachMap#method_ids" }
+    expect(SelfMutateEngine.suite(unrelated, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq(SelfMutateEngine.suite(unrelated))
+  end
+
   it "uses the shard specifications for shard-only mutations in Runner" do
     require_relative "../script/self_mutate_engine"
 
@@ -520,11 +543,12 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(File.join(directory, "spec/rails_integration_spec.rb"), "")
 
       config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
-      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC, SelfMutateEngine::RAILS_PRODUCT_SPEC]
+      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC, SelfMutateEngine::RAILS_PRODUCT_SPEC,
+               SelfMutateEngine::RAILS_REACH_SPEC]
       result = SelfMutateEngine.run_specs(directory, tests, **config)
 
       expect(result).to include("status" => "error")
-      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products")
+      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products", "selects Rails tests")
     end
   end
 end

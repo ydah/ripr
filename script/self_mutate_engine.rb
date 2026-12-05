@@ -49,10 +49,22 @@ module SelfMutateEngine
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   rails_product = "diagnoses zero products using the booted Rails worker database"
   RAILS_PRODUCT_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_product)
+  rails_reach = "selects Rails tests with a matching reach map and falls back when SQLite inputs change"
+  RAILS_REACH_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_reach)
   RAILS_EXAMPLES = {
     RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
-    RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}"
+    RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}",
+    RAILS_REACH_SPEC => "Rails integration #{rails_reach}"
   }.freeze
+  RAILS_REACH_SUBJECTS = %w[
+    Ripr::Engine::ReachMap#capture
+    Ripr::Engine::ReachMap#matching_required_inputs?
+    Ripr::Engine::ReachMap#record_template
+    Ripr::Engine::ReachMap#required_inputs
+    Ripr::Engine::ReachMap#start_template_trace
+    Ripr::Engine::ReachSelection#required_inputs_match?
+    Ripr::Engine::ReachSelection#test_ids
+  ].freeze
   SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                              "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
@@ -243,6 +255,8 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return [RAILS_REACH_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && RAILS_REACH_SUBJECTS.include?(subject)
+
     return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
     return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
 
