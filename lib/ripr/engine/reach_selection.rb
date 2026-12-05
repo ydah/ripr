@@ -23,7 +23,7 @@ module Ripr
         unless @artifact.is_a?(Hash) && [3, ReachMap::VERSION].include?(@artifact["version"])
           raise Unusable, "artifact version is unsupported"
         end
-        raise Unusable, "boot or test loading made an opaque observation" unless @artifact["opaque_load"] == false
+        raise Unusable, "the recorded baseline made an opaque observation" unless @artifact["opaque_load"] == false
 
         @git = Git.new
         @base = @git.merge_base(config[:since])
@@ -60,7 +60,7 @@ module Ripr
       end
 
       def required_inputs_match?
-        @capture.required_inputs <= @required_inputs
+        !@capture.untracked_external_feature? && @capture.required_inputs <= @required_inputs
       end
 
       def load_files(paths, framework, allowed:)
