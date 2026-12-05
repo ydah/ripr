@@ -25,8 +25,8 @@ RSpec.describe "ripr merge" do
     end
   end
 
-  def ripr(directory, *arguments, expected: 0, environment: {})
-    output, error, status = Open3.capture3(environment, RbConfig.ruby, File.join(root, "exe/ripr"),
+  def ripr(directory, *arguments, expected: 0, environment: {}, executable: File.join(root, "exe/ripr"))
+    output, error, status = Open3.capture3(environment, RbConfig.ruby, executable,
                                            *arguments, "--jobs", "1", "--no-samples", chdir: directory)
     expect(status.exitstatus).to eq(expected), error
     yield error if block_given?
@@ -186,6 +186,30 @@ RSpec.describe "ripr merge" do
     report
   end
 
+  it "keeps the last merge when a different Ripr implementation reports the same version" do
+    in_project do |directory|
+      options = %w[--operators comparison]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      merge = %w[merge .ripr/report/shard.json --reporter json --report-dir .ripr/merged]
+      outputs = %w[.ripr/merged/mutation.json .ripr/snapshot.json].map { |path| File.join(directory, path) }
+
+      Dir.mktmpdir("ripr-other-implementation") do |other|
+        %w[lib exe].each { |path| FileUtils.cp_r(File.join(root, path), other) }
+        executable = File.join(other, "exe/ripr")
+        ripr(directory, *merge, executable:)
+        previous = outputs.map { |path| File.binread(path) }
+
+        version = File.join(other, "lib/ripr/version.rb")
+        File.write(version, File.read(version).sub("VERSION =", "VERSION ||="))
+        ripr(directory, *merge, executable:, expected: 1) do |error|
+          expect(error).to include("shard plan does not match the merge implementation")
+        end
+        expect(outputs.map { |path| File.binread(path) }).to eq(previous)
+      end
+    end
+  end
+
   it "rejects a changed ignored test fixture before publishing a merged result" do
     test = <<~RUBY
       require "minitest/autorun"
@@ -292,6 +316,9 @@ RSpec.describe "ripr merge" do
       missing_cache = JSON.parse(empty)
       missing_cache.delete("cache")
       reject.call(missing_cache, "invalid shard report context (KeyError)")
+      missing_implementation = JSON.parse(empty)
+      missing_implementation.fetch("identity").delete("implementation")
+      reject.call(missing_implementation, "invalid shard report context (KeyError)")
 
       invalid_sources = JSON.parse(empty)
       invalid_sources.fetch("identity")["sources"] = []

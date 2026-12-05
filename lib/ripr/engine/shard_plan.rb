@@ -78,6 +78,12 @@ module Ripr
         [RUBY_DESCRIPTION, RUBY_PLATFORM, Prism::VERSION, Ripr::VERSION, Snapshot.environment_hash]
       end
 
+      def self.implementation_hash
+        root = File.expand_path("../..", __dir__)
+        content = Dir.glob("**/*.rb", base: root).sort.to_h { |path| [path, Digest::SHA256.file(File.join(root, path)).hexdigest] }
+        Digest::SHA256.hexdigest(JSON.generate(content))
+      end
+
       def self.feature_inputs(features)
         features.select { |path| path.start_with?("/") && File.file?(path) }.sort.uniq.to_h do |path|
           [path, Digest::SHA256.file(path).hexdigest]
@@ -237,7 +243,7 @@ module Ripr
         { "head" => @git.clean_head(operation: "shard plan"), "project_prefix" => @git.project_prefix, "cwd" => Dir.pwd,
           "since_base" => since_base,
           "runtime" => self.class.runtime_identity,
-          "implementation" => implementation_hash,
+          "implementation" => self.class.implementation_hash,
           "preloaded_features" => digest(self.class.feature_inputs($LOADED_FEATURES)),
           "settings" => settings, "sources" => sources.transform_values { |source| Digest::SHA256.hexdigest(source) },
           "probe_table" => Digest::SHA256.hexdigest(JSON.generate(probe_table.sort.to_h)),
@@ -257,12 +263,6 @@ module Ripr
 
       def since_base
         @git.merge_base(@since) if @since
-      end
-
-      def implementation_hash
-        root = File.expand_path("../..", __dir__)
-        content = Dir.glob("**/*.rb", base: root).sort.to_h { |path| [path, Digest::SHA256.file(File.join(root, path)).hexdigest] }
-        digest(content)
       end
 
       def digest(data)
