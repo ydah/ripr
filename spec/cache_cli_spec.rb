@@ -77,6 +77,33 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  %w[threshold.txt load-path-cache].each do |name|
+    it "invalidates the boot cache when an application streams a changed #{name} without Bootsnap" do
+      with_project do |directory|
+        threshold = File.join(directory, name)
+        File.write(threshold, "18\n")
+        prelude = File.join(directory, "open_threshold.rb")
+        File.write(prelude, <<~RUBY)
+          Gem.loaded_specs.delete("bootsnap")
+          BOOT_THRESHOLD = File.open(#{threshold.dump}, "rb")
+        RUBY
+        File.write(File.join(directory, "setup.rb"), "THRESHOLD = Integer(BOOT_THRESHOLD.readpartial(16))\nBOOT_THRESHOLD.close\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+        env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{prelude}"].compact.join(" ") }
+
+        command(directory, *options, env:)
+        command(directory, *options, env:)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(threshold, "21\n")
+        _, error = command(directory, *options, env:, expected: 4)
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
   it "reuses results with a warm Bootsnap cache until an application boot input changes" do
     with_project do |directory|
       cache = File.join(directory, "cache")
@@ -114,6 +141,43 @@ RSpec.describe "incremental ripr commands" do
       File.write(threshold, "19\n")
       _, error = command(directory, *options, env: env, expected: 4)
       expect(error).to include("baseline failed")
+    end
+  end
+
+  %w[rand srand].each do |operation|
+    it "reruns the baseline when boot calls Kernel.#{operation}" do
+      with_project do |directory|
+        File.write(File.join(directory, "setup.rb"), "Kernel.#{operation}(1)\n")
+        options = %w[--boot setup.rb --jobs 1]
+        command(directory, *options)
+
+        report, = command(directory, *options)
+        expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
+  it "checks the baseline again when a symlinked boot helper observes a changed path" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-boot-link") do |external|
+        marker = File.join(external, "marker")
+        helper = File.join(directory, "helper.rb")
+        File.write(helper, "THRESHOLD = File.exist?(#{marker.dump}) ? 30 : 18\n")
+        link = File.join(external, "linked-helper.rb")
+        File.symlink(helper, link)
+        File.write(File.join(directory, "setup.rb"), "require #{link.dump}\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= THRESHOLD"))
+        options = %w[--boot setup.rb --jobs 1]
+
+        command(directory, *options)
+        command(directory, *options)
+        expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(marker, "present")
+        _, error = command(directory, *options, expected: 4)
+        expect(error).to include("baseline failed")
+      end
     end
   end
 
@@ -203,6 +267,83 @@ RSpec.describe "incremental ripr commands" do
       expect(status.exitstatus).to eq(1), error
       expect(error).to include("lib/sample.rb", "loaded before ripr")
       expect(output).to be_empty
+    end
+  end
+
+  { "plain execution" => [], "custom boot" => %w[--boot setup.rb] }.to_a.product(%w[external linked]).each do |(mode, options), origin|
+    it "rechecks preloaded #{origin} Ruby helpers during #{mode}" do
+      with_project do |directory|
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= ADULT_AGE"))
+        File.write(File.join(directory, "setup.rb"), "nil\n")
+
+        Dir.mktmpdir("ripr-preloaded-helper") do |external|
+          preload = File.join(external, "age.rb")
+          helper = origin == "linked" ? File.join(directory, "support/age.rb") : preload
+          FileUtils.mkdir_p(File.dirname(helper))
+          File.write(helper, "ADULT_AGE = 18\n")
+          File.symlink(helper, preload) if origin == "linked"
+          env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{preload}"].compact.join(" ") }
+
+          cold, = command(directory, *options, env:)
+          expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+          warm, = command(directory, *options, env:)
+          expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+          File.write(helper, "ADULT_AGE = 20\n")
+          updated, = command(directory, *options, env:)
+          full, = command(directory, *options, "--full", env:)
+          expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+          expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+          expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        end
+      end
+    end
+  end
+
+  it "rechecks a preloaded editable path gem when its Ruby file changes" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-editable-dependency") do |external|
+        dependency = File.join(external, "age")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", "age >= ADULT_AGE"))
+        helper = File.join(dependency, "lib", "editable_age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 18\n")
+        File.write(File.join(dependency, "editable_age.gemspec"), <<~RUBY)
+          Gem::Specification.new do |spec|
+            spec.name = "editable_age"
+            spec.version = "1.0.0"
+            spec.summary = "Age fixture"
+            spec.authors = ["Ripr"]
+            spec.files = ["lib/editable_age.rb"]
+          end
+        RUBY
+        gemfile = File.join(external, "Gemfile")
+        ripr = File.expand_path("..", __dir__)
+        File.write(gemfile, <<~RUBY)
+          source "https://rubygems.org"
+          gem "ripr", path: #{ripr.dump}
+          gem "editable_age", path: #{dependency.dump}
+          gem "minitest", ">= 5", "< 7"
+        RUBY
+        path = Bundler.settings[:path]
+        env = { "BUNDLE_GEMFILE" => gemfile, "RUBYOPT" => "-rbundler/setup -reditable_age",
+                "BUNDLE_PATH" => (File.expand_path(path, Bundler.root) if path) }
+
+        Bundler.with_unbundled_env do
+          _, error, status = Open3.capture3(env.except("RUBYOPT"), RbConfig.ruby, "-S", "bundle", "lock", "--local", chdir: external)
+          expect(status).to be_success, error
+          command(directory, "--jobs", "1", env:)
+          warm, = command(directory, "--jobs", "1", env:)
+          expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+          File.write(helper, "ADULT_AGE = 20\n")
+          updated, = command(directory, "--jobs", "1", env:)
+          expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+          expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        end
+      end
     end
   end
 
@@ -481,6 +622,310 @@ RSpec.describe "incremental ripr commands" do
       expect(data.fetch("metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 1, "reused" => 0)
       expect(data.fetch("mutants").values.first.fetch("status")).to eq("killed")
       expect(data.fetch("baseline").fetch("tests").length).to eq(3)
+    end
+  end
+
+  { "at test loading" => false, "during tests" => true }.each do |phase, lazy|
+    it "rebuilds the baseline and verdict after a project helper required #{phase} changes" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, "support"))
+        helper = File.join(directory, "support/age.rb")
+        File.write(helper, "ADULT_AGE = 20\n")
+        test = File.join(directory, "test/sample_test.rb")
+        require_helper = "require_relative '../support/age'"
+        source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+        source = if lazy
+                   source.sub("def test_adult\n", "def test_adult\n    #{require_helper}\n")
+                 else
+                   "#{require_helper}\n#{source}"
+                 end
+        File.write(test, source)
+
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        extra_test = File.join(directory, "test/other_test.rb")
+        File.write(extra_test, "class OtherTest < Minitest::Test\n  def test_other = assert(true)\nend\n")
+        partial, = command(directory)
+        expect(partial.dig("run", "metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 1)
+
+        File.write(helper, "ADULT_AGE = 18\n")
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 3, "reused" => 0)
+        clean, = command(directory, "--full")
+        expect(updated.fetch("summary")).to eq(clean.fetch("summary"))
+      end
+    end
+
+    it "rebuilds a warm cache when a symlink required #{phase} changes its relative dependencies" do
+      with_project do |directory|
+        support = File.join(directory, "support")
+        { "original" => 20, "updated" => 18 }.each do |name, age|
+          folder = File.join(support, name)
+          FileUtils.mkdir_p(folder)
+          if lazy
+            File.write(File.join(folder, "age.rb"), "require_relative 'setting'\n")
+            File.write(File.join(folder, "setting.rb"), "ADULT_AGE = #{age}\n")
+          else
+            File.write(File.join(folder, "age.rb"), "ADULT_AGE = Integer(File.read(File.join(__dir__, 'setting.txt')))\n")
+            File.write(File.join(folder, "setting.txt"), age.to_s)
+          end
+        end
+        link = File.join(support, "age.rb")
+        File.symlink("original/age.rb", link)
+        test = File.join(directory, "test/sample_test.rb")
+        require_helper = "require_relative '../support/age'"
+        source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+        source = lazy ? source.sub("def test_adult\n", "def test_adult\n    #{require_helper}\n") : "#{require_helper}\n#{source}"
+        File.write(test, source)
+
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        FileUtils.ln_sf("updated/age.rb", link)
+        updated, = command(directory)
+        full, = command(directory, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
+  { "during test loading" => false, "during baseline tests" => true }.each do |phase, lazy|
+    it "rebuilds the baseline when a required helper is rewritten #{phase}" do
+      with_project do |directory|
+        helper = File.join(directory, "support/age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 18\n")
+        update = <<~RUBY
+          require_relative "../support/age"
+          File.write(#{helper.dump}, "ADULT_AGE = 18\\n") if ADULT_AGE == 20
+        RUBY
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          #{update unless lazy}
+
+          class SampleTest < Minitest::Test
+            def test_adult
+              #{update if lazy}
+              assert Sample.adult?(ADULT_AGE)
+            end
+          end
+        RUBY
+
+        initial, = command(directory)
+        expect(initial.fetch("summary")).to include("killed" => 1)
+        File.write(helper, "ADULT_AGE = 20\n")
+        rewritten, = command(directory)
+        expect(rewritten.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        expect(rewritten.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        full, = command(directory, "--full")
+        expect(warm.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
+  it "rebuilds the baseline when a helper loaded during test setup changes" do
+    with_project do |directory|
+      helper = File.join(directory, "support/age.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "ADULT_AGE = 20\n")
+      test = File.join(directory, "test/sample_test.rb")
+      source = File.read(test).sub("adult?(20)", "adult?(ADULT_AGE)")
+
+      Dir.mktmpdir("ripr-cache-alias") do |temporary|
+        checkout = File.join(temporary, "checkout")
+        File.symlink(directory, checkout)
+        File.write(test, "load #{File.join(checkout, 'support/age.rb').dump}\n#{source}")
+
+        first, = command(directory)
+        expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+        File.write(helper, "ADULT_AGE = 18\n")
+        updated, = command(directory)
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        full, = command(directory, "--full")
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
+  { "rewrites" => nil, "rewrites and loads" => 'require_relative "../support/age"' }.each do |action, load_helper|
+    it "reruns the full baseline if an added test #{action} a helper used by a retained test" do
+      with_project do |directory|
+        helper = File.join(directory, "support/age.rb")
+        FileUtils.mkdir_p(File.dirname(helper))
+        File.write(helper, "ADULT_AGE = 20\n")
+        test = File.join(directory, "test/sample_test.rb")
+        source = File.read(test).sub("def test_adult\n", "def test_adult\n    require_relative '../support/age'\n")
+        File.write(test, source.sub("adult?(20)", "adult?(ADULT_AGE)"))
+        first, = command(directory)
+        expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        File.write(File.join(directory, "test/extra_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+
+          class ExtraTest < Minitest::Test
+            def test_prepare_age
+              File.write(#{helper.dump}, "ADULT_AGE = 18\\n")
+              #{load_helper}
+              assert_equal "ADULT_AGE = 18\\n", File.read(#{helper.dump})
+            end
+          end
+        RUBY
+
+        updated, = command(directory)
+        expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.dig("run", "metrics")).to include("baseline_reused" => false, "baseline_tests_run" => 4, "reused" => 0)
+        warm, = command(directory)
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+        full, = command(directory, "--full")
+        expect(warm.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+  end
+
+  %w[dynamic static].product(%w[project external]).each do |mode, location|
+    context "with #{location} Ruby helpers" do
+      it "reruns a mutation after a Ruby helper loaded only by a #{mode} mutation worker changes" do
+        with_project do |directory|
+          Dir.mktmpdir("ripr-worker-input") do |external|
+            options = []
+            if mode == "static"
+              File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+                module Sample
+                  SUPPORTED = true
+                  def self.adult?(_age) = SUPPORTED
+                end
+              RUBY
+              options = %w[--static --operators boolean_literal]
+            end
+            helper = File.join(location == "project" ? directory : external, "support/fallback.rb")
+            load_helper = location == "project" ? 'require_relative "../support/fallback"' : "require #{helper.dump}"
+            FileUtils.mkdir_p(File.dirname(helper))
+            File.write(helper, "REJECT_FALLBACK = true\n")
+            File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+              require "minitest/autorun"
+              require_relative "../lib/sample"
+
+              class SampleTest < Minitest::Test
+                def test_adult
+                  return if Sample.adult?(18)
+
+                  #{load_helper}
+                  refute REJECT_FALLBACK
+                end
+              end
+            RUBY
+
+            first, = command(directory, *options)
+            expect(first.fetch("summary")).to include("killed" => 1)
+            warm, = command(directory, *options)
+            expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+            File.write(helper, "REJECT_FALLBACK = false\n")
+            updated, = command(directory, *options)
+            expect(updated.fetch("summary")).to include("killed" => 0, "survived" => 1)
+            expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
+            still_warm, = command(directory, *options)
+            expect(still_warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+            full, = command(directory, *options, "--full")
+            expect(still_warm.fetch("summary")).to eq(full.fetch("summary"))
+          end
+        end
+      end
+    end
+  end
+
+  it "invalidates graph reuse when a fresh baseline rewrites a worker dependency" do
+    with_project do |directory|
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+          def self.refresh? = false
+        end
+      RUBY
+      helper = File.join(directory, "support/fallback.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "REJECT_FALLBACK = true\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_adult
+            return if Sample.adult?(18)
+
+            require_relative "../support/fallback"
+            refute REJECT_FALLBACK
+          end
+
+          def test_refresh
+            File.write(#{helper.dump}, "REJECT_FALLBACK = false\\n") if Sample.refresh?
+            assert File.file?(#{helper.dump})
+          end
+        end
+      RUBY
+      options = %w[--call-graph-reuse]
+      first, = command(directory, *options)
+      expect(first.fetch("summary")).to include("killed" => 1)
+
+      File.write(source, File.read(source).sub("refresh? = false", "refresh? = true"))
+      updated, = command(directory, *options)
+      full, = command(directory, *options, "--full")
+      expect(full.fetch("summary")).to include("killed" => 0, "survived" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
+  it "retries a timed-out mutation when its Ruby helper changes" do
+    with_project do |directory|
+      helper = File.join(directory, "support/fallback.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "DELAY_FALLBACK = true\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_adult
+            return if Sample.adult?(18)
+
+            require_relative "../support/fallback"
+            sleep 10 if DELAY_FALLBACK
+            assert true
+          end
+        end
+      RUBY
+      options = %w[--timeout-base 500 --jobs 1]
+      interrupted, = command(directory, *options)
+      expect(interrupted.fetch("summary")).to include("timeout" => 1)
+
+      File.write(helper, "DELAY_FALLBACK = false\n")
+      updated, = command(directory, *options)
+      full, = command(directory, *options, "--full")
+      expect(full.fetch("summary")).to include("timeout" => 0, "survived" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 0)
     end
   end
 

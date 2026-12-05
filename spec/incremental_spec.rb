@@ -163,6 +163,24 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
+  it "keeps loaded-file fingerprints valid after relocating a project" do
+    Dir.mktmpdir("ripr-feature-fingerprint") do |directory|
+      fingerprints = %w[original relocated].map do |checkout|
+        root = File.join(directory, checkout)
+        FileUtils.mkdir_p(File.join(root, "support"))
+        File.write(File.join(root, "support/helper.rb"), "require_relative 'setting'\n")
+        path = File.join(root, "helper.rb")
+        File.symlink("support/helper.rb", path)
+        Ripr::Snapshot.feature_fingerprint(path, root:)
+      end
+      expect(fingerprints.uniq.size).to eq(1)
+
+      aliased = File.join(directory, "checkout-link")
+      File.symlink(File.join(directory, "relocated"), aliased)
+      expect(Ripr::Snapshot.feature_fingerprint(File.join(aliased, "helper.rb"), root: aliased)).to eq(fingerprints.first)
+    end
+  end
+
   it "reuses only matching identities, methods, environments, and test hashes" do
     record = mutant.merge("env_hash" => "environment", "status" => "killed", "tests" => { "test/a_test.rb" => "test-one" })
     options = { env_hash: "environment", test_hashes: { "test/a_test.rb" => "test-one" } }
@@ -173,7 +191,7 @@ RSpec.describe "incremental mutation results" do
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, test_hashes: {})).to be(false)
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, test_hashes: { "test/a_test.rb" => "changed" })).to be(false)
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options, newly_reached: [mutant.fetch("id")])).to be(false)
-    %w[accepted invalid error static].each do |status|
+    %w[accepted invalid error static timeout].each do |status|
       expect(Ripr::Core::ReusePlanner.reusable?(record.merge("status" => status), mutant, **options)).to be(false)
     end
     expect(Ripr::Core::ReusePlanner.reusable?(nil, mutant, **options)).to be(false)

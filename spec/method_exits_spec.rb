@@ -201,6 +201,25 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(observations).to be_frozen
   end
 
+  it "attributes alias calls to the original Ruby body and omits native evidence" do
+    instance = Class.new do
+      def compute(value) = value
+      alias_method :compute_copy, :compute
+    end.new
+    targets = { "original" => instance.method(:compute), "alias" => instance.method(:compute_copy),
+                "native" => instance.method(:object_id) }
+
+    _, observations = described_class.observe(targets) do
+      as_test("example") do
+        instance.compute(1)
+        instance.compute_copy(2)
+        instance.object_id
+      end
+    end
+
+    expect(observations).to eq("original" => { "example" => [returned(1), returned(2)] }, "alias" => nil, "native" => nil)
+  end
+
   it "records ordered exits from the selected body and keeps test identities separate" do
     instance = subject_class.new
     targets = { "Sample#compute" => subject_class.instance_method(:compute) }
@@ -236,6 +255,24 @@ RSpec.describe Ripr::Engine::MethodExits do
 
     expected = { "assertion" => [%w[raise ArgumentError]] }
     expect(observations).to eq("Sample#delegate" => expected, "Sample#fail_with" => expected)
+  end
+
+  it "leaves an unwind from a user-defined exception ambiguous" do
+    instance = subject_class.new
+    exception_type = Class.new(StandardError)
+    stub_const("UnexpectedSampleFailure", exception_type)
+    targets = { "Sample#fail_with" => instance.method(:fail_with) }
+
+    _, observations = described_class.observe(targets) do
+      as_test("example") do
+        instance.fail_with(exception_type.new)
+      rescue UnexpectedSampleFailure
+        :handled
+      end
+    end
+
+    expect(observations).to eq("Sample#fail_with" => { "example" => [["ambiguous_exit"]] })
+    expect(described_class.stable(observations, observations)).to be_empty
   end
 
   it "discards observed exits when their method is removed during the run" do
@@ -388,6 +425,55 @@ RSpec.describe Ripr::Engine::MethodExits do
     result = described_class.compare(original, mutant, ["test"])
     expect(result.fetch("status")).to eq("not_revealed")
     expect(result.fetch("propagation")).to include("call" => 2, "original" => ["not_called"], "mutant" => returned(1))
+
+    result = described_class.compare(mutant, original, ["test"])
+    expect(result.fetch("status")).to eq("not_revealed")
+    expect(result.fetch("propagation")).to include("call" => 2, "original" => returned(1), "mutant" => ["not_called"])
+  end
+
+  it "reports an extra call whose return value could not be compared" do
+    instance = subject_class.new
+    targets = { "Sample#compute" => instance.method(:compute) }
+    _, before = described_class.observe(targets) { as_test("example") { instance.compute(false) } }
+    _, after = described_class.observe(targets) do
+      as_test("example") do
+        instance.compute(false)
+        instance.compute(Object.new)
+      end
+    end
+
+    result = described_class.compare(before.fetch("Sample#compute"), after.fetch("Sample#compute"), ["example"])
+    expect(result).to eq("status" => "not_revealed", "propagation" => {
+                           "test_id" => "example", "call" => 2, "original" => ["not_called"], "mutant" => ["unknown"]
+                         })
+  end
+
+  it "compares completed calls on either side of a short, truncated trace" do
+    instance = subject_class.new
+    targets = { "Sample#compute" => instance.method(:compute) }
+    capture = lambda do |prior_calls, value|
+      _, observations = described_class.observe(targets) do
+        prior_calls.times { |index| as_test("earlier #{index / 32}") { instance.compute(false) } }
+        as_test("example") do
+          instance.compute(value)
+          instance.compute(true)
+        end
+      end
+      observations.fetch("Sample#compute")
+    end
+    truncated = capture.call(255, false)
+    complete = capture.call(0, false)
+    changed = capture.call(0, true)
+    expect(truncated.fetch("example")).to eq([returned(false), ["truncated"]])
+
+    expect(described_class.compare(truncated, complete, ["example"])).to be_nil
+    expect(described_class.compare(complete, truncated, ["example"])).to be_nil
+    expect(described_class.compare(truncated, changed, ["example"]).fetch("propagation")).to include(
+      "call" => 1, "original" => returned(false), "mutant" => returned(true)
+    )
+    expect(described_class.compare(changed, truncated, ["example"]).fetch("propagation")).to include(
+      "call" => 1, "original" => returned(true), "mutant" => returned(false)
+    )
   end
 
   it "uses a repeatable known exit even when other calls are unknown" do
@@ -448,6 +534,23 @@ RSpec.describe Ripr::Engine::MethodExits do
     expect(described_class.compare(stable, original.fetch("Sample#compute"), ["large"])).to be_nil
     expect(described_class.compare(stable, shorter, ["large"])).to be_nil
     expect(described_class.compare(shorter, stable, ["large"])).to be_nil
+  end
+
+  it "preserves the enclosing method's exit when a callee reaches the per-test limit" do
+    instance = Class.new do
+      def outer
+        33.times { inner }
+        :complete
+      end
+
+      def inner = 7
+    end.new
+    targets = { "outer" => instance.method(:outer), "inner" => instance.method(:inner) }
+
+    _, observations = described_class.observe(targets) { as_test("example") { instance.outer } }
+
+    expect(observations.fetch("outer")).to eq("example" => [returned(:complete)])
+    expect(observations.fetch("inner")).to eq("example" => Array.new(32, returned(7)) + [["truncated"]])
   end
 
   it "keeps complete tests when calls across tests exceed the per-subject limit" do
