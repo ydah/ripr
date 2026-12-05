@@ -71,7 +71,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 7, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 8, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -410,6 +410,7 @@ module Ripr
         name = event.method_id
         owner = event.defined_class
         return true if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
+        return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && R.current_test
         return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
         return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
 
