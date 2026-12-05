@@ -5,6 +5,7 @@ require "fileutils"
 require "tmpdir"
 require "prism"
 require "ripr/config"
+require "ripr/core/call_graph"
 require "ripr/engine/result_cache"
 
 RSpec.describe Ripr::Engine::ResultCache do
@@ -17,6 +18,7 @@ RSpec.describe Ripr::Engine::ResultCache do
     mutant.merge("status" => "killed", "killed_by" => test.fetch("id"), "covering_tests" => [test], "observed" => [[18, 18]])
   end
   let(:baseline) { { "tests" => { test.fetch("id") => test } } }
+  let(:sources) { { "sample.rb" => "def adult?(age); age >= 18; end" } }
 
   around do |example|
     Dir.mktmpdir("ripr-result-cache") do |directory|
@@ -28,11 +30,12 @@ RSpec.describe Ripr::Engine::ResultCache do
   end
 
   def cache(overrides = {}, method_hashes: { mutant.fetch("full_id") => mutant.fetch("method_hash") },
-            framework: "minitest", environment_hash: nil)
+            framework: "minitest", environment_hash: nil, graph: nil, source_inputs: sources)
     config = Ripr::Config.load(overrides)
-    described_class.new(config, sources: { "sample.rb" => "def adult?(age); age >= 18; end" },
+    described_class.new(config, sources: source_inputs,
                                 test_files: [test.fetch("file")], framework: framework, method_hashes: method_hashes,
-                                test_ids: [test.fetch("id")], probe_sites: [site], environment_hash: environment_hash)
+                                test_ids: [test.fetch("id")], probe_sites: [site], environment_hash: environment_hash,
+                                graph: graph, load_dependencies: [])
   end
 
   def edit_snapshot
@@ -104,6 +107,58 @@ RSpec.describe Ripr::Engine::ResultCache do
     expect(repeated.result_for(mutant)).to be_nil
     repeated.write([result], baseline, { "baseline_tests_run" => 2 })
     expect(Ripr::Snapshot.new.read).to eq(prior)
+  end
+
+  describe "reuse after an unrelated method changes" do
+    let(:sources) { super().merge("independent.rb" => "def independent; 1; end") }
+    let(:edited_sources) { sources.merge("independent.rb" => "def independent; 2; end") }
+    let(:probe) do
+      { "reach" => { site => [test.fetch("id")] }, "infect" => { mutant.fetch("id") => [test.fetch("id")] },
+        "samples" => { site => [[18, 18]] }, "load_reached" => [] }
+    end
+    let(:original_graph) { Ripr::Core::CallGraph.new(sources) }
+    let(:edited_graph) { Ripr::Core::CallGraph.new(edited_sources) }
+    let(:survivor) do
+      dependencies = original_graph.methods_at("sample.rb", 1, :adult?)
+      result.merge("status" => "not_detected", "killed_by" => nil, "dependency_hashes" => original_graph.signature(dependencies))
+    end
+
+    def edited_cache
+      cache(graph: edited_graph, source_inputs: edited_sources)
+    end
+
+    it "reuses an executed survivor when its trial dependencies and observations match" do
+      original = cache(graph: original_graph)
+      original.write([survivor], baseline.merge("probe" => probe), {})
+      edited = edited_cache
+
+      expect(edited.env_hash).not_to eq(original.env_hash)
+      expect(edited.result_for(mutant, probe: probe)).to include("status" => "not_detected", "reused" => true)
+      different_samples = probe.merge("samples" => { site => [[19, 18]] })
+      expect(edited.result_for(mutant, probe: different_samples)).to be_nil
+    end
+
+    it "requires the original verdict and both mutation fingerprints to match the reuse rules" do
+      original = cache(graph: original_graph)
+      [
+        { "status" => "not_infected" },
+        { "full_id" => "#{site}::<" },
+        { "method_hash" => "outdated-method" }
+      ].each do |change|
+        original.write([survivor], baseline.merge("probe" => probe), {})
+        edit_snapshot { |data| data.fetch("mutants").fetch(mutant.fetch("full_id")).merge!(change) }
+
+        expect(edited_cache.result_for(mutant, probe: probe)).to be_nil, "unexpected cache hit after changing #{change.keys.first}"
+      end
+    end
+
+    it "reruns a mutation reached while loading even when the observations would match" do
+      load_probe = probe.merge("load_reached" => [site])
+      cache(graph: original_graph).write([survivor], baseline.merge("probe" => load_probe), {})
+
+      expect(cache(graph: original_graph).result_for(mutant, probe: load_probe)).to include("reused" => true)
+      expect(edited_cache.result_for(mutant, probe: load_probe)).to be_nil
+    end
   end
 
   it "rejects merged results after a loaded input changes" do
