@@ -155,7 +155,7 @@ module Ripr
           resolved = File.realpath(path)
           next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
 
-          return unless File.file?(resolved)
+          return nil unless File.file?(resolved)
 
           [digest(path), Snapshot.feature_fingerprint(path, root: @root, resolved:)]
         end.sort.to_h
