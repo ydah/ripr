@@ -148,8 +148,13 @@ module Ripr
       def probe_verification_error(mutant, outcome)
         return unless mutant["verification_status"] == "not_infected"
 
-        test_id = mutant.fetch("test_ids").find { |id| outcome.dig("outcomes", id) != "passed" }
-        "verification discrepancy #{mutant.fetch('id')}: #{test_id} did not pass during non-infection replay" if test_id
+        tests = mutant.fetch("test_ids")
+        if (test_id = tests.find { |id| outcome.dig("outcomes", id) != "passed" })
+          detail = "#{test_id} did not pass"
+        elsif (test_id = (tests - outcome.fetch("reached_tests", [])).first)
+          detail = "#{test_id} did not reach the mutation"
+        end
+        "verification discrepancy #{mutant.fetch('id')}: #{detail} during non-infection replay" if detail
       end
 
       def kill_verification_error(mutant, original, failure)
@@ -168,7 +173,8 @@ module Ripr
 
       def execute(mutant, slot, adapter, original: false, targets: nil, return_sites: [])
         tests = mutant.fetch("test_ids")
-        record_outcomes = original || mutant["verification_status"] == "not_infected"
+        verify_reach = !original && mutant["verification_status"] == "not_infected"
+        record_outcomes = original || verify_reach
         run = lambda do
           if mutant["static"]
             @static_run.call(original ? nil : mutant.fetch("full_id"), tests, record_outcomes:)
@@ -188,6 +194,13 @@ module Ripr
             else
               adapter.run(tests, fail_fast: true, record_outcomes:)
             end
+          end
+        end
+        if verify_reach && !mutant["static"]
+          replay = run
+          run = lambda do
+            result, reached = R.with_active_reach(&replay)
+            result.merge("reached_tests" => reached)
           end
         end
         @rails ? @rails.with_worker(slot, fresh_boot: mutant["static"] == true, &run) : run.call

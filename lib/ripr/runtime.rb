@@ -443,6 +443,7 @@ module Ripr
       def reset
         @active_site = nil
         @active_variant = 0
+        @active_reach = nil
         @probe = nil
         @return_observer = nil
         self.current_test = nil
@@ -459,6 +460,14 @@ module Ripr
       def activate(site, variant)
         @active_site = site
         @active_variant = variant
+      end
+
+      def with_active_reach
+        previous = @active_reach
+        reached = @active_reach = {}
+        [yield, reached.keys]
+      ensure
+        @active_reach = previous
       end
 
       def with_return_observer(observer)
@@ -480,8 +489,11 @@ module Ripr
           end
           probe.observe_bin(site, left, right, original, pure, array_copy) { |variant| yield(left, right, variant) }
           original
+        elsif site == @active_site
+          @active_reach[current_test] = true if @active_reach
+          yield(left, right, @active_variant)
         else
-          yield(left, right, site == @active_site ? @active_variant : 0)
+          yield(left, right, 0)
         end
       end
 
@@ -497,7 +509,12 @@ module Ripr
 
       def ret(site, value)
         @probe&.observe_ret(site, value)
-        result = site == @active_site ? nil : value
+        result = if site == @active_site
+                   @active_reach[current_test] = true if @active_reach
+                   nil
+                 else
+                   value
+                 end
         @return_observer&.call(site, result)
         result
       end

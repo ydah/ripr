@@ -459,20 +459,31 @@ RSpec.describe "verification of probe verdicts" do
 
   [
     %w[minitest dynamic skipped],
+    %w[minitest dynamic unreached],
     %w[rspec graph skipped],
+    %w[rspec graph unreached],
     %w[minitest static skipped],
+    %w[minitest static unreached],
     %w[minitest static passed],
+    %w[minitest return unreached],
+    %w[minitest return passed],
     %w[minitest dynamic crashed]
   ].each do |framework, mode, outcome|
-    it "records a #{outcome} #{framework} test during #{mode} non-infection verification" do
+    it "checks #{framework} #{mode} non-infection verification for #{outcome} tests" do
       Dir.mktmpdir("ripr-probe-replay") do |directory|
         FileUtils.mkdir_p(File.join(directory, "lib"))
         static = mode == "static"
-        definition = static ? "BOUNDARY = 19 >= 18" : "def self.boundary? = 19 >= 18"
+        definition = case mode
+                     when "static" then "BOUNDARY = 19 >= 18"
+                     when "return" then "def self.boundary? = [].first"
+                     else "def self.boundary? = 19 >= 18"
+                     end
         File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        pass_without_reach = framework == "minitest" ? "return assert(true)" : "next expect(true).to be(true)"
         replay = case outcome
                  when "skipped" then 'skip "skipped in replay" if File.exist?("baseline-ran")'
                  when "crashed" then 'exit! 23 if File.exist?("baseline-ran")'
+                 when "unreached" then %(#{pass_without_reach} if File.exist?("baseline-ran"))
                  end
         setup = <<~RUBY
           #{replay}
@@ -480,14 +491,26 @@ RSpec.describe "verification of probe verdicts" do
           require_relative "../lib/sample"
         RUBY
         if framework == "minitest"
+          assertion = case mode
+                      when "static" then "assert Sample::BOUNDARY"
+                      when "return" then "assert_nil Sample.boundary?"
+                      else "assert Sample.boundary?"
+                      end
+          second_test = <<~RUBY if mode == "dynamic" && outcome == "unreached"
+            def test_still_reaches
+              require_relative "../lib/sample"
+              assert Sample.boundary?
+            end
+          RUBY
           FileUtils.mkdir_p(File.join(directory, "test"))
           File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
             require "minitest/autorun"
             class SampleTest < Minitest::Test
               def test_boundary
                 #{setup}
-                assert #{static ? 'Sample::BOUNDARY' : 'Sample.boundary?'}
+                #{assertion}
               end
+              #{second_test}
             end
           RUBY
           id = "SampleTest#test_boundary"
@@ -504,7 +527,8 @@ RSpec.describe "verification of probe verdicts" do
           id = "./spec/sample_spec.rb[1:1]"
         end
 
-        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-not-infected --timeout-base 5000]
+        operator = mode == "return" ? "return_nil" : "comparison"
+        flags = %w[--jobs 1 --reporter agent --verify-not-infected --timeout-base 5000] + ["--operators", operator]
         flags << "--static" if static
         flags << "--call-graph-reuse" if mode == "graph"
         output, error, status = Open3.capture3(RbConfig.ruby, executable, "--framework", framework, *flags, chdir: directory)
@@ -513,15 +537,17 @@ RSpec.describe "verification of probe verdicts" do
         expect(record.fetch("graph_context")).to be_a(String) if mode == "graph"
         expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => outcome == "passed" ? 0 : 1)
         if outcome == "passed"
-          expect(record).to include("status" => "not_infected", "verified" => true, "static" => true)
+          expect(record).to include("status" => "not_infected", "verified" => true)
+          expect(record.fetch("static")).to be(true) if static
         else
           expect(record).to include("status" => "error", "killed_by" => nil)
           expect(record).not_to have_key("verified")
-          if outcome == "skipped"
-            expect(record.fetch("error")).to include(id, "did not pass")
-            expect(error).to include("verification discrepancy #{record.fetch('id')}:", record.fetch("error"))
-          else
+          if outcome == "crashed"
             expect(record.fetch("error")).to eq("child exited without a valid result")
+          else
+            message = outcome == "skipped" ? "did not pass" : "did not reach the mutation"
+            expect(record.fetch("error")).to include(id, message)
+            expect(error).to include("verification discrepancy #{record.fetch('id')}:", record.fetch("error"))
           end
         end
       end
