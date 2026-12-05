@@ -221,6 +221,7 @@ module Ripr
         unless ResultCache.current_load_inputs?(worker_load_inputs)
           raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
         end
+
         identity = @document.data.fetch("identity")
         if self.class.output_conflict?([path, *@report_paths], identity, inputs: worker_load_inputs.keys)
           raise ArgumentError, "shard report cannot replace a project input"
