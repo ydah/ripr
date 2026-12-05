@@ -178,15 +178,18 @@ RSpec.describe "incremental ripr commands" do
     with_project do |directory|
       worker_memory = File.expand_path("../lib/ripr/engine/worker_memory.rb", __dir__)
       stub = File.join(directory, "worker_limit.rb")
+      memory_limit = File.join(directory, ".ripr/worker-limit")
+      FileUtils.mkdir_p(File.dirname(memory_limit))
       File.write(stub, <<~RUBY)
         require "etc"
         require #{worker_memory.dump}
         Etc.define_singleton_method(:nprocessors) { 4 }
-        Ripr::Engine::WorkerMemory.define_singleton_method(:limit) { Integer(ENV.fetch("TEST_WORKER_LIMIT")) }
+        Ripr::Engine::WorkerMemory.define_singleton_method(:limit) { Integer(File.read(#{memory_limit.dump})) }
       RUBY
 
       %w[1 2].each do |limit|
-        _, error, status = Open3.capture3({ "TEST_WORKER_LIMIT" => limit }, RbConfig.ruby, "-r", stub, executable,
+        File.write(memory_limit, limit)
+        _, error, status = Open3.capture3(RbConfig.ruby, "-r", stub, executable,
                                           "--jobs", "auto", "--operators", "comparison", chdir: directory)
         expect(status.exitstatus).to eq(0), error
       end
@@ -326,6 +329,38 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "ignores call-graph reuse when an inherited environment change enables an assertion" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "spec"))
+      File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+        require_relative "../lib/sample"
+        RSpec.describe Sample do
+          it "checks the adult boundary when requested" do
+            boundary = Sample.adult?(18)
+            expect(boundary).to be(true) if ENV.fetch("RIPR_ASSERT_BOUNDARY") == "yes"
+            expect(Sample.adult?(20)).to be(true)
+          end
+        end
+      RUBY
+      source = File.join(directory, "lib/sample.rb")
+      disabled = { "RIPR_ASSERT_BOUNDARY" => "no" }
+      enabled = { "RIPR_ASSERT_BOUNDARY" => "yes" }
+      options = %w[--call-graph-reuse]
+
+      command(directory, *options, env: disabled)
+      File.write(source, File.read(source).sub("x + 1", "x + 2"))
+      reused, = command(directory, *options, env: disabled)
+      expect(reused.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 1)
+
+      File.write(source, File.read(source).sub("x + 2", "x + 3"))
+      updated, = command(directory, *options, env: enabled)
+      full, = command(directory, *options, "--full", env: enabled)
+      expect(full.fetch("summary")).to include("killed" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+    end
+  end
+
   it "observes only selected sites and refreshes evidence when the scope expands" do
     with_project do |directory|
       source = File.join(directory, "lib/sample.rb")
@@ -378,6 +413,26 @@ RSpec.describe "incremental ripr commands" do
       expect(report.fetch("gaps").first.fetch("kind")).to eq("not_infected")
       expect(snapshot(directory).fetch("metrics").fetch("reused")).to eq(0)
       expect(snapshot(directory).fetch("mutants").fetch(boundary.fetch("full_id"))).to have_key("verified")
+    end
+  end
+
+  it "rebuilds cached observations and verdicts after an inherited environment change" do
+    with_project do |directory|
+      test = File.join(directory, "test/sample_test.rb")
+      File.write(test, File.read(test).sub("adult?(20)", 'adult?(Integer(ENV.fetch("RIPR_TEST_AGE")))'))
+      warm_env = { "RIPR_TEST_AGE" => "20" }
+      changed_env = { "RIPR_TEST_AGE" => "18" }
+
+      cold, = command(directory, env: warm_env)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+      warm, = command(directory, env: warm_env)
+      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+      updated, = command(directory, env: changed_env)
+      full, = command(directory, "--full", env: changed_env)
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
     end
   end
 
