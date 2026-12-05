@@ -166,7 +166,7 @@ RSpec.describe Ripr::Engine::ResultCache do
     File.write(input, "original\n")
     cache.write([result], baseline, {})
     edit_snapshot do |snapshot|
-      snapshot["shard_inputs"] = { "environment" => "current", "files" => { input => Digest::SHA256.file(input).hexdigest } }
+      snapshot["shard_inputs"] = { "environment" => "current", "files" => {}, "features" => { input => Ripr::Snapshot.feature_fingerprint(input) } }
     end
     expect(cache(environment_hash: "current").result_for(mutant)).to include("reused" => true)
 
