@@ -499,13 +499,14 @@ RSpec.describe "ripr merge" do
       ripr(directory, "shard-plan", "1", *options)
       ripr(directory, "--shard", "1/1", *options)
       plan = JSON.parse(File.read(File.join(directory, ".ripr/shard-plan.json"))).fetch("identity")
+      root = File.realpath(directory)
       expect(plan.fetch("sources").keys).to include(".ripr/unloaded.rb")
       expect(plan.dig("inputs", "boot_inputs").keys).to include("config/local.yml")
-      expect(plan.fetch("loaded_features").keys).to include(File.join(directory, ".ripr/loaded.rb"))
-      expect(plan.fetch("test_load_inputs").keys).to include(File.join(directory, ".ripr/late.rb"))
+      expect(plan.fetch("loaded_features").keys).to include(File.join(root, ".ripr/loaded.rb"))
+      expect(plan.fetch("test_load_inputs").keys).to include(File.join(root, ".ripr/late.rb"))
       fragment = JSON.parse(File.read(File.join(directory, ".ripr/report/shard.json")))
-      expect(fragment.fetch("worker_load_inputs").keys).to include(File.join(directory, ".ripr/worker.rb"))
-      expect(fragment.fetch("worker_load_inputs")).not_to have_key(File.join(directory, ".ripr/late.rb"))
+      expect(fragment.fetch("worker_load_inputs").keys).to include(File.join(root, ".ripr/worker.rb"))
+      expect(fragment.fetch("worker_load_inputs")).not_to have_key(File.join(root, ".ripr/late.rb"))
 
       report_dir = ".ripr/guarded"
       FileUtils.mkdir_p(File.join(directory, report_dir))
