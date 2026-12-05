@@ -36,13 +36,14 @@ module SelfMutateEngine
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
-  RESULT_CACHE_PRODUCT_SPECS = {
-    "Ripr::Engine::ResultCache#valid_record?" => focused_spec(
-      "spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"
-    ),
-    "Ripr::Engine::ResultCache#result_for" => focused_spec(
-      "spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"
-    )
+  RESULT_CACHE_EVIDENCE_SPECS = {
+    "Ripr::Engine::ResultCache#valid_record?" => [
+      focused_spec("spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence")
+    ],
+    "Ripr::Engine::ResultCache#result_for" => [
+      focused_spec("spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"),
+      focused_spec("spec/reach_selection_cli_spec.rb", "keeps verdicts current after an ignored Ruby helper changes \#{phase}")
+    ]
   }.freeze
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
@@ -88,6 +89,10 @@ module SelfMutateEngine
       focused_spec("spec/reach_selection_cli_spec.rb",
                    "restarts from the invoking directory and runs a full baseline after failed narrowing"),
       focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
+    ],
+    "probe_baseline" => [
+      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency"),
+      focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests first load a worktree alias")
     ],
     "run_baseline" => [
       focused_spec("spec/reach_map_cli_spec.rb", "honors a higher timeout base when recording a reach map"),
@@ -269,8 +274,8 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
     return [*SUITES.fetch(file), WORKER_LOAD_CACHE_SPEC, WORKER_LOAD_SHARD_SPEC] if subject == "Ripr::Engine::Scheduler#run_workers"
 
-    if file == "result_cache.rb" && (product_spec = RESULT_CACHE_PRODUCT_SPECS[subject])
-      return [*SUITES.fetch(file), product_spec]
+    if file == "result_cache.rb" && (evidence_specs = RESULT_CACHE_EVIDENCE_SPECS[subject])
+      return [*SUITES.fetch(file), *evidence_specs]
     end
 
     return [*SUITES.fetch(file), SHARD_EXTERNAL_OPTIONS_SPEC] if subject == "Ripr::Engine::ShardReport.verified_inputs"
