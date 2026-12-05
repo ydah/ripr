@@ -84,7 +84,8 @@ RSpec.describe "Engine and runtime self-mutation" do
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
       "probe_baseline" => ["runs the full baseline when selected tests load a new Ruby dependency"],
       "run_baseline" => ["honors a higher timeout base when recording a reach map"],
-      "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"]
+      "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"],
+      "with_project" => ["records the full baseline with the", "plans one baseline and runs disjoint slices"]
     }
     workflows.each do |method, descriptions|
       mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner##{method}" }

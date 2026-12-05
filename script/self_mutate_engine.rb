@@ -108,7 +108,11 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
       RAILS_BASELINE_SPEC
     ],
-    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC]
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC],
+    "with_project" => [
+      focused_spec("spec/reach_map_cli_spec.rb", "records the full baseline with the \#{loader || 'default'} loader"),
+      SHARD_BASELINE_SPEC
+    ]
   }.freeze
   SUITES = {
     "baseline_cache.rb" => ["spec/baseline_cache_spec.rb", *CACHE_TESTS],
