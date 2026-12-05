@@ -82,9 +82,12 @@ RSpec.describe "Engine and runtime self-mutation" do
     suite = SelfMutateEngine.suite(mutant)
     expect(suite).to include("spec/baseline_stability_cli_spec.rb", "spec/shard_cli_spec.rb",
                              *SelfMutateEngine::SUITES.fetch("runner.rb"))
-    path, line = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).fetch(0).split(":")
-    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-      .to include('it "retains trailing Minitest declarations containing')
+    declarations = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).map do |selector|
+      path, line = selector.split(":")
+      File.readlines(File.join(root, path)).fetch(Integer(line) - 1)
+    end
+    expect(declarations).to include(a_string_including("retains trailing Minitest declarations containing"),
+                                    a_string_including("runs the full baseline when a requested reach map is missing"))
   end
 
   it "keeps the ordinary Runner suite and adds the CLI examples for baseline workflows" do
@@ -93,6 +96,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     workflows = {
       "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
       "diff_test_priorities" => ["runs remaining covering tests after a changed test passes"],
+      "execute_selection" => ["plans one baseline and runs disjoint slices", "verdicts while only executing the affected baseline test"],
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
       "run_baseline" => ["honors a higher timeout base when recording a reach map", "uses the configured timeout base"],
       "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"],
@@ -244,18 +248,20 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(examples.fetch("spec/shard_merge_cli_spec.rb")).to include("only loaded by a mutation worker")
   end
 
-  it "adds the disjoint shard CLI example to the selection and cost suites" do
+  it "adds the shard cost and verification replay CLI examples to the scheduler suite" do
     require_relative "../script/self_mutate_engine"
 
-    subjects = { "runner.rb" => "Ripr::Engine::Runner#execute_selection", "scheduler.rb" => "Ripr::Engine::Scheduler#shard_costs" }
-    subjects.each do |file, subject|
-      mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: subject }
+    examples = {
+      "shard_costs" => ["spec/shard_cli_spec.rb", "plans one baseline and runs disjoint slices without replacing the ordinary snapshot"],
+      "verify_kills" => ["spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"]
+    }
+    examples.each do |method, (file, description)|
+      mutant = { location: { file: "lib/ripr/engine/scheduler.rb" }, subject: "Ripr::Engine::Scheduler##{method}" }
       suite = SelfMutateEngine.suite(mutant)
-      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch(file))
+      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("scheduler.rb"))
       path, line = suite.last.split(":")
-      expect(path).to eq("spec/shard_cli_spec.rb")
-      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-        .to include('it "plans one baseline and runs disjoint slices without replacing the ordinary snapshot"')
+      expect(path).to eq(file)
+      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}"))
     end
   end
 
