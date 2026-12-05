@@ -10,6 +10,31 @@ RSpec.describe "Engine and runtime self-mutation" do
   let(:root) { File.expand_path("..", __dir__) }
   let(:script) { File.join(root, "script/self_mutate_engine.rb") }
 
+  it "exercises probe and kill verification for static replay mutations" do
+    require_relative "../script/self_mutate_engine"
+
+    examples = [
+      "reports replay reach absent from the \#{mode} baseline",
+      "checks \#{framework} \#{mode} non-infection verification for \#{outcome} tests",
+      "requires \#{mode} mutation reach before replaying an apparent kill on original code"
+    ]
+    expected = examples.map { |example| SelfMutateEngine.focused_spec("spec/kill_order_spec.rb", example) }
+    subjects = {
+      "Ripr::Engine::Runner#run_static" => "runner.rb",
+      "Ripr::Engine::StaticRun#call" => "static_run.rb",
+      "Ripr::Engine::StaticRun.run" => "static_run.rb"
+    }
+    subjects.each do |subject, file|
+      mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: subject }
+      suite = SelfMutateEngine.suite(mutant)
+      expect(suite).to include(*SelfMutateEngine::SUITES.fetch(file))
+      expect(suite.grep(%r{\Aspec/kill_order_spec\.rb:\d+\z})).to match_array(expected)
+    end
+
+    plan_reader = { location: { file: "lib/ripr/engine/static_run.rb" }, subject: "Ripr::Engine::StaticRun.read_plan" }
+    expect(SelfMutateEngine.suite(plan_reader)).to eq(SelfMutateEngine::SUITES.fetch("static_run.rb"))
+  end
+
   it "follows moved example declarations and rejects missing or ambiguous matches" do
     require_relative "../script/self_mutate_engine"
 
