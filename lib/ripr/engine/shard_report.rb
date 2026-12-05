@@ -12,9 +12,14 @@ module Ripr
       def self.write(config, plan_path, paths, stdout:)
         document = ShardPlan.read(plan_path)
         plan = document.data
-        results = ShardMerge.call(plan, document.digest, paths)
+        merge = ShardMerge.new(plan, document.digest)
+        results = merge.call(paths)
+        worker_load_inputs = merge.worker_load_inputs
         identity = plan.fetch("identity")
         raise ArgumentError, "shard plan does not match the merge runtime" unless identity.fetch("runtime") == ShardPlan.runtime_identity
+        unless identity.fetch("implementation") == ShardPlan.implementation_hash
+          raise ArgumentError, "shard plan does not match the merge implementation"
+        end
 
         context = report_context(plan.fetch("report"), sources_for(identity))
         run = plan.fetch("report").fetch("run")
@@ -23,13 +28,13 @@ module Ripr
                                                      rails: settings.fetch("rails"), boot: settings["boot"]))
         cache = cache_context(plan)
         inputs = verified_inputs(identity) if cache
-        check_output_paths(config, [plan_path, *paths], identity, cache: !cache.nil?)
+        check_output_paths(config, [plan_path, *paths, *worker_load_inputs.keys], identity, cache: !cache.nil?)
         probe = plan.fetch("baseline").fetch("probe")
         strings = probe.fetch("string_samples", {})
         raise ArgumentError, "shard plan has invalid String observations" unless Value.string_samples?(strings, probe.fetch("samples"))
 
         summary = Reporters.write(results, context, report_config, stdout: stdout, string_samples: strings)
-        ResultCache.write_merged(cache, results, plan.fetch("baseline"), context.metrics, inputs:) if cache
+        ResultCache.write_merged(cache, results, plan.fetch("baseline"), context.metrics, inputs:, worker_load_inputs:) if cache
         summary
       rescue KeyError, TypeError => e
         raise ArgumentError, "invalid shard report context (#{e.class})"
@@ -95,8 +100,13 @@ module Ripr
       end
 
       def self.verified_inputs(identity)
+        inputs = identity.fetch("inputs")
+        unless inputs.fetch("external_inputs") == ReachMap.external_fingerprints
+          raise ArgumentError, "shard plan external settings have changed"
+        end
+
         files = identity.fetch("loaded_features").merge(identity.fetch("test_load_inputs"))
-        project_inputs = identity.fetch("inputs").fetch("boot_inputs").merge(identity.fetch("test_inputs"))
+        project_inputs = inputs.fetch("boot_inputs").merge(identity.fetch("test_inputs"))
         files = project_inputs.transform_keys { |path| File.expand_path(path) }.merge(files)
         raise ArgumentError, "shard plan test, Ruby, or boot inputs have changed" unless ShardPlan.feature_inputs(files.keys) == files
 
