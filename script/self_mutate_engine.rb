@@ -23,6 +23,7 @@ module SelfMutateEngine
     "#{path}:#{lines.first}"
   end
 
+  PROPAGATION_PROOF_METHODS = %w[Ripr::Engine::MethodExits.valid_proof? Ripr::Engine::MethodExits.valid_exit?].freeze
   CALL_GRAPH_REUSE_TEST = "spec/call_graph_reuse_cli_spec.rb"
   CACHE_TESTS = ["spec/cache_cli_spec.rb", "spec/kill_order_spec.rb", CALL_GRAPH_REUSE_TEST].freeze
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
@@ -231,6 +232,7 @@ module SelfMutateEngine
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
     end
+    return %w[spec/result_cache_spec.rb spec/shard_merge_spec.rb] if PROPAGATION_PROOF_METHODS.include?(subject)
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
 
