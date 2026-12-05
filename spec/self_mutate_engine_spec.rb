@@ -69,7 +69,7 @@ RSpec.describe "Engine and runtime self-mutation" do
       "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
       "diff_test_priorities" => ["runs remaining covering tests after a changed test passes"],
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
-      "run_baseline" => ["honors a higher timeout base when recording a reach map"],
+      "run_baseline" => ["honors a higher timeout base when recording a reach map", "uses the configured timeout base"],
       "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"]
     }
     workflows.each do |method, descriptions|

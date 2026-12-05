@@ -410,7 +410,7 @@ RSpec.describe "ripr repeated baselines" do
     end
   end
 
-  it "reports a deadline exceeded by the repeated baseline worker" do
+  it "uses the configured timeout base for repeated baseline workers" do
     with_project(<<~RUBY) do
       Process.singleton_class.prepend(Module.new do
         def clock_gettime(clock, ...)
@@ -419,8 +419,8 @@ RSpec.describe "ripr repeated baselines" do
         end
       end)
 
-      def test_blocked
-        sleep 3
+      def test_slow
+        sleep 0.5
         assert Sample.adult?(18)
       end
     RUBY
@@ -428,6 +428,10 @@ RSpec.describe "ripr repeated baselines" do
       expect(report).to be_nil
       expect(error).to include("baseline failed: timeout")
       expect(File).not_to exist(".ripr/snapshot.json")
+
+      report, = command("--baseline-runs", "2", "--timeout-base", "6000000")
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      expect(report.fetch("summary")).to include("killed" => 1, "timeout" => 0)
     end
   end
 
