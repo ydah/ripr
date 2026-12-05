@@ -53,9 +53,9 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
-  def capture(directory, *arguments, loader: nil, environment: {}, ruby_args: [])
+  def capture(directory, *arguments, command: "reach-map", loader: nil, environment: {}, ruby_args: [])
     env = { "RIPR_LOADER" => loader, "REACH_MAP_TEST_SECRET" => "fixture-input" }.merge(environment)
-    Open3.capture3(env, RbConfig.ruby, *ruby_args, executable, "reach-map", *arguments, chdir: directory)
+    Open3.capture3(env, RbConfig.ruby, *ruby_args, executable, command, *arguments, chdir: directory)
   end
 
   def artifact(directory)
@@ -153,6 +153,126 @@ RSpec.describe "ripr reach-map" do
       map = JSON.parse(File.read(artifact(directory)))
       expect(map).to include("opaque_load" => true, "unresolved_files" => ["lib/sample.rb"])
       expect(map.fetch("deferred_methods").map { |key| key.split(":").last }).to eq(["deferred"])
+    end
+  end
+
+  it "marks runtime source inspection and tracing as opaque only for the tests that use them" do
+    application = source.sub("def self.unused = false", "def self.enable = true")
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+      class SampleTest < Minitest::Test
+        def test_inspection
+          instruction = RubyVM::InstructionSequence.of(Sample.method(:calculate))
+          assert_instance_of RubyVM::InstructionSequence, instruction
+        end
+
+        def test_trace_point
+          TracePoint.new(:call) {}.enable { assert(Sample.positive?) }
+        end
+
+        def test_trace_function
+          Thread.current.set_trace_func(nil)
+          assert_equal 3, Sample.calculate
+        end
+
+        def test_application_enable
+          assert Sample.enable
+        end
+      end
+    RUBY
+    with_project("lib/sample.rb" => application, "test/sample_test.rb" => tests) do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      expect(map).to include("opaque_load" => false,
+                             "opaque_tests" => %w[SampleTest#test_inspection SampleTest#test_trace_function SampleTest#test_trace_point])
+      expect(map.fetch("reach").transform_keys { |key| key.split(":").last }).to include("enable" => ["SampleTest#test_application_enable"])
+    end
+  end
+
+  it "declines a shared shard plan when a test enables an execution tracer" do
+    tests = test_code.sub("assert_equal(3, Sample.calculate)", "TracePoint.new(:call) {}.enable { assert_equal(3, Sample.calculate) }")
+    with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
+      _, error, status = capture(directory, "2", command: "shard-plan")
+      expect(status.exitstatus).to eq(4), error
+      expect(error).to include("shard plan cannot verify test inputs")
+      expect(File).not_to exist(File.join(directory, ".ripr/shard-plan.json"))
+    end
+  end
+
+  it "ignores its own tracing setup when ripr is inside the project" do
+    program = <<~RUBY
+      require "ripr/config"
+      require "ripr/runtime"
+      require "ripr/engine/reach_map"
+
+      sources = { "lib/ripr/version.rb" => File.read("lib/ripr/version.rb") }
+      config = Ripr::Config.load
+      ordinary = Ripr::Engine::ReachMap.new(sources, config)
+      traced = Ripr::Engine::ReachMap.new(sources, config)
+      value = ordinary.capture(methods: false) { 23 }
+      traced.capture(methods: false) { TracePoint.new(:call) {}.enable {} }
+      puts JSON.generate([value, ordinary.observations.fetch("opaque_load"), traced.observations.fetch("opaque_load")])
+    RUBY
+    root = File.expand_path("..", __dir__)
+    output, error, status = Open3.capture3(RbConfig.ruby, "-Ilib", "-e", program, chdir: root)
+    expect(status.exitstatus).to eq(0), error
+    expect(JSON.parse(output)).to eq([23, false, true])
+  end
+
+  it "reruns the full baseline when an external helper's load-time input changes" do
+    Dir.mktmpdir("ripr-external-reader") do |temporary|
+      directory = File.realpath(temporary)
+      helper = File.join(directory, "reader.rb")
+      File.write(helper, <<~RUBY)
+        module ExternalReader
+          def self.read(path, depth)
+            return File.read(path) if depth.zero?
+
+            read(path, depth - 1)
+          end
+        end
+      RUBY
+      link = File.join(directory, "linked-reader.rb")
+      File.symlink(helper, link)
+      tests = "require #{link.dump}\nFLAG = ExternalReader.read('flag.txt', 9)\n#{test_code}"
+      files = { ".gitignore" => "/.ripr/\n/flag.txt\n", "flag.txt" => "first", "lib/sample.rb" => source,
+                "test/sample_test.rb" => tests }
+      with_project(files) do |project|
+        _, error, status = capture(project)
+        expect(status).to be_success, error
+        base = git(project, "rev-parse", "HEAD")
+        File.write(File.join(project, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
+        flags = ["--since", base, "--reach-map", artifact(project), "--reporter", "agent", "--jobs", "1"]
+
+        output, error, status = capture(project, *flags, command: "run")
+        expect(status).to be_success, error
+        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(1)
+
+        File.write(File.join(project, "flag.txt"), "second")
+        output, error, status = capture(project, *flags, command: "run")
+        expect(status).to be_success, error
+        expect(error).to include("reach-map fallback: test discovery or load-time reach changed")
+        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(2)
+      end
+    end
+  end
+
+  it "runs the full baseline for a reach map recorded before tracing was observed" do
+    with_project(".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code) do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      map.fetch("runtime").delete("reach_observer")
+      File.write(artifact(directory), JSON.generate(map))
+      File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
+
+      output, error, status = capture(directory, "--since", map.fetch("base"), "--reach-map", artifact(directory),
+                                      "--reporter", "agent", "--jobs", "1", command: "run")
+      expect(status.exitstatus).to eq(0), error
+      expect(error).to include("reach-map fallback: project structure or boot inputs changed")
+      expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(2)
     end
   end
 
@@ -363,6 +483,64 @@ RSpec.describe "ripr reach-map" do
       expect(status.exitstatus).to eq(1), error
       expect(error).to include("clean Git worktree")
       expect(File).not_to exist(artifact(directory))
+    end
+  end
+
+  it "preserves the previous artifact when the clean Git HEAD advances during capture" do
+    tests = test_code.sub(/^end$/, <<~RUBY.chomp)
+        def test_advance_head
+          if ENV["RIPR_TEST_ADVANCE_HEAD"] == "1"
+            system("git", "-c", "maintenance.auto=false", "commit", "--allow-empty", "-qm", "advance HEAD", exception: true)
+          end
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      git(directory, "config", "user.name", "Ripr Test")
+      git(directory, "config", "user.email", "test@example.test")
+      _, error, status = capture(directory, environment: { "RIPR_TEST_ADVANCE_HEAD" => "0" })
+      expect(status.exitstatus).to eq(0), error
+      previous = File.binread(artifact(directory))
+      head = git(directory, "rev-parse", "HEAD")
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_ADVANCE_HEAD" => "1" })
+
+      expect(status.exitstatus).to eq(1), error
+      expect(error).to include("Git HEAD changed during reach-map capture")
+      expect(git(directory, "rev-parse", "HEAD^")).to eq(head)
+      expect(git(directory, "status", "--porcelain")).to be_empty
+      expect(File.binread(artifact(directory))).to eq(previous)
+    end
+  end
+
+  it "preserves the previous artifact when a custom RSpec order omits a discovered example" do
+    spec = <<~RUBY
+      require "sample"
+
+      RSpec.configure do |config|
+        config.register_ordering(:fixture_order) do |examples|
+          ENV["RIPR_TEST_SHORT_ORDER"] == "1" ? examples.take(1) : examples
+        end
+      end
+
+      RSpec.describe Sample, order: :fixture_order do
+        it("calculates") { expect(Sample.calculate).to eq(3) }
+        it("checks positivity") { expect(Sample.positive?).to be(true) }
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "spec/sample_spec.rb" => spec }
+    with_project(files) do |directory|
+      _, error, status = capture(directory, environment: { "RIPR_TEST_SHORT_ORDER" => "0" })
+      expect(status.exitstatus).to eq(0), error
+      previous = File.binread(artifact(directory))
+      expect(JSON.parse(previous).fetch("tests").size).to eq(2)
+
+      _, error, status = capture(directory, environment: { "RIPR_TEST_SHORT_ORDER" => "1" })
+
+      expect(status.exitstatus).to eq(4), error
+      expect(error).to include("reach-map requires a complete baseline")
+      expect(File.binread(artifact(directory))).to eq(previous)
     end
   end
 

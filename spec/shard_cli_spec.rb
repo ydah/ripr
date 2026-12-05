@@ -131,6 +131,40 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "applies the configured RSpec random seed only to repeated and shared baselines" do
+    spec = <<~SOURCE
+      require_relative "../lib/subject"
+
+      $ripr_fixture_seed = nil
+      module Kernel
+        alias_method :ripr_fixture_original_srand, :srand
+        def srand(*args)
+          if caller_locations(1, 1).first.path.end_with?("/lib/ripr/integration/rspec.rb")
+            $ripr_fixture_seed = args.first
+          end
+          ripr_fixture_original_srand(*args)
+        end
+      end
+
+      RSpec.describe Subject do
+        it "uses the expected random seed" do
+          if ENV["RIPR_FIXTURE_SEED"]
+            expect($ripr_fixture_seed).to eq(Integer(ENV.fetch("RIPR_FIXTURE_SEED")))
+          else
+            expect($ripr_fixture_seed).to be_nil
+          end
+          expect(Subject.low?(5)).to be(false)
+        end
+      end
+    SOURCE
+    with_project(spec_source: spec) do |directory|
+      command(directory, "--full", "--seed", "-42")
+      env = { "RIPR_FIXTURE_SEED" => "-42" }
+      command(directory, "--full", "--baseline-runs", "2", "--seed", "-42", env:)
+      command(directory, "shard-plan", "2", "--seed", "-42", env:)
+    end
+  end
+
   it "retains RSpec pending outcomes while requiring every runnable test in the baseline" do
     spec = <<~SOURCE
       require_relative "../lib/subject"
