@@ -62,14 +62,22 @@ module Ripr
       def self.dependency(event)
         case event.method_id
         when :now
-          "clock" if Value::IDENTITY.bind_call(event.defined_class, Time.singleton_class)
+          "clock" if Value::IDENTITY.bind_call(event.defined_class, Time.singleton_class) || calendar_clock?(event, :DateTime)
+        when :today
+          "clock" if calendar_clock?(event, :Date)
         when :clock_gettime
           "clock" if Value::IDENTITY.bind_call(event.defined_class, Process.singleton_class)
         when :rand, :random_number, :new_seed
           "random" if RANDOM_OWNERS.any? { |owner| Value::IDENTITY.bind_call(owner, event.defined_class) }
         end
       end
-      private_class_method :dependency
+
+      def self.calendar_clock?(event, name)
+        return false unless event.event == :c_call && Object.const_defined?(name, false) && !Object.autoload?(name, false)
+
+        Value::IDENTITY.bind_call(event.defined_class, Object.const_get(name, false).singleton_class)
+      end
+      private_class_method :dependency, :calendar_clock?
 
       private
 
