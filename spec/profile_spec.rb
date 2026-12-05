@@ -98,6 +98,16 @@ RSpec.describe "ripr profiling" do
     end
   end
 
+  it "counts repeated baseline executions without cache reuse" do
+    with_fixture do |directory|
+      command(directory)
+      report = command(directory, "--profile", "--baseline-runs", "2")
+
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 4, "baseline_reused" => false)
+      expect(profile(directory).fetch("baseline")).to eq("tests_run" => 4, "tests_reused" => 0, "cache_hit_fraction" => 0.0)
+    end
+  end
+
   it "profiles dry runs without reporting planned mutants as avoided executions" do
     with_fixture do |directory|
       command(directory, "--profile", "--dry-run")

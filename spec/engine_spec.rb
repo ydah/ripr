@@ -4,6 +4,7 @@ require "io/wait"
 require "json"
 require "open3"
 require "rbconfig"
+require "timeout"
 require "tmpdir"
 require "ripr/engine/child" if File.file?(File.expand_path("../lib/ripr/engine/child.rb", __dir__))
 require "ripr/core/classifier" if File.file?(File.expand_path("../lib/ripr/core/classifier.rb", __dir__))
@@ -17,9 +18,11 @@ RSpec.describe "mutation execution" do
   it "reports worker progress from the parent as each task finishes" do
     updates = []
     parent = Process.pid
-    results = Ripr::Engine::Child.batch([1, 2], jobs: 2, timeout: ->(_) { 1000 },
-                                                on_complete: ->(done, total) { updates << [Process.pid, done, total] }) do |task|
-      { "value" => task }
+    results = Timeout.timeout(5) do
+      Ripr::Engine::Child.batch([1, 2], jobs: 2, timeout: ->(_) { 1000 },
+                                        on_complete: ->(done, total) { updates << [Process.pid, done, total] }) do |task|
+        { "value" => task }
+      end
     end
     expect(results.to_h).to eq(1 => { "value" => 1 }, 2 => { "value" => 2 })
     expect(updates).to eq([[parent, 0, 2], [parent, 1, 2], [parent, 2, 2]])
@@ -28,27 +31,30 @@ RSpec.describe "mutation execution" do
   it "reports each result and its wall time in milliseconds from the parent" do
     parent = Process.pid
     reports = []
-    started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-    report = lambda do |task, payload, milliseconds|
-      finished = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      reports << [Process.pid, task, payload, milliseconds, finished - started]
+    clock = 10.0
+    allow(Ripr::Engine::Child).to receive(:monotonic) { clock }
+    allow(Process).to receive(:waitpid2).and_wrap_original do |wait, *arguments|
+      waited = wait.call(*arguments)
+      clock += 0.125 if waited
+      waited
     end
-    results = Ripr::Engine::Child.batch(%i[first second], jobs: 2, timeout: ->(_) { 1000 }, on_result: report) do |task|
-      before = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      sleep 0.02
-      after = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
-      { "task" => task.to_s, "elapsed" => after - before }
+    report = ->(task, payload, milliseconds) { reports << [Process.pid, task, payload, milliseconds] }
+    results = Timeout.timeout(5) do
+      Ripr::Engine::Child.batch(%i[first second], jobs: 2, timeout: ->(_) { 1000 }, on_result: report) do |task|
+        { "task" => task.to_s }
+      end
     end
 
-    expect(reports.map { |pid, task, payload, _, _| [pid, task, payload] })
+    expect(results.to_h).to eq(first: { "task" => "first" }, second: { "task" => "second" })
+    expect(reports.map { |pid, task, payload, _| [pid, task, payload] })
       .to eq(results.map { |task, payload| [parent, task, payload] })
-    reports.each do |_, _, payload, milliseconds, upper_bound|
-      expect(milliseconds).to be_between(payload.fetch("elapsed"), upper_bound)
-    end
+    expect(reports.map(&:last)).to eq([125.0, 250.0])
   end
 
   it "isolates state and drains results larger than a pipe buffer" do
-    result = Ripr::Engine::Child.call(timeout_ms: 1000) { { "value" => "x" * 200_000 } }
+    result = Timeout.timeout(5) do
+      Ripr::Engine::Child.call(timeout_ms: 1000) { { "value" => "x" * 200_000 } }
+    end
     expect(result.fetch("value").size).to eq(200_000)
   end
 

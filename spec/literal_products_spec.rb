@@ -179,6 +179,37 @@ RSpec.describe "native zero product literal diagnosis" do
     end
   end
 
+  {
+    "the first original product replay fails" => [5, nil],
+    "the second original product replay fails" => [6, nil],
+    "the active product replay fails" => [7, nil],
+    "the active product replay uses a nonzero operand" => [nil, 7]
+  }.each do |description, (failed_run, nonzero_run)|
+    it "leaves a native product undiagnosed when #{description}" do
+      body = <<~RUBY
+        def test_zero_product
+          run = File.exist?("runs") ? File.read("runs").to_i + 1 : 1
+          File.write("runs", run.to_s)
+          minute = run == #{nonzero_run.inspect} ? 3 : 0
+          assert_instance_of Sample::Outcome, Sample.compute(minute)
+          refute_equal #{failed_run.inspect}, run
+        end
+      RUBY
+      in_project(test_body: body) do |directory|
+        run_report(directory, "--reporter", "json", command: %w[list mutants])
+        plan = JSON.parse(File.read(File.join(directory, ".ripr/report/mutation.json")))
+        mutations = plan.fetch("files").fetch("lib/sample.rb").fetch("mutants")
+        variant = mutations.find { |entry| entry["mutatorName"] == "integer_literal" && entry["replacement"] == "61" }
+        id = variant.fetch("id")
+        report = JSON.parse(run_report(directory, "--reporter", "agent-v2", "--only", id))
+        expect(File.read(File.join(directory, "runs")).to_i).to be >= (failed_run || nonzero_run)
+        gaps = literal_gaps(report)
+        expect(gaps).to contain_exactly(include("id" => id, "stage" => "not_detected"))
+        expect(gaps.first).not_to have_key("suggested_inputs")
+      end
+    end
+  end
+
   it "leaves literals reached while loading undiagnosed" do
     in_project(code: "#{source}Sample.compute(0)\n") do |directory|
       gaps = literal_gaps(JSON.parse(run_report(directory, "--reporter", "agent-v2")))
