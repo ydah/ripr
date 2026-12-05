@@ -29,6 +29,7 @@ module Ripr
       end.freeze
       FILE_PATH = File.instance_method(:path)
       INSTANCE_OF = Object.instance_method(:instance_of?)
+      INSTANCE_VARIABLE_GET = Object.instance_method(:instance_variable_get)
       DIRECTORY_QUERIES = %i[[] glob].freeze
       NON_SCALAR_FILE_METHODS = %i[open new write binwrite syswrite pwrite copy_stream foreach
                                    each each_line each_byte each_char each_child].freeze
@@ -70,13 +71,14 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 6, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 7, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
         @reach = Hash.new { |hash, id| hash[id] = {} }
         @unattributed = {}
         @opaque_tests = {}
+        @template_inputs = {}
         @opaque_load = false
         @load_reads = Digest::SHA256.new
         @load_read_count = 0
@@ -86,6 +88,7 @@ module Ripr
 
       def capture(loading: true, methods: true, &)
         directory_returns = start_directory_return_traces(loading)
+        template_trace = start_template_trace unless loading
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
@@ -95,6 +98,11 @@ module Ripr
         methods ? trace.enable(&) : capture_tracepoint_calls(trace, loading, &)
       ensure
         directory_returns&.reverse_each(&:disable)
+        if template_trace
+          template_trace.disable
+          @opaque_load = true unless @template_readers.empty?
+          @template_readers = nil
+        end
       end
 
       def observations
@@ -125,7 +133,7 @@ module Ripr
       def required_inputs
         prefix = "#{@root}/"
         paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
-        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true)
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true).merge(@template_inputs)
       end
 
       def untracked_external_feature?
@@ -276,9 +284,55 @@ module Ripr
         traces&.reverse_each(&:disable)
       end
 
+      def start_template_trace
+        return unless @settings["rails"] && defined?(::ActionView::Template::Sources::File)
+
+        reader = ::ActionView::Template::Sources::File.instance_method(:to_s)
+        gem = Gem.loaded_specs["actionview"] if defined?(Gem)
+        path = File.join(gem.full_gem_path, "lib/action_view/template/sources/file.rb") if gem
+        return unless path && reader.source_location&.first == path
+
+        @template_reader_path = path
+        @template_readers = Hash.new(0)
+        trace = TracePoint.new(:call, :return) do |event|
+          thread = Thread.current
+          if event.event == :call
+            @template_readers[thread] += 1
+          else
+            @template_readers[thread] -= 1
+            @template_readers.delete(thread) if @template_readers[thread].zero?
+            record_template(event.self, event.return_value)
+          end
+        end
+        trace.enable(target: reader)
+        trace
+      rescue ArgumentError
+        @template_readers = nil
+        nil
+      end
+
+      def record_template(reader, contents)
+        path = INSTANCE_VARIABLE_GET.bind_call(reader, :@filename)
+        return record_opaque unless INSTANCE_OF.bind_call(path, String) && INSTANCE_OF.bind_call(contents, String)
+
+        absolute = File.expand_path(path)
+        resolved = File.realpath(absolute)
+        return record_opaque unless absolute == resolved
+
+        relative = relative_input(absolute, resolved:)
+        fingerprint = Snapshot.feature_fingerprint(relative, root: @root, resolved:, content_digest: digest(contents))
+        record_opaque unless (@template_inputs[relative] ||= fingerprint) == fingerprint
+      rescue IOError, SystemCallError, ArgumentError
+        record_opaque
+      end
+
       def observe_effect(event, loading)
         name = event.method_id
         return unless EFFECT_NAMES[name]
+        # The targeted Rails trace verifies the actual contents returned by this read.
+        if name == :binread && event.path == @template_reader_path && event.self.equal?(File) && @template_readers&.key?(Thread.current)
+          return
+        end
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
           indirect_read = CONTENT_READS.include?(name)
