@@ -136,7 +136,7 @@ module Ripr
         end
         with_project(active: active, track_cache_inputs: true) do |adapter, setup|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do
-            capture_load_output { adapter.run(test_ids, fail_fast: true) }
+            capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes: full_id.nil?) }
           end
           ResultCache.merge_load_inputs!(inputs, setup)
           inputs.empty? ? result : result.merge("worker_load_inputs" => inputs)

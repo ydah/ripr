@@ -121,11 +121,10 @@ module Ripr
           status = outcome["status"] || (outcome["success"] ? "not_detected" : "killed")
           failure = outcome["failures"]&.first
           error = outcome["error"]
-          if (original = originals[mutant]) && !original["success"]
+          if (verification_error = kill_verification_error(mutant, originals[mutant], failure))
             status = "error"
             failure = nil
-            detail = original.dig("failures", 0, "message") || original["error"] || original["status"]
-            error = "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
+            error = verification_error
             @warnings << error
           end
           verification = mutant["verification_status"]
@@ -141,6 +140,20 @@ module Ripr
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
           result
         end
+      end
+
+      def kill_verification_error(mutant, original, failure)
+        return unless original
+
+        if original["success"]
+          test_id = failure["id"] if failure.is_a?(Hash)
+          return unless test_id && original.dig("outcomes", test_id) != "passed"
+
+          detail = "#{test_id} did not pass"
+        else
+          detail = original.dig("failures", 0, "message") || original["error"] || original["status"]
+        end
+        "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
       end
 
       def execute(mutant, slot, adapter, original: false, targets: nil, return_sites: [])
@@ -162,7 +175,7 @@ module Ripr
               result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true) }
               result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
             else
-              adapter.run(tests, fail_fast: true)
+              adapter.run(tests, fail_fast: true, record_outcomes: original)
             end
           end
         end

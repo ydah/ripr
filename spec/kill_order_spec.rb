@@ -312,6 +312,60 @@ end
 RSpec.describe "verification of probe verdicts" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
 
+  %w[minitest rspec].product(%w[dynamic static]).each do |framework, mode|
+    it "rejects a #{mode} kill when its #{framework} test is skipped on replay" do
+      Dir.mktmpdir("ripr-replay-skip") do |directory|
+        FileUtils.mkdir_p(File.join(directory, "lib"))
+        definition = if mode == "static"
+                       "VALID = 18 >= 18; def self.valid? = VALID"
+                     else
+                       "def self.valid? = 18 >= 18"
+                     end
+        File.write(File.join(directory, "lib/sample.rb"), "module Sample; #{definition}; end\n")
+        replay = <<~'RUBY'
+          File.write("runs", "run\n", mode: "a")
+          skip "skipped in replay" if File.readlines("runs").length == 3
+        RUBY
+        if framework == "minitest"
+          FileUtils.mkdir_p(File.join(directory, "test"))
+          File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+            require "minitest/autorun"
+            require_relative "../lib/sample"
+            class SampleTest < Minitest::Test
+              def test_boundary
+                #{replay}
+                assert Sample.valid?
+              end
+            end
+          RUBY
+          id = "SampleTest#test_boundary"
+        else
+          FileUtils.mkdir_p(File.join(directory, "spec"))
+          File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+            require_relative "../lib/sample"
+            RSpec.describe "boundary" do
+              it "accepts the boundary" do
+                #{replay}
+                expect(Sample.valid?).to be(true)
+              end
+            end
+          RUBY
+          id = "./spec/sample_spec.rb[1:1]"
+        end
+
+        flags = %w[--jobs 1 --operators comparison --reporter agent --verify-killed --timeout-base 5000]
+        flags << "--static" if mode == "static"
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--framework", framework, *flags, chdir: directory)
+        expect(status).to be_success, error
+        expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run run])
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
+        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        expect(record).to include("status" => "error", "killed_by" => nil, "error" => a_string_including(id, "did not pass"))
+        expect(error).to include(record.fetch("error"))
+      end
+    end
+  end
+
   it "reports an original replay crash or timeout without keeping the mutant's killing test" do
     Dir.mktmpdir("ripr-replay-failure") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
