@@ -39,7 +39,7 @@ module Ripr
         end
         lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         project_root = "#{Dir.pwd}/"
-        required = required_features(project_root)
+        required = self.class.required_features(project_root)
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
         auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
@@ -157,6 +157,7 @@ module Ripr
 
       def self.capture_test_load_inputs(sources:, root: Dir.pwd, &)
         previously_loaded = $LOADED_FEATURES.dup
+        installed = nil
         compiled = {}
         trace = TracePoint.new(:script_compiled) do |event|
           next if event.eval_script
@@ -165,13 +166,14 @@ module Ripr
           next unless script.absolute_path
 
           path = File.expand_path(script.path, root)
-          merge_load_inputs!(compiled, test_load_inputs([path], root:, sources:))
+          installed ||= installed_feature_prefixes
+          merge_load_inputs!(compiled, test_load_inputs([path], root:, sources:, installed:))
         end
         result = trace.enable(&)
         return [result, {}] if compiled.empty? && $LOADED_FEATURES == previously_loaded
 
         features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
-        current = test_load_inputs(features, root:, sources:)
+        current = test_load_inputs(features, root:, sources:, installed:)
         inputs = (current.keys | compiled.keys).to_h do |path|
           checksum = current[path]
           [path, checksum == compiled[path] ? checksum : nil]
@@ -187,25 +189,25 @@ module Ripr
         inputs.is_a?(Hash) && inputs.values.all?(String) && test_load_inputs(inputs.keys) == inputs
       end
 
-      def self.test_load_inputs(features, root: Dir.pwd, sources: {})
+      def self.test_load_inputs(features, root: Dir.pwd, sources: {}, installed: nil)
         prefix = "#{root}/"
         features.filter_map do |path|
           next unless path.start_with?("/") && !sources.key?(path.delete_prefix(prefix))
 
+          installed ||= installed_feature_prefixes
           resolved = File.realpath(path)
-          local_target = resolved.start_with?(prefix)
-          next unless local_target || path.start_with?(prefix)
-
-          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if local_target && File.file?(resolved)
+          unless resolved.start_with?(prefix)
+            next [path, nil] if path.start_with?(prefix)
+            next if installed_feature?(path, resolved, installed)
+          end
+          checksum = Snapshot.feature_fingerprint(path, root:, resolved:) if File.file?(resolved)
           [path, checksum]
         rescue SystemCallError, IOError, ArgumentError
-          [path, nil] if path.start_with?(prefix)
+          [path, nil] if path.start_with?(prefix) || !path.start_with?(*installed)
         end.sort.to_h
       end
 
-      private
-
-      def required_features(project_root)
+      def self.required_features(project_root)
         installed = installed_feature_prefixes
         $LOADED_FEATURES.filter_map do |path|
           next unless path.start_with?("/")
@@ -214,29 +216,30 @@ module Ripr
           next [relative, true] if relative != path
 
           resolved = File.realpath(path)
-          [path, true] if resolved.start_with?(project_root) || !resolved.start_with?(*installed)
+          [path, true] if resolved.start_with?(project_root) || !installed_feature?(path, resolved, installed)
         rescue SystemCallError, ArgumentError
           nil
         end.to_h
       end
 
-      def installed_feature_prefixes
-        runtime_paths = RbConfig::CONFIG.values_at(*RUBY_LIBRARY_DIRS) + [File.expand_path("../..", __dir__)]
-        prefixes = directory_prefixes(runtime_paths)
-        return prefixes unless defined?(Gem)
-
-        gem_roots = directory_prefixes(Gem.path)
-        gem_paths = directory_prefixes(Gem.loaded_specs.values.flat_map(&:full_require_paths))
-        prefixes + gem_paths.select { |path| path.start_with?(*gem_roots) }
+      def self.installed_feature?(path, resolved, prefixes)
+        path.start_with?(*prefixes) && resolved.start_with?(*prefixes)
       end
 
-      def directory_prefixes(paths)
-        paths.compact.uniq.filter_map do |path|
-          "#{File.realpath(path)}/" if File.directory?(path)
+      def self.installed_feature_prefixes
+        paths = RbConfig::CONFIG.values_at(*RUBY_LIBRARY_DIRS) + [File.expand_path("../..", __dir__)]
+        paths.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } }) if defined?(Gem)
+        paths.compact.uniq.flat_map do |path|
+          next [] unless File.directory?(path)
+
+          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
         rescue SystemCallError, ArgumentError
-          nil
-        end
+          []
+        end.uniq
       end
+      private_class_method :installed_feature?, :installed_feature_prefixes
+
+      private
 
       def matching_shard_inputs?(inputs)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash && inputs["files"].is_a?(Hash)
