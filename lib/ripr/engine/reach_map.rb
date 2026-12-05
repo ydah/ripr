@@ -3,6 +3,7 @@
 require "tempfile"
 require "fileutils"
 require "json"
+require "rbconfig"
 require_relative "../core/call_graph"
 require_relative "../snapshot"
 require_relative "../version"
@@ -68,7 +69,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 4, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 5, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -137,6 +138,31 @@ module Ripr
         end
       end
 
+      def external_required_inputs
+        libraries = RbConfig::CONFIG.values_at(*%w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir])
+        libraries << File.expand_path("../..", __dir__)
+        if defined?(Gem)
+          libraries.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } })
+        end
+        installed = libraries.compact.uniq.select { |path| File.directory?(path) }.flat_map do |path|
+          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
+        end
+
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.filter_map do |path|
+          next unless path.start_with?("/") && !path.start_with?(prefix)
+
+          resolved = File.realpath(path)
+          next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
+
+          return unless File.file?(resolved)
+
+          [digest(path), Snapshot.feature_fingerprint(path, root: @root, resolved:)]
+        end.sort.to_h
+      rescue SystemCallError, IOError, ArgumentError
+        nil
+      end
+
       def matching_required_inputs?(inputs)
         inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
       end
@@ -174,7 +200,7 @@ module Ripr
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
                                     "framework" => framework, "database_inputs" => database_inputs, "tests" => tests,
                                     "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files,
-                                    "required_inputs" => required)
+                                    "required_inputs" => required, "external_features" => result.fetch("external_features"))
         atomic_write(manifest.merge(result.fetch("observations")))
         PATH
       end
