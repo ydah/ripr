@@ -48,7 +48,17 @@ module SelfMutateEngine
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
-  RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  rails_gem_template = "narrows over unchanged gem templates and checks their bytes again on replay"
+  RAILS_GEM_TEMPLATE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_gem_template)
+  RAILS_EXAMPLES = {
+    RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
+    RAILS_GEM_TEMPLATE_SPEC => "Rails integration #{rails_gem_template}"
+  }.freeze
+  GEM_TEMPLATE_SUBJECTS = %w[
+    Ripr::Engine::ReachMap#gem_template_key
+    Ripr::Engine::ReachMap#gem_templates
+    Ripr::Engine::ReachMap#matching_gem_templates?
+  ].freeze
   SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                              "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
@@ -243,6 +253,8 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return [RAILS_GEM_TEMPLATE_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && GEM_TEMPLATE_SUBJECTS.include?(subject)
+
     return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
     return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
 
@@ -369,12 +381,11 @@ module SelfMutateEngine
   end
 
   def run_specs(directory, tests, timeout_seconds:, bundle_path:, gemfile: "Gemfile")
-    rails = tests.include?(RAILS_BASELINE_SPEC)
-    gemfile = "Gemfile" unless rails
+    rails_examples = RAILS_EXAMPLES.values_at(*tests).compact
+    gemfile = "Gemfile" if rails_examples.empty?
     report = File.join(directory, "rspec-report.json")
     log = File.join(directory, "rspec-output.log")
-    tmp = File.join(directory, "tmp")
-    FileUtils.mkdir_p(tmp)
+    tmp = Dir.mktmpdir("ripr-engine-specs-")
     FileUtils.rm_f(report)
     environment = { "BUNDLE_GEMFILE" => File.join(directory, gemfile), "BUNDLE_LOCKFILE" => nil, "BUNDLE_PATH" => bundle_path,
                     "RUBYLIB" => nil, "RUBYOPT" => "-rbundler/setup", "SPEC_OPTS" => nil, "TMPDIR" => tmp }
@@ -385,22 +396,25 @@ module SelfMutateEngine
     pid = Process.spawn(environment, *command, chdir: directory, pgroup: true, out: log, err: %i[child out])
     result = begin
       _, status = Timeout.timeout(timeout_seconds) { Process.wait2(pid) }
-      classify(status, report, log, rails: rails)
+      classify(status, report, log, rails_examples:)
     rescue Timeout::Error
       cleanup_error = stop_processes(pid)
       Process.wait(pid)
       { "status" => "timeout", "cleanup_error" => cleanup_error }.compact
     end
     result.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
+  ensure
+    FileUtils.remove_entry(tmp) if tmp
   end
 
-  def classify(status, report, log, rails:)
+  def classify(status, report, log, rails_examples:)
     return { "status" => "error", "error" => "RSpec terminated by signal #{status.termsig}" } if status.signaled?
 
     data = JSON.parse(File.read(report))
-    if status.success? && rails
-      example = data.fetch("examples").find { |entry| entry.fetch("full_description") == RAILS_BASELINE_EXAMPLE }
-      return { "status" => "error", "error" => "RSpec did not pass the Rails baseline example" } unless example&.fetch("status") == "passed"
+    if status.success? && !rails_examples.empty?
+      passed = data.fetch("examples").filter_map { |entry| entry.fetch("full_description") if entry.fetch("status") == "passed" }
+      missing = rails_examples - passed
+      return { "status" => "error", "error" => "RSpec did not pass selected Rails examples: #{missing.join(', ')}" } unless missing.empty?
     end
 
     summary = data.fetch("summary")
