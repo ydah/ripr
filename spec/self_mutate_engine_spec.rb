@@ -191,7 +191,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     rails_suite = SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile")
     description = "uses both configured Rails workers for ordinary mutation trials"
     workers = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb", description)
-    expect(rails_suite).to eq([workers, SelfMutateEngine::RAILS_BASELINE_SPEC, *suite])
+    expect(rails_suite).to eq([SelfMutateEngine::RAILS_DEFERRED_CACHE_SPEC, workers, SelfMutateEngine::RAILS_BASELINE_SPEC, *suite])
 
     preparation = mutant.merge(subject: "Ripr::Engine::Runner#prepare_rails_workers")
     expect(SelfMutateEngine.suite(preparation, gemfile: SelfMutateEngine::RAILS_GEMFILE))

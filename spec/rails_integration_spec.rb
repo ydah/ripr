@@ -436,6 +436,81 @@ if ENV["RIPR_TEST_RAILS"]
       expect(diagnostics.last).to include("reach-map fallback: Rails database inputs changed or are unknown")
     end
 
+    it "prepares the result cache only if a reach run with an opaque Rails boot falls back" do
+      with_rails_project do |directory|
+        File.write(File.join(directory, ".gitignore"), "/tmp/\n/log/\n/.ripr/\n/test.sqlite3*\n")
+        boot = File.join(directory, "config/environment.rb")
+        File.open(boot, "a") { |file| file.puts("Time.now") }
+        tests = File.join(directory, "test/widget_test.rb")
+        File.write(tests, <<~RUBY)
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            def test_stocked
+              marker = ".ripr/reject-selected-baseline"
+              if File.file?(marker)
+                File.unlink(marker)
+                flunk "reject this baseline attempt"
+              end
+              assert Widget.find_by!(label: "booted").stocked?
+              assert Widget.new(stock: 1).stocked?
+              refute Widget.new(stock: 0).stocked?
+            end
+
+            def test_unrelated = assert(true)
+          end
+        RUBY
+        git = ->(*args) { system("git", "-c", "maintenance.auto=false", *args, chdir: directory, exception: true) }
+        git.call("init", "-q")
+        git.call("add", ".")
+        git.call("-c", "user.name=Ripr Test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture")
+
+        FileUtils.mkdir_p(File.join(directory, ".ripr"))
+        audit = File.join(File.realpath(directory), ".ripr/cache-audit.rb")
+        File.write(audit, <<~RUBY)
+          require "ripr/cli"
+          require "ripr/engine/runner"
+
+          module ResultCacheAudit
+            def initialize(...)
+              File.write(".ripr/cache-initializations", "created\\n", mode: "a")
+              super
+            end
+          end
+          Ripr::Engine::ResultCache.prepend(ResultCacheAudit)
+        RUBY
+        env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{audit}" }
+        command = lambda do |*options|
+          output, error, status = Open3.capture3(env, RbConfig.ruby, executable, *options, "--rails",
+                                                 "--operators", "comparison", "--jobs", "1", chdir: directory)
+          expect(status.success?).to be(true), "#{output}\n#{error}"
+          [output, error]
+        end
+        command.call("reach-map")
+        source = File.join(directory, "app/models/widget.rb")
+        File.write(source, File.read(source).sub("stock >= MINIMUM_STOCK", "stock >= 1"))
+        flags = %w[--since HEAD --reach-map .ripr/reach-map.json --reporter agent]
+
+        output, diagnostic = command.call(*flags)
+        selected = JSON.parse(output)
+        expect(diagnostic).not_to include("reach-map fallback")
+        expect(selected.dig("run", "metrics", "baseline_tests_run")).to eq(1)
+        expect(selected.fetch("summary")).to include("killed" => 1)
+        log = File.join(directory, ".ripr/cache-initializations")
+        expect(File).not_to exist(log)
+
+        File.write(File.join(directory, ".ripr/reject-selected-baseline"), "")
+        output, diagnostic = command.call(*flags)
+        fallback = JSON.parse(output)
+        expect(diagnostic).to include("reach-map fallback: the selected baseline failed")
+        expect(fallback.dig("run", "metrics", "baseline_tests_run")).to eq(2)
+        expect(fallback.fetch("summary")).to eq(selected.fetch("summary"))
+        expect(File.read(log)).to eq("created\n")
+        expect(File).to exist(File.join(directory, ".ripr/snapshot.json"))
+      end
+    end
+
     it "narrows over unchanged gem templates and checks their bytes again on replay" do
       inputs, reports, diagnostics, shard, opaque = run_fixture(<<~RUBY)
         require "fileutils"

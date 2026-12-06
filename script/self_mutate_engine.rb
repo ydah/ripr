@@ -52,6 +52,8 @@ module SelfMutateEngine
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   rails_upload = "omits only verified Active Storage upload checksum reads from a reduced baseline"
   RAILS_UPLOAD_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_upload)
+  rails_deferred_cache = "prepares the result cache only if a reach run with an opaque Rails boot falls back"
+  RAILS_DEFERRED_CACHE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_deferred_cache)
   rails_workers = "uses both configured Rails workers for ordinary mutation trials"
   RAILS_WORKERS_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_workers)
   rails_product = "diagnoses zero products using the booted Rails worker database"
@@ -64,7 +66,8 @@ module SelfMutateEngine
     RAILS_WORKERS_SPEC => "Rails integration #{rails_workers}",
     RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}",
     RAILS_REACH_SPEC => "Rails integration #{rails_reach}",
-    RAILS_UPLOAD_SPEC => "Rails integration #{rails_upload}"
+    RAILS_UPLOAD_SPEC => "Rails integration #{rails_upload}",
+    RAILS_DEFERRED_CACHE_SPEC => "Rails integration #{rails_deferred_cache}"
   }.freeze
   RAILS_REACH_SUBJECTS = %w[
     Ripr::Engine::ReachMap#capture
@@ -142,7 +145,8 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
       RAILS_BASELINE_SPEC
     ],
-    "run_project" => ["spec/shard_cli_spec.rb", RAILS_WORKERS_SPEC, RAILS_BASELINE_SPEC],
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_DEFERRED_CACHE_SPEC, RAILS_WORKERS_SPEC, RAILS_BASELINE_SPEC],
+    "use_reach_baseline" => [RAILS_DEFERRED_CACHE_SPEC],
     "with_project" => [
       focused_spec("spec/reach_map_cli_spec.rb", "records the full baseline with the \#{loader || 'default'} loader"),
       SHARD_BASELINE_SPEC
@@ -299,8 +303,10 @@ module SelfMutateEngine
 
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
-      return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, REACH_FALLBACK_SPEC, "spec/shard_cli_spec.rb",
-              *SUITES.fetch(file)]
+      tests = ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, REACH_FALLBACK_SPEC, "spec/shard_cli_spec.rb",
+               *SUITES.fetch(file)]
+      tests.unshift(RAILS_DEFERRED_CACHE_SPEC) if gemfile == RAILS_GEMFILE
+      return tests
     end
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
