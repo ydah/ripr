@@ -258,8 +258,23 @@ RSpec.describe "Engine and runtime self-mutation" do
       expect(SelfMutateEngine.suite(mutant)).to eq([*scheduler_specs, "spec/literal_products_spec.rb"])
     end
 
-    ordinary_mutant = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
-    expect(SelfMutateEngine.suite(ordinary_mutant)).to eq(scheduler_specs)
+    diagnose = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
+    fallback = SelfMutateEngine.focused_spec("spec/literal_products_spec.rb",
+                                             "preserves the existing exit trials before running a separate product fallback")
+    expect(SelfMutateEngine.suite(diagnose)).to eq([fallback, *scheduler_specs])
+  end
+
+  it "runs the Rails zero-product fixture for scheduler worker selection" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/scheduler.rb" }
+    scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
+    %w[execute observe_trials].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to eq(scheduler_specs)
+      expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+        .to eq([SelfMutateEngine::RAILS_PRODUCT_SPEC, *scheduler_specs])
+    end
   end
 
   it "adds product and reach-map evidence examples to result-cache mutations" do

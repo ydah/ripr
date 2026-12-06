@@ -186,6 +186,7 @@ if ENV["RIPR_TEST_RAILS"]
       status, report, created_test_database = run_fixture(<<~RUBY)
         require "ripr/cli"
         require "stringio"
+        require "timeout"
 
         File.open("app/models/widget.rb", "a") do |file|
           file.puts <<~MODEL
@@ -193,6 +194,10 @@ if ENV["RIPR_TEST_RAILS"]
               Duration = Struct.new(:seconds)
 
               def duration(minute)
+                Duration.new(minute * 60)
+              end
+
+              def worker_duration(minute)
                 Duration.new(minute * 60)
               end
             end
@@ -207,23 +212,31 @@ if ENV["RIPR_TEST_RAILS"]
             self.use_transactional_tests = false
 
             def test_zero_duration
-              assert_equal ["booted"], Widget.order(:id).pluck(:label)
+              assert_equal ["booted"], Widget.where(label: ["booted", "duration write"]).pluck(:label)
               widget = Widget.find_by!(label: "booted")
               assert_equal 0, widget.duration(0).seconds
+              Widget.create!(label: "duration write", stock: 1)
+            end
+
+            def test_worker_duration
+              assert_equal ["booted"], Widget.where(label: ["booted", "worker write"]).pluck(:label)
+              widget = Widget.find_by!(label: "booted")
+              minute = ENV.fetch("TEST_ENV_NUMBER").empty? ? 0 : 3
+              assert_instance_of Widget::Duration, widget.worker_duration(minute)
               Widget.create!(label: "worker write", stock: 1)
             end
           end
         TEST
 
         output = StringIO.new
-        args = %w[--rails --jobs 1 --operators arithmetic,integer_literal --reporter agent-v2]
-        status = Ripr::CLI.start(args, stdout: output)
+        args = %w[--rails --jobs 2 --operators arithmetic,integer_literal --reporter agent-v2]
+        status = Timeout.timeout(30) { Ripr::CLI.start(args, stdout: output) }
         puts JSON.generate([status, JSON.parse(output.string), File.exist?("test.sqlite3")])
       RUBY
 
       expect(status).to eq(0)
       gaps = report.fetch("gaps").select { |gap| gap.fetch("original") == "60" }
-      expect(gaps.size).to eq(3)
+      expect(gaps.map { |gap| gap.fetch("subject") }.tally).to eq("Widget#duration" => 3, "Widget#worker_duration" => 3)
       expect(gaps).to all(include("stage" => "not_propagated", "suggested_inputs" => [[3, 60]],
                                   "hint" => a_string_including("native Integer")))
       expect(created_test_database).to be(false)
