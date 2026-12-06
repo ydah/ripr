@@ -732,12 +732,12 @@ module Ripr
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
           run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
-          if @sharding
-            result = run.call
-          elsif reach_selection
+          if reach_selection
             result, compiled = reach_selection.capture_ruby_inputs(&run)
             result["reach_inputs_match"] = result["success"] && reach_selection.matching_ruby_inputs?(compiled) &&
                                            reach_selection.required_inputs_match?
+          elsif @sharding
+            result = run.call
           else
             result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
             result["test_load_inputs"] = inputs
