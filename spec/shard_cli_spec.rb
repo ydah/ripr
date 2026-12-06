@@ -460,7 +460,7 @@ RSpec.describe "ripr shared shard plan" do
 
   {
     boot: "loaded tests, boot inputs, or database",
-    baseline: "Ruby dependencies loaded by the baseline"
+    baseline: "dependencies loaded by the baseline"
   }.each do |phase, message|
     it "rejects changed Ruby dependencies loaded during #{phase}" do
       with_project do |directory|

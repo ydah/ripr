@@ -165,6 +165,7 @@ module Ripr
           result = run_baseline do
             baseline = reach_map.capture(loading: false) { run_baseline_tests(adapter, nil) }
             baseline.merge("observations" => reach_map.observations, "required_inputs" => reach_map.required_inputs,
+                           "gem_templates" => reach_map.gem_templates,
                            "external_features" => reach_map.external_required_inputs)
           end
           [result, tests, database_inputs]

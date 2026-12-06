@@ -158,7 +158,8 @@ module Ripr
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
         end
 
-        result.merge("test_load_inputs" => self.class.feature_inputs($LOADED_FEATURES - existing))
+        inputs = self.class.feature_inputs($LOADED_FEATURES - existing).merge(@capture.template_inputs)
+        result.merge("test_load_inputs" => inputs)
       end
 
       def boot_identity(framework, paths, tests, rails, load_reached)
@@ -197,7 +198,7 @@ module Ripr
           raise ArgumentError, "shard plan has invalid test load inputs"
         end
         unless self.class.feature_inputs(inputs.keys) == inputs
-          raise ArgumentError, "shard plan does not match Ruby dependencies loaded by the baseline"
+          raise ArgumentError, "shard plan does not match dependencies loaded by the baseline"
         end
 
         @test_load_inputs = inputs
