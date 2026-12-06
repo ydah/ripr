@@ -36,6 +36,8 @@ module SelfMutateEngine
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
   PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
+  PRODUCT_FALLBACK_SPEC = focused_spec("spec/literal_products_spec.rb",
+                                       "preserves the existing exit trials before running a separate product fallback")
   RESULT_CACHE_PRODUCT_SPECS = {
     "Ripr::Engine::ResultCache#valid_record?" => focused_spec(
       "spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"
@@ -49,6 +51,7 @@ module SelfMutateEngine
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   rails_product = "diagnoses zero products using the booted Rails worker database"
   RAILS_PRODUCT_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_product)
+  RAILS_PRODUCT_WORKER_SUBJECTS = %w[Ripr::Engine::Scheduler#execute Ripr::Engine::Scheduler#observe_trials].freeze
   rails_reach = "selects Rails tests with a matching reach map and falls back when SQLite inputs change"
   RAILS_REACH_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_reach)
   RAILS_EXAMPLES = {
@@ -285,6 +288,10 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
     return [*SUITES.fetch(file), SHARD_CACHE_REFRESH_SPEC] if subject == "Ripr::Engine::ResultCache#test_load_inputs_changed?"
+
+    return [PRODUCT_FALLBACK_SPEC, *SUITES.fetch(file)] if subject == "Ripr::Engine::Scheduler#diagnose"
+
+    return [RAILS_PRODUCT_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && RAILS_PRODUCT_WORKER_SUBJECTS.include?(subject)
 
     if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
       tests = [*SUITES.fetch(file), "spec/literal_products_spec.rb"]
