@@ -198,6 +198,20 @@ RSpec.describe "mutation execution" do
     expect(Integer(output)).to eq(0)
   end
 
+  it "preserves the system error when a worker pipe cannot be opened" do
+    code = <<~RUBY
+      Process.setrlimit(:NOFILE, 0)
+      begin
+        Ripr::Engine::Child.call(timeout_ms: 1000) { {} }
+      rescue SystemCallError => error
+        puts error.class.name
+      end
+    RUBY
+    output, error, status = run_worker_program(code)
+    expect(status).to be_success, error
+    expect(output).to eq("Errno::EMFILE\n")
+  end
+
   it "stops and reaps running workers if a later task cannot be scheduled" do
     Dir.mktmpdir do |directory|
       finished = File.join(directory, "finished")
