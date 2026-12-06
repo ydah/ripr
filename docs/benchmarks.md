@@ -86,7 +86,9 @@ With 64 untracked shard artifacts in `.ripr/`, six rounds on the same Fizzy chan
 
 Without a prior `.ripr/` directory, twelve alternating pairs on the updated revision measured median wall times of 4.78 seconds (4.58–5.91) for Rails and 4.93 seconds (4.83–5.46) for the diff run. The diff finished within the Rails test time in two of twelve pairs. All 24 timed commands passed. All twelve diff reports matched the 831-test control byte for byte. The first attempt at the full control failed a Fizzy ID assertion and passed on retry.
 
-Use the setup above with Ruby 3.4.7 and 12 workers. The two measurements used `bundle exec ruby /path/to/ripr/exe/ripr` with the same flags. For the clean runs, start each command without `.ripr/` and alternate the command order across twelve pairs. For the artifact runs, create four untracked report files in each of 16 subdirectories under `.ripr/previous-shards/` before each timed command. Use the same recorded map for both revisions in the artifact runs and run each possible order of the Rails command and the two diff commands once.
+In a six-round comparison on the same revision, the median was 4.94 seconds (4.92–5.25) with `bundle exec ripr`, 4.97 seconds (4.94–5.04) with `bundle exec ruby /path/to/ripr/exe/ripr`, and 4.88 seconds (4.82–5.29) for Rails. Both diff commands ran 65 tests and matched the full control.
+
+Use the setup above with Ruby 3.4.7 and 12 workers. Use the same command form to record and replay each map. Bundler loads a different set of Ruby files when the invocation changes, which can trigger a full baseline. For the clean runs, start each command without `.ripr/` and alternate the command order across twelve pairs. For the artifact runs, create four untracked report files in each of 16 subdirectories under `.ripr/previous-shards/` before each timed command. Use the same recorded map for both revisions in the artifact runs and run each possible order of the Rails command and the two diff commands once.
 
 ### Cross-tool verdicts
 
