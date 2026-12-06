@@ -1315,7 +1315,15 @@ RSpec.describe "ripr reach-map selection" do
     observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
     tests = minitest.sub("assert(Sample.positive?)", observer)
     Dir.mktmpdir("ripr-external-reader") do |library|
-      write(library, "adapter.rb", "module Adapter; def self.read(path) = File.binread(path); end")
+      write(library, "adapter.rb", <<~RUBY)
+        module Adapter
+          def self.read(path, hops = 24)
+            return File.binread(path) if hops.zero?
+
+            read(path, hops - 1)
+          end
+        end
+      RUBY
       write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
       options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
       environment = { "RUBYOPT" => options.join(" ") }
