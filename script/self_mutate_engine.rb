@@ -61,7 +61,10 @@ module SelfMutateEngine
   RAILS_PRODUCT_WORKER_SUBJECTS = %w[Ripr::Engine::Scheduler#execute Ripr::Engine::Scheduler#observe_trials].freeze
   rails_reach = "selects Rails tests with a matching reach map and falls back when SQLite inputs change"
   RAILS_REACH_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_reach)
+  rails_gem_template = "narrows over unchanged gem templates and checks their bytes again on replay"
+  RAILS_GEM_TEMPLATE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_gem_template)
   RAILS_EXAMPLES = {
+    RAILS_GEM_TEMPLATE_SPEC => "Rails integration #{rails_gem_template}",
     RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
     RAILS_WORKERS_SPEC => "Rails integration #{rails_workers}",
     RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}",
@@ -69,6 +72,11 @@ module SelfMutateEngine
     RAILS_UPLOAD_SPEC => "Rails integration #{rails_upload}",
     RAILS_DEFERRED_CACHE_SPEC => "Rails integration #{rails_deferred_cache}"
   }.freeze
+  GEM_TEMPLATE_SUBJECTS = %w[
+    Ripr::Engine::ReachMap#gem_template_key
+    Ripr::Engine::ReachMap#gem_templates
+    Ripr::Engine::ReachMap#matching_gem_templates?
+  ].freeze
   RAILS_REACH_SUBJECTS = %w[
     Ripr::Engine::ReachMap#capture
     Ripr::Engine::ReachMap#matching_required_inputs?
@@ -289,6 +297,8 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    return [RAILS_GEM_TEMPLATE_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && GEM_TEMPLATE_SUBJECTS.include?(subject)
+
     if gemfile == RAILS_GEMFILE
       return [RAILS_UPLOAD_SPEC] if file == "storage_upload_reads.rb"
       return [RAILS_REACH_SPEC, RAILS_UPLOAD_SPEC, *SUITES.fetch(file)] if subject == "Ripr::Engine::ReachMap#capture"
@@ -461,8 +471,7 @@ module SelfMutateEngine
     gemfile = "Gemfile" if rails_examples.empty?
     report = File.join(directory, "rspec-report.json")
     log = File.join(directory, "rspec-output.log")
-    tmp = File.join(directory, "tmp")
-    FileUtils.mkdir_p(tmp)
+    tmp = Dir.mktmpdir("ripr-engine-specs-")
     FileUtils.rm_f(report)
     environment = { "BUNDLE_GEMFILE" => File.join(directory, gemfile), "BUNDLE_LOCKFILE" => nil, "BUNDLE_PATH" => bundle_path,
                     "RUBYLIB" => nil, "RUBYOPT" => "-rbundler/setup", "SPEC_OPTS" => nil, "TMPDIR" => tmp }
@@ -480,6 +489,8 @@ module SelfMutateEngine
       { "status" => "timeout", "cleanup_error" => cleanup_error }.compact
     end
     result.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
+  ensure
+    FileUtils.remove_entry(tmp) if tmp
   end
 
   def classify(status, report, log, rails_examples:)

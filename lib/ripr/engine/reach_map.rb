@@ -376,7 +376,8 @@ module Ripr
 
         @template_reader_path = path
         @template_readers = Hash.new(0)
-        @template_gem_roots = Gem.loaded_specs.transform_values { |spec| "#{File.expand_path(spec.full_gem_path)}/" }
+        @template_gem_roots = Gem.loaded_specs.map { |name, spec| [name, "#{File.expand_path(spec.full_gem_path)}/"] }
+                                 .sort_by { |_, root| -root.bytesize }
         trace = TracePoint.new(:call, :return) do |event|
           thread = Thread.current
           if event.event == :call
