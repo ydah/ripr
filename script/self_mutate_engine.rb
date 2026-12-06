@@ -435,26 +435,39 @@ module SelfMutateEngine
 
   def stop_processes(pid)
     descendants = [pid]
-    send_signal("STOP", -pid)
-    2.times do
-      output, status = Open3.capture2("ps", "-eo", "pid=,ppid=")
-      raise "Cannot inspect Engine/runtime test process tree" unless status.success?
-
-      rows = output.lines.map { |line| line.split.map(&:to_i) }
-      loop do
-        children = rows.filter_map { |child, parent| child if descendants.include?(parent) && !descendants.include?(child) }
-        break if children.empty?
-
-        descendants.concat(children)
-      end
-      descendants.each { |child| send_signal("STOP", child) }
+    cleanup_errors = []
+    try_signal = lambda do |signal, target|
+      send_signal(signal, target)
+    rescue Errno::EACCES, Errno::EPERM => e
+      cleanup_errors << "#{signal} PID #{target}: #{e.message}"
     end
-    nil
-  rescue Errno::EACCES, Errno::EPERM => e
-    e.message
-  ensure
-    send_signal("KILL", -pid)
-    descendants.reverse_each { |child| send_signal("KILL", child) }
+
+    begin
+      try_signal.call("STOP", -pid)
+      2.times do
+        output, status = Open3.capture2("ps", "-eo", "pid=,ppid=")
+        unless status.success?
+          cleanup_errors << "Cannot inspect Engine/runtime test process tree"
+          break
+        end
+
+        rows = output.lines.map { |line| line.split.map(&:to_i) }
+        loop do
+          children = rows.filter_map { |child, parent| child if descendants.include?(parent) && !descendants.include?(child) }
+          break if children.empty?
+
+          descendants.concat(children)
+        end
+        descendants.each { |child| try_signal.call("STOP", child) }
+      end
+    rescue Errno::EACCES, Errno::EPERM => e
+      cleanup_errors << e.message
+    ensure
+      try_signal.call("KILL", -pid)
+      descendants.reverse_each { |child| try_signal.call("KILL", child) unless child == pid }
+      send_signal("KILL", pid)
+    end
+    cleanup_errors.join("\n") unless cleanup_errors.empty?
   end
 
   def send_signal(signal, target)
