@@ -949,12 +949,16 @@ RSpec.describe "ripr reach-map selection" do
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(directory, base))).to eq(1)
+      full = report(directory, base)
+      expect(baseline_count(full)).to eq(2)
+      expect(baseline_count(report(directory, base))).to eq(0)
 
       File.unlink(File.join(directory, ".ripr/reach-map.json"))
       fallback = select_report(directory, base) do |diagnostic|
         expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
       end
       expect(baseline_count(fallback)).to eq(2)
+      expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
     end
   end
 

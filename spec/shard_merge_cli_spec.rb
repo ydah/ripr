@@ -5,6 +5,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "shellwords"
 require "tmpdir"
 
 RSpec.describe "ripr merge" do
@@ -80,6 +81,23 @@ RSpec.describe "ripr merge" do
       changed = JSON.parse(ripr(directory, *options, environment: enabled))
       expect(changed.dig("run", "metrics")).to include("reused" => 0, "baseline_tests_run" => 1)
       expect(changed.fetch("summary")).to include("killed" => 0, "not_reached" => 1)
+    end
+  end
+
+  it "ignores a merged snapshot whose shard environment disagrees with its cache key" do
+    in_project do |directory|
+      options = %w[--operators comparison --reporter agent]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      ripr(directory, "merge", ".ripr/report/shard.json", *options)
+
+      path = File.join(directory, ".ripr/snapshot.json")
+      snapshot = JSON.parse(File.read(path))
+      snapshot.fetch("shard_inputs")["environment"] = Digest::SHA256.hexdigest("different environment")
+      File.write(path, JSON.generate(snapshot))
+
+      report = JSON.parse(ripr(directory, *options))
+      expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
     end
   end
 
@@ -207,6 +225,35 @@ RSpec.describe "ripr merge" do
         end
         expect(outputs.map { |path| File.binread(path) }).to eq(previous)
       end
+    end
+  end
+
+  it "keeps the project bootstrap command in merged diagnostic suggestions" do
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+      class SampleTest < Minitest::Test
+        def test_adult
+          assert FIXTURE_BOOTED
+          assert Sample.adult?(20)
+        end
+      end
+    RUBY
+    in_project(test_source: test) do |directory|
+      boot = ".ripr/fixture boot.rb"
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, boot), "FIXTURE_BOOTED = true\n")
+      options = ["--operators", "comparison", "--boot", boot]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+
+      report = ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "agent")
+      gap = JSON.parse(report).fetch("gaps").fetch(0)
+      rerun = Shellwords.split(gap.fetch("rerun"))
+      expect(rerun).to eq(["ripr", "--only", gap.fetch("id"), "--boot", boot])
+      expect(Shellwords.split(gap.fetch("accept"))).to eq(["ripr", "accept", gap.fetch("id"), "--boot", boot, "--reason", "..."])
+      verified = ripr(directory, *rerun.drop(1), "--reporter", "agent")
+      expect(JSON.parse(verified).fetch("gaps").fetch(0)).to include("id" => gap.fetch("id"), "kind" => "not_infected")
     end
   end
 
