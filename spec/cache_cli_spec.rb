@@ -539,6 +539,108 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  { "adding" => [nil, 18, 20], "editing" => [20, 18, 20], "removing" => [20, nil, 18] }.each do |change, (before, after, default)|
+    it "refreshes other tests' baseline observations when #{change} shared test setup" do
+      with_project do |directory|
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          class SampleTest < Minitest::Test
+            def test_adult
+              age = defined?(SHARED_TEST_AGE) ? SHARED_TEST_AGE : #{default}
+              assert Sample.adult?(age)
+            end
+          end
+        RUBY
+        setup = File.join(directory, "test/setup_test.rb")
+        write_setup = lambda do |age|
+          File.write(setup, <<~RUBY)
+            require "minitest/autorun"
+            SHARED_TEST_AGE = #{age}
+            class SetupTest < Minitest::Test
+              def test_age = assert(SHARED_TEST_AGE.positive?)
+            end
+          RUBY
+        end
+        write_setup.call(before) if before
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        after ? write_setup.call(after) : File.unlink(setup)
+        updated, = command(directory)
+        full, = command(directory, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => after ? 2 : 1, "reused" => 0)
+      end
+    end
+  end
+
+  it "refreshes retained tests when a registration hook changes their shared setup" do
+    with_project do |directory|
+      File.write(File.join(directory, "test/registration.rb"), <<~RUBY)
+        module SetupObserver
+          def inherited(test)
+            super
+            Object.const_set(:SHARED_TEST_AGE, 18) if test.name == "OptionalTest"
+          end
+        end
+        Minitest::Test.singleton_class.prepend(SetupObserver)
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        require_relative "registration"
+        class SampleTest < Minitest::Test
+          def test_adult
+            age = defined?(SHARED_TEST_AGE) ? SHARED_TEST_AGE : 20
+            assert Sample.adult?(age)
+          end
+        end
+      RUBY
+      cold, = command(directory)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+      File.write(File.join(directory, "test/z_optional_test.rb"), <<~RUBY)
+        class OptionalTest < Minitest::Test
+          def test_registration = assert(true)
+        end
+      RUBY
+      updated, = command(directory)
+      full, = command(directory, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
+  it "refreshes retained tests when they call a helper declared in another test file" do
+    with_project do |directory|
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_adult = assert(Sample.adult?(AgeTest.new(:test_age).age))
+        end
+      RUBY
+      helper = File.join(directory, "test/age_test.rb")
+      File.write(helper, <<~RUBY)
+        require "minitest/autorun"
+        class AgeTest < Minitest::Test
+          def age = 20
+          def test_age = assert(age.positive?)
+        end
+      RUBY
+      cold, = command(directory)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+      File.write(helper, File.read(helper).sub("def age = 20", "def age = 18"))
+      updated, = command(directory)
+      full, = command(directory, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
   it "invalidates unchanged caller results when a different target method changes" do
     with_project do |directory|
       File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
