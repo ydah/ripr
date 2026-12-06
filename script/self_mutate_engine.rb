@@ -284,8 +284,8 @@ module SelfMutateEngine
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
 
     if file == "runner.rb" && RUNNER_BASELINE_SPECS.key?(method)
-      tests = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)]
-      return gemfile == RAILS_GEMFILE ? tests : tests - RAILS_EXAMPLES.keys
+      rails, ordinary = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)].partition { |test| RAILS_EXAMPLES.key?(test) }
+      return gemfile == RAILS_GEMFILE ? rails + ordinary : ordinary
     end
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
     return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
