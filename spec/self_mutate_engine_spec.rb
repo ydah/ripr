@@ -447,6 +447,40 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "credits a kill only when its failing example passed on the original code" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-killing-example") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "module Fixture; def self.value = 1; end\n")
+      spec = File.join(directory, "spec/profile_spec.rb")
+      File.write(spec, <<~RUBY)
+        require_relative "../lib/ripr/engine/profile"
+        RSpec.describe "fixture" do
+          it "checks the alternate value when available" do
+            skip "unavailable" unless Fixture.value == 2
+            expect(Fixture.value).to eq(1)
+          end
+
+          it "requires a positive value" do
+            expect(Fixture.value).to be_positive
+          end
+        end
+      RUBY
+      variants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      ids = variants.select { |mutant| %w[0 2].include?(mutant.fetch(:mutated)) }.map { |mutant| mutant.fetch(:id) }
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 10, only: ids)
+
+      expect(report.fetch("mutants")).to contain_exactly(
+        include("mutated" => "0", "status" => "killed", "killed_by" => "fixture requires a positive value"),
+        include("mutated" => "2", "status" => "error", "error" => include("did not pass on original code"))
+      )
+      expect(report.fetch("baselines").fetch("spec/profile_spec.rb")).not_to have_key("passing_examples")
+      report.fetch("mutants").each { |mutant| expect(mutant).not_to have_key("failed_example") }
+    end
+  end
+
   it "rejects shards that passed different examples in the same original suite" do
     require_relative "../script/self_mutate_engine"
 
