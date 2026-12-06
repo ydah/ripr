@@ -343,7 +343,7 @@ if ENV["RIPR_TEST_RAILS"]
     end
 
     it "narrows over unchanged gem templates and checks their bytes again on replay" do
-      inputs, reports, diagnostics, shard = run_fixture(<<~RUBY)
+      inputs, reports, diagnostics, shard, opaque = run_fixture(<<~RUBY)
         require "fileutils"
         require "json"
         require "open3"
@@ -407,7 +407,14 @@ if ENV["RIPR_TEST_RAILS"]
           File.write(template, "ready again")
           _, shard_diagnostic = command.call("--shard", "1/1", expected: 1)
           shard = [plan.dig("identity", "test_load_inputs", template), shard_diagnostic]
-          puts JSON.generate([[JSON.parse(map)["gem_templates"], map.include?(directory)], reports, diagnostics, shard])
+
+          File.write(test, File.read(test).sub(template.dump, fallback.dump))
+          system("git", "-c", "maintenance.auto=false", "add", test, exception: true)
+          system("git", "-c", "maintenance.auto=false", "-c", "user.name=Ripr Test", "-c", "user.email=test@example.test",
+                 "commit", "-qm", "external template", exception: true)
+          command.call("reach-map")
+          opaque = JSON.parse(File.read(".ripr/reach-map.json")).fetch("opaque_tests")
+          puts JSON.generate([[JSON.parse(map)["gem_templates"], map.include?(directory)], reports, diagnostics, shard, opaque])
         end
       RUBY
 
@@ -416,6 +423,7 @@ if ENV["RIPR_TEST_RAILS"]
       expect(diagnostics).to all(include("reach-map fallback: required input files changed"))
       expect(inputs).to match([{ "ripr-test-views:app/views/widgets/status.html.erb" => a_string_matching(/\A[0-9a-f]{64}\z/) }, false])
       expect(shard).to match([Digest::SHA256.hexdigest("ready"), a_string_including("dependencies loaded by the baseline")])
+      expect(opaque).to eq(["WidgetTest#test_gem_template"])
     end
 
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
