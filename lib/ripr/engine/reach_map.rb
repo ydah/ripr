@@ -3,7 +3,9 @@
 require "tempfile"
 require "fileutils"
 require "json"
+require "rbconfig"
 require_relative "../core/call_graph"
+require_relative "../snapshot"
 require_relative "../version"
 
 module Ripr
@@ -67,7 +69,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 2, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 5, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -97,7 +99,7 @@ module Ripr
       def observations
         { "reach" => @reach.sort.to_h.transform_values { |ids| ids.keys.sort }, "unattributed" => @unattributed.keys.sort,
           "unresolved_files" => @unresolved_files.keys.sort, "opaque_tests" => @opaque_tests.keys.sort,
-          "opaque_load" => @opaque_load, "load_reads" => @load_reads.hexdigest }
+          "opaque_load" => @opaque_load || untracked_external_feature?, "load_reads" => @load_reads.hexdigest }
       end
 
       def matching_load?(digest)
@@ -117,6 +119,52 @@ module Ripr
 
       def test_inputs(paths)
         @test_inputs.merge(fingerprints(paths)).sort.to_h
+      end
+
+      def required_inputs
+        prefix = "#{@root}/"
+        paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true)
+      end
+
+      def untracked_external_feature?
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.any? do |path|
+          next false unless path.start_with?("/") && !path.start_with?(prefix)
+
+          File.realpath(path).start_with?(prefix)
+        rescue SystemCallError, ArgumentError
+          true
+        end
+      end
+
+      def external_required_inputs
+        libraries = RbConfig::CONFIG.values_at(*%w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir])
+        libraries << File.expand_path("../..", __dir__)
+        if defined?(Gem)
+          libraries.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } })
+        end
+        installed = libraries.compact.uniq.select { |path| File.directory?(path) }.flat_map do |path|
+          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
+        end
+
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.filter_map do |path|
+          next unless path.start_with?("/") && !path.start_with?(prefix)
+
+          resolved = File.realpath(path)
+          next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
+
+          return nil unless File.file?(resolved)
+
+          [digest(path), Snapshot.feature_fingerprint(path, root: @root, resolved:)]
+        end.sort.to_h
+      rescue SystemCallError, IOError, ArgumentError
+        nil
+      end
+
+      def matching_required_inputs?(inputs)
+        inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
       end
 
       def test_metadata(test)
@@ -145,12 +193,14 @@ module Ripr
 
         raise ArgumentError, "Git HEAD changed during reach-map capture" unless git.clean_head == base
 
-        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs?
+        required = result.fetch("required_inputs")
+        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs? && matching_required_inputs?(required)
 
         inputs = test_inputs(test_files + tests.values.map { |test| test.fetch("file") })
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
                                     "framework" => framework, "database_inputs" => database_inputs, "tests" => tests,
-                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files)
+                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files,
+                                    "required_inputs" => required, "external_features" => result.fetch("external_features"))
         atomic_write(manifest.merge(result.fetch("observations")))
         PATH
       end
@@ -330,19 +380,26 @@ module Ripr
         path && !path.start_with?("<", "(") && File.expand_path(path, @root).start_with?("#{@root}/")
       end
 
-      def relative_input(path)
+      def relative_input(path, resolved: nil)
         absolute = File.expand_path(path, @root)
-        unless absolute.start_with?("#{@root}/") && File.realpath(absolute).start_with?("#{@root}/")
+        unless absolute.start_with?("#{@root}/") && (resolved || File.realpath(absolute)).start_with?("#{@root}/")
           raise ArgumentError, "reach-map requires project inputs inside the Git worktree: #{path}"
         end
 
         absolute.delete_prefix("#{@root}/")
       end
 
-      def fingerprints(paths)
+      def fingerprints(paths, track_resolution: false)
         absolute_paths = paths.map { |path| File.expand_path(path, @root) }
         absolute_paths.uniq.sort.select { |path| File.file?(path) }.to_h do |path|
-          [relative_input(path), Digest::SHA256.file(path).hexdigest]
+          resolved = File.realpath(path)
+          relative = relative_input(path, resolved:)
+          checksum = if track_resolution
+                       Snapshot.feature_fingerprint(path, root: @root, resolved:)
+                     else
+                       Digest::SHA256.file(resolved).hexdigest
+                     end
+          [relative, checksum]
         end
       end
 
