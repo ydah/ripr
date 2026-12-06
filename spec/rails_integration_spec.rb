@@ -350,10 +350,15 @@ if ENV["RIPR_TEST_RAILS"]
 
         Dir.mktmpdir("ripr-gem-views") do |directory|
           directory = File.realpath(directory)
-          gemspec = File.join(directory, "specifications/ripr-test-views-1.0.gemspec")
+          outer_spec = File.join(directory, "specifications/ripr-view-bundle-1.0.gemspec")
+          nested = File.join(directory, "gems/ripr-view-bundle-1.0/vendor/bundle")
+          gemspec = File.join(nested, "specifications/ripr-test-views-1.0.gemspec")
           relative = "app/views/widgets/status.html.erb"
-          template = File.join(directory, "gems/ripr-test-views-1.0", relative)
+          template = File.join(nested, "gems/ripr-test-views-1.0", relative)
           initializer = <<~CODE
+            outer = Gem::Specification.new("ripr-view-bundle", "1.0")
+            outer.loaded_from = \#{outer_spec.dump}
+            outer.activate
             spec = Gem::Specification.new("ripr-test-views", "1.0")
             spec.loaded_from = \#{gemspec.dump}
             spec.activate
