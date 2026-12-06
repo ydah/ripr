@@ -50,6 +50,8 @@ module SelfMutateEngine
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  RAILS_UPLOAD_SPEC = focused_spec("spec/rails_integration_spec.rb",
+                                   "omits only verified Active Storage upload checksum reads from a reduced baseline")
   SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                              "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
@@ -246,6 +248,13 @@ module SelfMutateEngine
   def suite(mutant, gemfile: "Gemfile")
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
+    if gemfile == RAILS_GEMFILE
+      return [RAILS_UPLOAD_SPEC, RAILS_BASELINE_SPEC] if file == "storage_upload_reads.rb"
+      if %w[Ripr::Engine::ReachMap#capture Ripr::Engine::ReachMap#observe_file].include?(subject)
+        return [RAILS_UPLOAD_SPEC, RAILS_BASELINE_SPEC, *SUITES.fetch(file)]
+      end
+    end
+
     return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
     return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)
 
