@@ -38,16 +38,15 @@ Use the Fizzy setup above with `--rails --full --profile --jobs 4 --timeout-base
 
 ### Rails pull request with a recorded reach map
 
-Five alternating pairs on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, measured the SQLite suite at the merge commit of Fizzy's time window parser refactor. The timings cover the whole command after database setup and reach-map recording. [Fizzy PR #2135](https://github.com/basecamp/fizzy/pull/2135) · [Measured ripr revision](https://github.com/ydah/ripr/commit/62ddacea039e5c26d7eae92c01f6ba7a2c685b15)
+Six rounds on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, measured the SQLite suite at the merge commit of Fizzy's time window parser refactor. Each round used a different order for the three commands. The timings cover the whole command after database setup and reach-map recording. [Fizzy PR #2135](https://github.com/basecamp/fizzy/pull/2135)
 
 | Command | Tests run | Median wall time (observed range), seconds |
 | --- | ---: | ---: |
-| `bin/rails test` | 831 | 4.96 (4.90 to 6.08) |
-| `ripr --since … --reach-map …` | 56 | 4.53 (4.45 to 5.75) |
+| `bin/rails test` | 831 | 6.98 (6.30 to 8.96) |
+| `ripr --since … --reach-map …` at `f4927fa` | 100 | 9.19 (8.46 to 9.83) |
+| `ripr --since … --reach-map …` at `3bdecb3` | 84 | 7.07 (6.62 to 7.89) |
 
-Ripr ran in less time in four of the five pairs. The ranges overlap. A separate full ripr baseline ran 831 tests and produced the same mutation report as every reach-map run. All 13 variants were killed, with zero errors or timeouts.
-
-With library file-read checks and Rails template fingerprints, the same replay ran 100 of 831 baseline tests. Its mutation report matched the report from the full baseline byte-for-byte. [Measured ripr revision](https://github.com/ydah/ripr/commit/f93f90c9c83535d34c90ac2b410dc34c5c24bcc3)
+Tracking gem templates cut the median diff run by 23%. The updated diff run finished ahead of the ordinary test command in three of six rounds, with a median 0.09 seconds longer. Every diff run produced the same report as a full ripr baseline of 831 tests. All 13 variants were killed, with zero errors or timeouts. [Previous ripr revision](https://github.com/ydah/ripr/commit/f4927fa31d5c883d0995f9e210ac84cfff1f8abe) · [Updated ripr revision](https://github.com/ydah/ripr/commit/3bdecb377f282a7f657077a098240ecb1a759e48)
 
 To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
 
@@ -74,7 +73,7 @@ cp .ripr/reach-map.json "$map"
 git switch --detach "$head"
 ```
 
-Keep Rails parallelism at its upstream default. Alternate these two commands five times.
+Keep Rails parallelism at its upstream default. Record a separate map with each ripr revision. Run the ordinary Rails command once and the diff command once for each revision in each round. Use each of the six possible command orders once.
 
 ```bash
 BUNDLE_GEMFILE="$app_gemfile" bin/rails test
