@@ -62,6 +62,18 @@ module Ripr
         @capture.capture(methods: false, &)
       end
 
+      def capture_ruby_inputs(&)
+        @capture.capture_ruby_inputs(&)
+      end
+
+      def matching_ruby_inputs?(inputs)
+        @capture.matching_ruby_inputs?(inputs, required: @required_inputs, external: @external_features)
+      end
+
+      def current_ruby_inputs_match?(inputs)
+        @capture.matching_ruby_inputs?(inputs)
+      end
+
       def required_inputs_match?
         @external_features.is_a?(Hash) &&
           @capture.matching_required_inputs?(@required_inputs, observed: @capture.required_inputs) &&
