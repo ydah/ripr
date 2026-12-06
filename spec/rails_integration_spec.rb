@@ -425,6 +425,68 @@ if ENV["RIPR_TEST_RAILS"]
       expect(opaque).to eq(["WidgetTest#test_gem_template"])
     end
 
+    it "omits only verified Active Storage upload checksum reads from a reduced baseline" do
+      with_rails_project do |directory|
+        File.write(File.join(directory, ".gitignore"), "/tmp/\n/log/\n/.ripr/\n/test.sqlite3*\n")
+        File.write(File.join(directory, "test/storage_test.rb"), <<~'RUBY')
+          require "minitest/autorun"
+          require "active_storage"
+          require "active_storage/service/disk_service"
+          require "stringio"
+
+          class StorageTest < Minitest::Test
+            class AlternateInput < StringIO; end
+
+            def test_memory_upload
+              upload(StringIO.new("content"))
+            end
+
+            def test_unknown_upload_input
+              upload(AlternateInput.new("content"))
+            end
+
+            def test_independent_read
+              service = upload(StringIO.new("content"))
+              assert_equal "content", service.download("sampleobject")
+            end
+
+            private
+
+            def upload(io)
+              root = File.join(Dir.pwd, "tmp/objects", "#{Process.pid}-#{name}")
+              service = ActiveStorage::Service::DiskService.new(root: root)
+              checksum = OpenSSL::Digest::MD5.base64digest("content")
+              service.upload("sampleobject", io, checksum: checksum)
+              service
+            end
+          end
+        RUBY
+        git = ->(*args) { system("git", "-c", "maintenance.auto=false", *args, chdir: directory, exception: true) }
+        git.call("init", "-q")
+        git.call("add", ".")
+        git.call("-c", "user.name=Ripr Test", "-c", "user.email=test@example.test", "commit", "-qm", "fixture")
+
+        command = lambda do |*options|
+          output, error, status = Open3.capture3(RbConfig.ruby, executable, *options, "--rails", "--operators", "comparison",
+                                                 "--jobs", "1", chdir: directory)
+          expect(status.success?).to be(true), "#{output}\n#{error}"
+          output
+        end
+        command.call("reach-map")
+        artifact = JSON.parse(File.read(File.join(directory, ".ripr/reach-map.json")))
+        expect(artifact.fetch("opaque_tests"))
+          .to contain_exactly("StorageTest#test_unknown_upload_input", "StorageTest#test_independent_read")
+
+        source = File.join(directory, "app/models/widget.rb")
+        File.write(source, File.read(source).sub("stock >= MINIMUM_STOCK", "stock >= 1"))
+        selection = JSON.parse(command.call("--since", "HEAD", "--reach-map", ".ripr/reach-map.json", "--reporter", "agent"))
+        full = JSON.parse(command.call("--since", "HEAD", "--reporter", "agent"))
+        expect(selection.dig("run", "metrics", "baseline_tests_run")).to eq(3)
+        expect(full.dig("run", "metrics", "baseline_tests_run")).to eq(4)
+        expect(selection.fetch("summary")).to eq(full.fetch("summary"))
+      end
+    end
+
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
       it "clones disconnected PostgreSQL snapshots and falls back to the same captured data" do
         results = run_fixture(<<~'RUBY', url: postgresql_url)
