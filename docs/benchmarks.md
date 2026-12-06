@@ -48,6 +48,8 @@ Six rounds on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, measured the S
 
 Tracking gem templates cut the median diff run by 23%. The updated diff run finished ahead of the ordinary test command in three of six rounds, with a median 0.09 seconds longer. Every diff run produced the same report as a full ripr baseline of 831 tests. All 13 variants were killed, with zero errors or timeouts. [Previous ripr revision](https://github.com/ydah/ripr/commit/f4927fa31d5c883d0995f9e210ac84cfff1f8abe) · [Updated ripr revision](https://github.com/ydah/ripr/commit/3bdecb377f282a7f657077a098240ecb1a759e48)
 
+In six more rounds on the same workload, skipping result-cache dependency tracking in selected runs lowered median wall time from 6.98 seconds (6.34–7.66) to 6.72 seconds (6.31–7.53). The ordinary test suite took 6.96 seconds at the median (6.16–8.30). The updated diff run finished ahead of the ordinary suite in three of six rounds. Both diff revisions ran 84 baseline tests, and all twelve diff reports matched the full baseline report byte for byte. [Previous ripr revision](https://github.com/ydah/ripr/commit/2d10e5232e3f41db1ac50b361fb3471d0c5db33e) · [Updated ripr revision](https://github.com/ydah/ripr/commit/8c69b7b8ac1c1cc6e9d386f70e2a42beaeaab37b)
+
 To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
 
 ```bash
@@ -73,7 +75,7 @@ cp .ripr/reach-map.json "$map"
 git switch --detach "$head"
 ```
 
-Keep Rails parallelism at its upstream default. Record a separate map with each ripr revision. Run the ordinary Rails command once and the diff command once for each revision in each round. Use each of the six possible command orders once.
+Keep Rails parallelism at its upstream default. Record a separate map with each ripr revision. Run the ordinary Rails command once and the diff command once for each revision in each round. Use each of the six possible command orders once. Check the baseline test count and fallback warnings before comparing times.
 
 ```bash
 BUNDLE_GEMFILE="$app_gemfile" bin/rails test
