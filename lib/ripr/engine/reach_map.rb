@@ -74,7 +74,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 10, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 11, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -93,6 +93,10 @@ module Ripr
       def capture(loading: true, methods: true, &)
         directory_returns = start_directory_return_traces(loading)
         template_trace = start_template_trace unless loading
+        if !loading && @settings["rails"]
+          require_relative "storage_upload_reads"
+          @storage_upload_reads = StorageUploadReads.start(@root, @sources) { record_opaque }
+        end
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
@@ -109,6 +113,8 @@ module Ripr
           capture_tracepoint_calls(trace, loading, &)
         end
       ensure
+        @storage_upload_reads&.close
+        @storage_upload_reads = nil
         directory_returns&.reverse_each(&:disable)
         if template_trace
           template_trace.disable
@@ -438,6 +444,8 @@ module Ripr
       end
 
       def observe_file(event, loading)
+        return if @storage_upload_reads&.checksum_read?(event)
+
         name = event.method_id
         returning = event.event == :c_return
         if loading && FILE_READS[name] && event.event != :call
