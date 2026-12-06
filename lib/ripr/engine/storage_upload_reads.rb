@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "rbconfig"
+
 module Ripr
   module Engine
     class StorageUploadReads
@@ -19,17 +21,23 @@ module Ripr
         path = File.join(spec.full_gem_path, "lib/active_storage/service/disk_service.rb") if spec
         return unless path && upload.owner == service && upload.source_location&.first == path
 
-        new(root, sources, service, upload, opaque)
+        reader = Digest::Instance.instance_method(:file).source_location&.first
+        roots = [RbConfig::CONFIG.fetch("rubylibdir")]
+        digest = Gem.loaded_specs["digest"]
+        roots << File.join(digest.full_gem_path, "lib") if digest
+        return unless roots.any? { |root| reader == File.join(root, "digest.rb") }
+
+        new(root, sources, service, upload, reader, opaque)
       rescue ArgumentError, NameError
         nil
       end
 
-      def initialize(root, sources, service, upload, opaque)
+      def initialize(root, sources, service, upload, reader, opaque)
         @root = root
         @sources = sources
         @service = service
         @opaque = opaque
-        @digest_path = Digest::Instance.instance_method(:file).source_location&.first
+        @digest_path = reader
         @string = ::StringIO.instance_method(:string)
         @position = ::StringIO.instance_method(:pos)
         @uploads = {}
@@ -43,7 +51,7 @@ module Ripr
 
       def checksum_read?(event)
         state = @uploads[Fiber.current]&.last
-        return false unless state && state.test == R.current_test && @digest_path && event.path == @digest_path &&
+        return false unless state && state.test == R.current_test && event.path == @digest_path &&
                             event.method_id == :read && event.defined_class == IO && INSTANCE_OF.bind_call(event.self, File)
 
         if event.event == :c_call

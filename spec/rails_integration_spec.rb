@@ -450,14 +450,29 @@ if ENV["RIPR_TEST_RAILS"]
               assert_equal "content", service.download("sampleobject")
             end
 
+            def test_changed_upload_bytes
+              input = StringIO.new("content")
+              service = disk_service
+              service.instance_variable_set(:@upload_io, input)
+              def service.instrument(...)
+                @upload_io.string = "updated"
+                super(...)
+              end
+              service.upload("sampleobject", input, checksum: OpenSSL::Digest::MD5.base64digest("updated"))
+            end
+
             private
 
             def upload(io)
-              root = File.join(Dir.pwd, "tmp/objects", "#{Process.pid}-#{name}")
-              service = ActiveStorage::Service::DiskService.new(root: root)
+              service = disk_service
               checksum = OpenSSL::Digest::MD5.base64digest("content")
               service.upload("sampleobject", io, checksum: checksum)
               service
+            end
+
+            def disk_service
+              root = File.join(Dir.pwd, "tmp/objects", "#{Process.pid}-#{name}")
+              ActiveStorage::Service::DiskService.new(root: root)
             end
           end
         RUBY
@@ -474,16 +489,18 @@ if ENV["RIPR_TEST_RAILS"]
         end
         command.call("reach-map")
         artifact = JSON.parse(File.read(File.join(directory, ".ripr/reach-map.json")))
-        expect(artifact.fetch("opaque_tests"))
-          .to contain_exactly("StorageTest#test_unknown_upload_input", "StorageTest#test_independent_read")
+        expect(artifact.fetch("opaque_tests")).to contain_exactly(
+          "StorageTest#test_unknown_upload_input", "StorageTest#test_independent_read", "StorageTest#test_changed_upload_bytes"
+        )
 
         source = File.join(directory, "app/models/widget.rb")
         File.write(source, File.read(source).sub("stock >= MINIMUM_STOCK", "stock >= 1"))
         selection = JSON.parse(command.call("--since", "HEAD", "--reach-map", ".ripr/reach-map.json", "--reporter", "agent"))
         full = JSON.parse(command.call("--since", "HEAD", "--reporter", "agent"))
-        expect(selection.dig("run", "metrics", "baseline_tests_run")).to eq(3)
-        expect(full.dig("run", "metrics", "baseline_tests_run")).to eq(4)
+        expect(selection.dig("run", "metrics", "baseline_tests_run")).to eq(4)
+        expect(full.dig("run", "metrics", "baseline_tests_run")).to eq(5)
         expect(selection.fetch("summary")).to eq(full.fetch("summary"))
+        expect(full.fetch("summary")).to include("killed" => 1)
       end
     end
 
