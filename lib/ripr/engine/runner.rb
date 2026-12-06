@@ -322,7 +322,14 @@ module Ripr
                           else
                             @config.with_worker_limit { WorkerMemory.limit }
                           end
-          prepare_rails_workers([worker_config[:jobs], selection.observed.length].min, observer:)
+          workers = [worker_config[:jobs], selection.observed.length].min
+          if @reach_selection && @rails
+            _, compiled = @reach_selection.capture_ruby_inputs { prepare_rails_workers(workers, observer:) }
+            ResultCache.merge_load_inputs!(inputs, compiled)
+          else
+            prepare_rails_workers(workers, observer:)
+          end
+          verify_reach_setup_inputs!(inputs)
           boot_digest = @boot_context&.fingerprint(sqlite_snapshots: @rails&.cache_snapshot_paths)
           @profile&.phase("boot", started)
           baseline_started = @profile&.now
@@ -725,15 +732,35 @@ module Ripr
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
           run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
-          if @sharding
+          if reach_selection
+            result, compiled = reach_selection.capture_ruby_inputs(&run)
+            result["reach_inputs_match"] = result["success"] && reach_selection.matching_ruby_inputs?(compiled) &&
+                                           reach_selection.required_inputs_match?
+          elsif @sharding
             result = run.call
           else
             result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
             result["test_load_inputs"] = inputs
           end
-          result["reach_inputs_match"] = reach_selection.required_inputs_match? if reach_selection && result["success"]
           result.merge("probe" => probe.snapshot)
         end
+      end
+
+      def verify_reach_setup_inputs!(inputs)
+        return unless @reach_selection && !@reach_selection.matching_ruby_inputs?(inputs)
+
+        if @reach_selection.current_ruby_inputs_match?(inputs)
+          raise RetryFull, "required input files changed" if @narrowed_test_files
+
+          @warnings << "reach-map fallback: required input files changed"
+          @reach_selection = nil
+          return
+        end
+
+        message = "Ruby dependencies changed while loading tests for the reach map"
+        raise RetryFull, message if @file_loading == :prune
+
+        raise ArgumentError, message
       end
 
       def run_baseline(allow_failure: false, &)

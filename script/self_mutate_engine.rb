@@ -30,7 +30,8 @@ module SelfMutateEngine
   CLI_TESTS = ["spec/cli_spec.rb"].freeze
   PROBE_PROFILE_SPEC = focused_spec("spec/profile_spec.rb",
                                     "writes phase timings and actual mutation test counts without changing the agent report")
-  RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].freeze
+  RUNNER_REACH_METHODS = %w[record_reach_map reach_baseline prepare_test_file_loading
+                            prepare_reach_selection verify_reach_setup_inputs!].freeze
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
   SHARD_SELECTION_SUBJECTS = %w[Ripr::Engine::Runner#execute_selection Ripr::Engine::Scheduler#shard_costs].freeze
@@ -91,6 +92,8 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
     ],
     "probe_baseline" => [
+      focused_spec("spec/reach_selection_cli_spec.rb",
+                   "reruns all tests when a Ruby dependency is restored after loading during \#{phase}"),
       focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency"),
       focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests first load a worktree alias")
     ],
