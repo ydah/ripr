@@ -71,8 +71,10 @@ module Ripr
           writer.close
           exit! 0
         end
-        writer.close
         { task: task, slot: slot, pid: pid, reader: reader, buffer: +"", deadline: monotonic + (timeout_ms / 1000.0) }
+      ensure
+        writer&.close
+        reader&.close unless pid
       end
 
       def self.drain(state)

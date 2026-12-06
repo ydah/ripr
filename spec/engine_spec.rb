@@ -177,6 +177,41 @@ RSpec.describe "mutation execution" do
     expect(JSON.parse(output)).to eq([0, 0])
   end
 
+  it "releases both pipe ends when a worker cannot fork" do
+    code = <<~RUBY
+      child = Ripr::Engine::Child
+      child.define_singleton_method(:fork) { raise Errno::EAGAIN }
+      GC.disable
+      before = Dir.children("/dev/fd").size
+      3.times do
+        begin
+          child.call(timeout_ms: 1000) { raise "ran a failed worker" }
+          raise "expected fork to fail"
+        rescue Errno::EAGAIN
+          nil
+        end
+      end
+      puts Dir.children("/dev/fd").size - before
+    RUBY
+    output, error, status = run_worker_program(code)
+    expect(status).to be_success, error
+    expect(Integer(output)).to eq(0)
+  end
+
+  it "preserves the system error when a worker pipe cannot be opened" do
+    code = <<~RUBY
+      Process.setrlimit(:NOFILE, 0)
+      begin
+        Ripr::Engine::Child.call(timeout_ms: 1000) { {} }
+      rescue SystemCallError => error
+        puts error.class.name
+      end
+    RUBY
+    output, error, status = run_worker_program(code)
+    expect(status).to be_success, error
+    expect(output).to eq("Errno::EMFILE\n")
+  end
+
   it "stops and reaps running workers if a later task cannot be scheduled" do
     Dir.mktmpdir do |directory|
       finished = File.join(directory, "finished")
