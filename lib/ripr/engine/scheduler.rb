@@ -361,7 +361,9 @@ module Ripr
         end
       end
 
-      def run_workers(tasks, **)
+      def run_workers(tasks, **, &)
+        return Child.batch(tasks, **, &) if @metrics["baseline_reach_map"]
+
         completed = Child.batch(tasks, **) do |task, slot|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { yield task, slot }
           next result if inputs.empty?

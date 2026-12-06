@@ -724,7 +724,7 @@ module Ripr
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
           run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
-          if @sharding
+          if @sharding || reach_selection
             result = run.call
           else
             result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
