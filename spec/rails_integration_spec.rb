@@ -135,6 +135,41 @@ if ENV["RIPR_TEST_RAILS"]
       expect(created_test_database).to be(false)
     end
 
+    it "uses both configured Rails workers for ordinary mutation trials" do
+      status, report, workers = run_fixture(<<~'RUBY')
+        require "ripr/cli"
+        require "stringio"
+
+        File.open("app/models/widget.rb", "a") do |file|
+          file.puts "class Widget; def available? = stock >= 1; end"
+        end
+        File.write("test/widget_test.rb", <<~'TEST')
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            setup do
+              @widget = Widget.find_by!(label: "booted")
+              @widget.stock = 1
+              File.write("worker-#{ENV.fetch('TEST_ENV_NUMBER')}", "")
+            end
+
+            def test_stocked = assert(@widget.stocked?)
+            def test_available = assert(@widget.available?)
+          end
+        TEST
+
+        output = StringIO.new
+        args = %w[--rails --jobs 2 --operators comparison --reporter agent]
+        status = Ripr::CLI.start(args, stdout: output)
+        puts JSON.generate([status, JSON.parse(output.string), Dir.glob("worker-*")])
+      RUBY
+
+      expect(status).to eq(0)
+      expect(report.fetch("summary")).to include("killed" => 2, "error" => 0, "timeout" => 0, "survived" => 0)
+      expect(workers).to contain_exactly("worker-", "worker-2")
+    end
+
     it "restores the same Rails test database and worker identity on repeated baselines" do
       code, report, created_test_database = run_fixture(<<~RUBY)
         require "ripr/cli"

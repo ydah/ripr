@@ -73,6 +73,12 @@ RSpec.describe "ripr shared shard plan" do
 
       command(directory, "shard-plan", "2", "--profile")
       plan = json(directory, ".ripr/shard-plan.json")
+      identity = plan.fetch("identity")
+      expect(identity).to include("framework" => "minitest", "test_load_order" => ["test/subject_test.rb"],
+                                  "database_inputs" => [], "load_reads" => match(/\A[0-9a-f]{64}\z/))
+      discovered = identity.fetch("discovered").to_h { |test| [test.fetch("id"), test.values_at("file", "line")] }
+      expect(discovered).to eq("SubjectTest#test_low" => ["test/subject_test.rb", 5],
+                               "SubjectTest#test_high" => ["test/subject_test.rb", 9])
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(2)
       expect(plan.fetch("shards").flatten).to match_array(expected.keys)
       expect(plan.fetch("shards").map(&:size)).to all(be_positive)
@@ -457,6 +463,48 @@ RSpec.describe "ripr shared shard plan" do
         File.write(dependency, "SHARD_TEST_DEPENDENCY = 9\n")
         _, error = command(directory, "--shard", "1/2", exit_code: 1)
         expect(error).to include(message)
+      end
+    end
+  end
+
+  it "preserves a shard plan when a baseline dependency changes before publication" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      dependency = File.join(directory, ".ripr/support.rb")
+      before = "SHARD_TEST_DEPENDENCY = 5\n"
+      after = "SHARD_TEST_DEPENDENCY = 4\n"
+      File.write(dependency, before)
+      test = File.join(directory, "test/subject_test.rb")
+      File.write(test, File.read(test).sub("assert_equal false, Subject.low?(5)", <<~RUBY.chomp))
+        require_relative "../.ripr/support"
+        assert_equal false, Subject.low?(SHARD_TEST_DEPENDENCY)
+      RUBY
+      commit(directory)
+      command(directory, "shard-plan", "2")
+      plan_path = File.join(directory, ".ripr/shard-plan.json")
+      plan = File.binread(plan_path)
+      expect(JSON.parse(plan).dig("identity", "test_load_inputs").keys).to include(File.realpath(dependency))
+
+      Dir.mktmpdir("ripr-shard-edit") do |temporary|
+        hook = File.join(temporary, "edit.rb")
+        engine = File.expand_path("../lib/ripr/engine", __dir__)
+        stages = {
+          "Ripr::Engine::Child.method(:call)" => "dependencies loaded by the baseline",
+          "Ripr::Engine::ShardPlan.instance_method(:validate_test_load_inputs!)" => "project inputs changed while preparing the shard plan"
+        }
+        stages.each do |target, diagnostic|
+          File.write(dependency, before)
+          File.write(hook, <<~RUBY)
+            require #{File.join(engine, 'child').dump}
+            require #{File.join(engine, 'shard_plan').dump}
+            TracePoint.new(:return) { File.write(#{dependency.dump}, #{after.dump}) }.enable(target: #{target})
+          RUBY
+          env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{hook}" }
+          _, error = command(directory, "shard-plan", "2", env:, exit_code: 1)
+          expect(error).to include(diagnostic)
+          expect(File.binread(dependency)).to eq(after)
+          expect(File.binread(plan_path)).to eq(plan)
+        end
       end
     end
   end
