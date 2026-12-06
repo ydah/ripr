@@ -727,6 +727,80 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  %i[setup baseline].each do |phase|
+    it "reruns all tests when a Ruby dependency is restored after loading during #{phase}" do
+      application = "module Sample; def self.adult?(value) = value >= 18; def self.independent = 5; end\n"
+      import = 'require_relative "../.ripr/support"'
+      tests = <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        #{import if phase == :setup}
+        class SampleTest < Minitest::Test
+          def test_common = assert(Sample.adult?(21))
+          def test_independent = assert_equal(5, Sample.independent)
+
+          def test_optional
+            #{import if phase == :baseline}
+            assert Sample.adult?(19) if REACH_OPTIONAL_TEST
+            assert true
+          end
+        end
+      RUBY
+      files = { ".ripr.yml" => "operators: [comparison]\n", "lib/sample.rb" => application, "test/sample_test.rb" => tests }
+      with_project(files) do |directory|
+        write(directory, ".ripr/support.rb", "REACH_OPTIONAL_TEST = true\n")
+        dependency = File.realpath(File.join(directory, ".ripr/support.rb"))
+        test = File.realpath(File.join(directory, "test/sample_test.rb"))
+        load_line = tests.lines.index { |line| line.include?(import) } + 1
+        Dir.mktmpdir("ripr-reach-replay-edit") do |outside|
+          hook = File.join(outside, "edit.rb")
+          marker = File.join(outside, "released")
+          File.write(hook, <<~RUBY)
+            if ARGV.include?("--reach-map") && !ENV["RIPR_RETRY_FULL_BASELINE"]
+              TracePoint.new(:line) do |event|
+                next unless event.path == #{test.dump} && !File.exist?(#{marker.dump})
+
+                case event.lineno
+                when #{load_line}
+                  File.write(#{dependency.dump}, "REACH_OPTIONAL_TEST = false\\n")
+                when #{load_line + 1}
+                  File.write(#{dependency.dump}, "REACH_OPTIONAL_TEST = true\\n")
+                  File.write(#{marker.dump}, "restored")
+                end
+              end.enable
+            end
+          RUBY
+          environment = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{hook}" }
+          base = capture(directory, environment:)
+          write(directory, "lib/sample.rb", application.sub(">= 18", ">= 19"))
+          selected = select_report(directory, base, environment:) do |diagnostic|
+            expected = if phase == :setup
+                         "Ruby dependencies changed while loading tests"
+                       else
+                         "required input files changed during the selected baseline"
+                       end
+            expect(diagnostic).to include("reach-map fallback: #{expected}")
+          end
+          expect(File).to exist(marker)
+          expect(baseline_count(selected)).to eq(3)
+          expect(selected.dig("run", "metrics", "baseline_reach_map")).to be_nil
+          full = report(directory, base, environment:)
+          expect(full.fetch("summary")).to include("killed" => 1)
+          expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+
+          if phase == :setup
+            File.unlink(marker)
+            program = 'require "ripr/cli"; exit Ripr::CLI.start'
+            _, error, status = Open3.capture3(environment, RbConfig.ruby, "-e", program, "--", "--since", base,
+                                              "--reach-map", ".ripr/reach-map.json", chdir: directory)
+            expect(status.exitstatus).to eq(1), error
+            expect(error).to include("Ruby dependencies changed while loading tests for the reach map")
+          end
+        end
+      end
+    end
+  end
+
   %i[startup discovery execution].each do |phase|
     it "falls back when an external Ruby dependency loaded during #{phase} changes" do
       application = "module Sample; def self.calculate(amount) = amount >= 2; end\n"

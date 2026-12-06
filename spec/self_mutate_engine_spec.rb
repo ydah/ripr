@@ -57,7 +57,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     require_relative "../script/self_mutate_engine"
 
     location = { file: "lib/ripr/engine/runner.rb" }
-    %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection].each do |method|
+    %w[record_reach_map reach_baseline prepare_test_file_loading prepare_reach_selection verify_reach_setup_inputs!].each do |method|
       mutant = { location: location, subject: "Ripr::Engine::Runner##{method}" }
       expect(SelfMutateEngine.suite(mutant)).to eq(%w[spec/reach_map_cli_spec.rb spec/reach_selection_cli_spec.rb])
     end
@@ -94,7 +94,8 @@ RSpec.describe "Engine and runtime self-mutation" do
       "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
       "diff_test_priorities" => ["runs remaining covering tests after a changed test passes"],
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
-      "probe_baseline" => ["runs the full baseline when selected tests load a new Ruby dependency", "first load a worktree alias"],
+      "probe_baseline" => ["runs the full baseline when selected tests load a new Ruby dependency", "first load a worktree alias",
+                           "Ruby dependency is restored after loading"],
       "run_baseline" => ["honors a higher timeout base when recording a reach map", "uses the configured timeout base"],
       "run_baseline_tests" => ["quarantines changing outcomes", "retains RSpec pending outcomes"],
       "with_project" => ["records the full baseline with the", "plans one baseline and runs disjoint slices"]
