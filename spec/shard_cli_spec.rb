@@ -523,7 +523,7 @@ RSpec.describe "ripr shared shard plan" do
 
       FileUtils.ln_sf("updated/helper.rb", link)
       _, error = command(directory, "--shard", "1/1", "--report-dir", ".ripr/after", exit_code: 1)
-      expect(error).to include("Ruby dependencies loaded by the baseline")
+      expect(error).to include("dependencies loaded by the baseline")
       expect(File).not_to exist(File.join(directory, ".ripr/after/shard.json"))
       _, error = command(directory, "merge", fragment, exit_code: 1)
       expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
@@ -568,6 +568,53 @@ RSpec.describe "ripr shared shard plan" do
           expect(error).to include(diagnostic)
           expect(File.binread(dependency)).to eq(after)
           expect(File.binread(plan_path)).to eq(plan)
+        end
+      end
+    end
+  end
+
+  %i[setup baseline].each do |phase|
+    it "rejects a Ruby dependency rewritten after loading during #{phase}" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, ".ripr"))
+        dependency = File.join(directory, ".ripr/support.rb")
+        File.write(dependency, "SHARD_TEST_DEPENDENCY = 6\n")
+        require_line = 'require_relative "../.ripr/support"'
+        test = File.realpath(File.join(directory, "test/subject_test.rb"))
+        source = File.read(test).sub("Subject.low?(5)", "Subject.low?(SHARD_TEST_DEPENDENCY)")
+        source = if phase == :setup
+                   source.sub('require_relative "../lib/subject"', "\\0\n#{require_line}")
+                 else
+                   source.sub("def test_low\n", "\\0    #{require_line}\n")
+                 end
+        File.write(test, source)
+        commit(directory)
+        command(directory, "shard-plan", "2")
+        plan_path = File.join(directory, ".ripr/shard-plan.json")
+        previous = File.binread(plan_path)
+
+        Dir.mktmpdir("ripr-shard-rewrite") do |temporary|
+          hook = File.join(temporary, "edit.rb")
+          watch = if phase == :setup
+                    "TracePoint.new(:end) { |event| edit.call if event.path == #{test.dump} }.enable"
+                  else
+                    <<~RUBY
+                      require "minitest"
+                      TracePoint.new(:return) do |event|
+                        edit.call if event.self.name == "test_low"
+                      end.enable(target: Minitest::Test.instance_method(:run))
+                    RUBY
+                  end
+          File.write(hook, <<~RUBY)
+            edit = -> { File.binwrite(#{dependency.dump}, "SHARD_TEST_DEPENDENCY = 5\\n") }
+            #{watch}
+          RUBY
+          env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{hook}" }
+          exit_code = phase == :setup ? 1 : 4
+          _, error = command(directory, "shard-plan", "2", env:, exit_code:)
+          expect(error).to include("Ruby dependencies changed during #{phase}")
+          expect(File.read(dependency)).to eq("SHARD_TEST_DEPENDENCY = 5\n")
+          expect(File.binread(plan_path)).to eq(previous)
         end
       end
     end
