@@ -218,6 +218,38 @@ RSpec.describe "method-exit mutation diagnosis" do
     end
   end
 
+  it "leaves method exits undiagnosed when the mutated site also ran during load" do
+    Dir.mktmpdir("ripr-load-propagation") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.eligible?(value) = value >= 18
+          ELIGIBLE_AT_BOOT = eligible?(18)
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_eligible
+            assert Sample::ELIGIBLE_AT_BOOT
+            refute_nil Sample.eligible?(18)
+          end
+        end
+      RUBY
+
+      executable = File.expand_path("../exe/ripr", __dir__)
+      arguments = %w[--full --jobs 1 --operators comparison --reporter agent-v2]
+      output, error, status = Open3.capture3(RbConfig.ruby, executable, *arguments, chdir: directory)
+
+      expect(status).to be_success, error
+      gaps = JSON.parse(output).fetch("gaps")
+      expect(gaps).to contain_exactly(include("subject" => "Sample.eligible?", "stage" => "not_detected", "load_reached" => true))
+      expect(gaps.first).not_to have_key("propagation")
+    end
+  end
+
   it "uses complete passing replays to diagnose survivors" do
     Dir.mktmpdir("ripr-replay-diagnosis") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })

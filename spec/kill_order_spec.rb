@@ -615,22 +615,26 @@ RSpec.describe "verification of probe verdicts" do
         class SampleTest < Minitest::Test
           def test_adult
             File.write("runs", "run\n", mode: "a")
-            flunk "failed before reach" if File.readlines("runs").size > 1
+            raise Minitest::Assertion, ENV.fetch("REPLAY_FAILURE_MESSAGE") if File.readlines("runs").size > 1
             assert Sample.adult?
           end
         end
       RUBY
 
       flags = %w[--full --jobs 1 --operators comparison --reporter agent --verify-not-infected]
-      [[], ["--verify-killed"]].each do |options|
+      ["failed before reach", ""].product([[], ["--verify-killed"]]).each do |message, options|
         File.write(File.join(directory, "runs"), "")
-        output, error, status = Open3.capture3(RbConfig.ruby, executable, *flags, *options, chdir: directory)
+        environment = { "REPLAY_FAILURE_MESSAGE" => message }
+        output, error, status = Open3.capture3(environment, RbConfig.ruby, executable, *flags, *options, chdir: directory)
         expect(status).to be_success, error
         expect(JSON.parse(output).fetch("summary")).to include("killed" => 0, "error" => 1)
         record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
         expect(record).to include("status" => "error", "killed_by" => nil)
         expect(record).not_to have_key("verified")
-        expect(error).to include("verification discrepancy #{record.fetch('id')}:", "SampleTest#test_adult failed before the mutation ran")
+        detail = "verification discrepancy #{record.fetch('id')}: SampleTest#test_adult failed before the mutation ran"
+        detail += " (#{message})" unless message.empty?
+        expect(record.fetch("error")).to eq(detail)
+        expect(error).to include(detail)
         expect(File.readlines(File.join(directory, "runs"), chomp: true)).to eq(%w[run run])
       end
     end
