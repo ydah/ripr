@@ -191,7 +191,8 @@ module Ripr
           next unless path.start_with?("/") && !path.start_with?(prefix)
 
           resolved = File.realpath(path)
-          next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
+          return nil if resolved.start_with?(prefix)
+          next if path.start_with?(*installed) && resolved.start_with?(*installed)
 
           return nil unless File.file?(resolved)
 
@@ -201,8 +202,11 @@ module Ripr
         nil
       end
 
-      def matching_required_inputs?(inputs)
-        inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
+      def matching_required_inputs?(inputs, observed: {})
+        return false unless inputs.is_a?(Hash) && observed <= inputs
+
+        remaining = inputs.except(*observed.keys)
+        fingerprints(remaining.keys, track_resolution: true) == remaining
       end
 
       def test_metadata(test)
