@@ -1097,7 +1097,9 @@ RSpec.describe "ripr reach-map selection" do
     with_project("lib/sample.rb" => changed_source, "test/sample_test.rb" => tests) do |directory|
       base = capture(directory)
       write(directory, "lib/sample.rb", changed_source.sub("(@seed || 0) + 2", "(@seed || 0) + 3"))
-      result = select_report(directory, base)
+      result = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: the selected baseline failed or had incomplete observations")
+      end
       expect(baseline_count(result)).to eq(2)
       expect(result.dig("run", "metrics", "baseline_reach_map")).to be_nil
       expect(File).to exist(File.join(directory, ".ripr/snapshot.json"))

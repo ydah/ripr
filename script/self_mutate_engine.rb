@@ -52,6 +52,8 @@ module SelfMutateEngine
   RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
   RAILS_UPLOAD_SPEC = focused_spec("spec/rails_integration_spec.rb",
                                    "omits only verified Active Storage upload checksum reads from a reduced baseline")
+  rails_deferred_cache = "prepares the result cache only if a reach run with an opaque Rails boot falls back"
+  RAILS_DEFERRED_CACHE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_deferred_cache)
   SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                              "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
@@ -109,7 +111,8 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
       RAILS_BASELINE_SPEC
     ],
-    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC],
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC, RAILS_DEFERRED_CACHE_SPEC],
+    "use_reach_baseline" => [RAILS_BASELINE_SPEC, RAILS_DEFERRED_CACHE_SPEC],
     "with_project" => [
       focused_spec("spec/reach_map_cli_spec.rb", "records the full baseline with the \#{loader || 'default'} loader"),
       SHARD_BASELINE_SPEC
@@ -264,8 +267,9 @@ module SelfMutateEngine
 
     method = subject.delete_prefix("Ripr::Engine::Runner#")
     if file == "runner.rb" && method == "prepare_baseline"
-      return ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb",
-              *SUITES.fetch(file)]
+      tests = ["spec/baseline_stability_cli_spec.rb", DECLARATION_MATRIX_SPEC, "spec/shard_cli_spec.rb", *SUITES.fetch(file)]
+      tests.unshift(RAILS_DEFERRED_CACHE_SPEC, RAILS_BASELINE_SPEC) if gemfile == RAILS_GEMFILE
+      return tests
     end
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
@@ -276,7 +280,7 @@ module SelfMutateEngine
 
     if file == "runner.rb" && RUNNER_BASELINE_SPECS.key?(method)
       tests = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)]
-      tests.delete(RAILS_BASELINE_SPEC) unless gemfile == RAILS_GEMFILE
+      tests -= [RAILS_BASELINE_SPEC, RAILS_DEFERRED_CACHE_SPEC] unless gemfile == RAILS_GEMFILE
       return tests
     end
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if SHARD_SELECTION_SUBJECTS.include?(subject)
