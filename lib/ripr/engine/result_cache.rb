@@ -159,18 +159,11 @@ module Ripr
       def self.capture_test_load_inputs(sources:, root: Dir.pwd, &)
         previously_loaded = $LOADED_FEATURES.dup
         installed = nil
-        compiled = {}
-        trace = TracePoint.new(:script_compiled) do |event|
-          next if event.eval_script
-
-          script = event.instruction_sequence
-          next unless script.absolute_path
-
-          path = File.expand_path(script.path, root)
+        fingerprint = lambda do |path|
           installed ||= installed_feature_prefixes
-          merge_load_inputs!(compiled, test_load_inputs([path], root:, sources:, installed:))
+          test_load_inputs([path], root:, sources:, installed:)
         end
-        result = trace.enable(&)
+        result, compiled = capture_compiled_inputs(root:, fingerprint:, &)
         return [result, {}] if compiled.empty? && $LOADED_FEATURES == previously_loaded
 
         features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
@@ -180,6 +173,20 @@ module Ripr
           [path, checksum == compiled[path] ? checksum : nil]
         end
         [result, inputs]
+      end
+
+      def self.capture_compiled_inputs(fingerprint:, root: Dir.pwd, &)
+        compiled = {}
+        trace = TracePoint.new(:script_compiled) do |event|
+          next if event.eval_script
+
+          script = event.instruction_sequence
+          next unless script.absolute_path
+
+          path = File.expand_path(script.path, root)
+          merge_load_inputs!(compiled, fingerprint.call(path))
+        end
+        [trace.enable(&), compiled]
       end
 
       def self.merge_load_inputs!(inputs, added)
