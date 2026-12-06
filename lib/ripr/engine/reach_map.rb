@@ -7,6 +7,7 @@ require "rbconfig"
 require_relative "../core/call_graph"
 require_relative "../snapshot"
 require_relative "../version"
+require_relative "result_cache"
 
 module Ripr
   module Engine
@@ -73,7 +74,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 9, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 10, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -81,6 +82,7 @@ module Ripr
         @unattributed = {}
         @opaque_tests = {}
         @template_inputs = {}
+        @compiled_ruby_inputs = {}
         @opaque_load = false
         @load_reads = Digest::SHA256.new
         @load_read_count = 0
@@ -98,7 +100,11 @@ module Ripr
           record(event) if methods && event.event == :call
         end
         if methods
-          trace.enable(target_thread: (Thread.current if loading), &)
+          result, compiled = ResultCache.capture_compiled_inputs(root: @root, fingerprint: method(:ruby_input)) do
+            trace.enable(target_thread: (Thread.current if loading), &)
+          end
+          ResultCache.merge_load_inputs!(@compiled_ruby_inputs, compiled)
+          result
         else
           capture_tracepoint_calls(trace, loading, &)
         end
@@ -138,7 +144,8 @@ module Ripr
 
       def required_inputs
         prefix = "#{@root}/"
-        paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
+        features = $LOADED_FEATURES | @compiled_ruby_inputs.keys
+        paths = features.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
         templates = @template_inputs.filter_map do |path, checksum|
           [path.delete_prefix(prefix), template_fingerprint(path, checksum)] if path.start_with?(prefix)
         end.to_h
@@ -209,6 +216,19 @@ module Ripr
         fingerprints(remaining.keys, track_resolution: true) == remaining
       end
 
+      def recorded_inputs
+        required = required_inputs
+        external = external_required_inputs
+        prefix = "#{@root}/"
+        matching = @compiled_ruby_inputs.all? do |path, checksum|
+          fingerprint = path.start_with?(prefix) ? required[path.delete_prefix(prefix)] : external&.[](digest(path))
+          fingerprint ||= ruby_input(path)[path]
+          checksum && checksum == fingerprint
+        end
+        { "required_inputs" => required, "gem_templates" => gem_templates, "external_features" => external,
+          "ruby_inputs_match" => matching }
+      end
+
       def test_metadata(test)
         { "file" => relative_input(test.fetch("file")), "line" => test.fetch("line") }
       end
@@ -240,6 +260,7 @@ module Ripr
         unless stable_inputs? && matching_required_inputs?(required) && matching_gem_templates?(templates)
           raise ArgumentError, "project inputs changed during reach-map capture"
         end
+        raise BaselineFailure, "Ruby dependencies changed during reach-map capture" unless result.fetch("ruby_inputs_match")
 
         inputs = test_inputs(test_files + tests.values.map { |test| test.fetch("file") })
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
@@ -252,6 +273,12 @@ module Ripr
       end
 
       private
+
+      def ruby_input(path)
+        { path => Snapshot.feature_fingerprint(path, root: @root) }
+      rescue SystemCallError, IOError, ArgumentError
+        { path => nil }
+      end
 
       def record(event)
         path = @graph.source_path(event.path)

@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 9
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 10
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -285,7 +285,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 8
+      map.fetch("runtime")["reach_observer"] = 9
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 
@@ -579,6 +579,60 @@ RSpec.describe "ripr reach-map" do
       expect(File.read(File.join(directory, ".env.local"))).to eq("changed")
       expect(git(directory, "status", "--porcelain")).to be_empty
       expect(File.binread(artifact(directory))).to eq(previous)
+    end
+  end
+
+  [%i[setup project], %i[baseline project], %i[baseline external]].each do |phase, scope|
+    origin = scope == :project ? "a project" : "an external"
+    it "preserves a reach map when #{origin} Ruby dependency is rewritten after loading during #{phase}" do
+      Dir.mktmpdir("ripr-reach-map-rewrite") do |outside|
+        helper = scope == :project ? "../.ripr/support.rb" : File.join(outside, "support.rb")
+        load_helper = "require_relative #{helper.dump}"
+        tests = <<~RUBY
+          require "minitest/autorun"
+          require "sample"
+          #{load_helper if phase == :setup}
+
+          class SampleTest < Minitest::Test
+            def test_calculate = assert_equal(3, Sample.calculate)
+
+            def test_positive
+              #{load_helper if phase == :baseline}
+              assert Sample.positive? if REACH_TEST_DEPENDENCY
+            end
+          end
+        RUBY
+        files = { ".gitignore" => "/.ripr/\n", "lib/sample.rb" => source, "test/sample_test.rb" => tests }
+        with_project(files) do |directory|
+          FileUtils.mkdir_p(File.join(directory, ".ripr"))
+          test = File.realpath(File.join(directory, "test/sample_test.rb"))
+          path = File.expand_path(helper, File.dirname(test))
+          before = "REACH_TEST_DEPENDENCY = false\n"
+          after = "REACH_TEST_DEPENDENCY = true\n"
+          File.write(path, before)
+          _, error, status = capture(directory)
+          expect(status).to be_success, error
+          previous = File.binread(artifact(directory))
+
+          hook = File.join(outside, "edit.rb")
+          watch = if phase == :setup
+                    "TracePoint.new(:end) { |event| edit.call if event.path == #{test.dump} }.enable"
+                  else
+                    <<~RUBY
+                      require "minitest"
+                      TracePoint.new(:return) do |event|
+                        edit.call if event.self.name == "test_positive"
+                      end.enable(target: Minitest::Test.instance_method(:run))
+                    RUBY
+                  end
+          File.write(hook, "edit = -> { File.binwrite(#{path.dump}, #{after.dump}) }\n#{watch}")
+          _, error, status = capture(directory, ruby_args: ["-r", hook])
+          expect(File.binread(path)).to eq(after)
+          expect(status.exitstatus).to eq(4), error
+          expect(error).to include("Ruby dependencies changed during reach-map capture")
+          expect(File.binread(artifact(directory))).to eq(previous)
+        end
+      end
     end
   end
 
