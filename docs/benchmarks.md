@@ -84,7 +84,9 @@ For the full ripr control, omit `--reach-map "$map"`.
 
 With 64 untracked shard artifacts in `.ripr/`, six rounds on the same Fizzy change measured median wall times of 5.11 seconds (4.91–5.40) for Rails, 6.01 seconds (5.64–6.40) for the previous diff run, and 4.96 seconds (4.84–5.55) for the updated diff run. The updated diff finished within the Rails test time in four of six rounds. Both diff revisions ran 65 tests and produced byte-identical reports to the 831-test control, with all 13 variants killed. [Previous revision](https://github.com/ydah/ripr/commit/4123574ecd084123eb9cf46191f61fb19ceaef07) · [Updated revision](https://github.com/ydah/ripr/commit/603c8a00fb3691ffd9eba7fdc7b273a91cf205c6)
 
-To reproduce this workload, use the setup above with Ruby 3.4.7 and 12 workers. Create four untracked report files in each of 16 subdirectories under `.ripr/previous-shards/` before each timed command. Use the same recorded map for both revisions and run each possible order of the Rails command and the two diff commands once.
+Without a prior `.ripr/` directory, twelve alternating pairs on the updated revision measured median wall times of 4.78 seconds (4.58–5.91) for Rails and 4.93 seconds (4.83–5.46) for the diff run. The diff finished within the Rails test time in two of twelve pairs. All 24 timed commands passed. All twelve diff reports matched the 831-test control byte for byte. The first attempt at the full control failed a Fizzy ID assertion and passed on retry.
+
+Use the setup above with Ruby 3.4.7 and 12 workers. The two measurements used `bundle exec ruby /path/to/ripr/exe/ripr` with the same flags. For the clean runs, start each command without `.ripr/` and alternate the command order across twelve pairs. For the artifact runs, create four untracked report files in each of 16 subdirectories under `.ripr/previous-shards/` before each timed command. Use the same recorded map for both revisions in the artifact runs and run each possible order of the Rails command and the two diff commands once.
 
 ### Cross-tool verdicts
 
