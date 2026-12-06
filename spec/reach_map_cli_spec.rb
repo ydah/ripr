@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 11
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 12
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -285,7 +285,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 10
+      map.fetch("runtime")["reach_observer"] = 11
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 
@@ -464,12 +464,13 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
-  %w[test/fixtures/input.txt spec/fixtures/input.txt test/input.txt test/fixtures/link.txt].each do |path|
-    fixture = %w[test/fixtures/input.txt spec/fixtures/input.txt].include?(path)
-    it "#{fixture ? 'trusts' : 'marks opaque'} a test reading #{path} through an open file" do
+  [["test/fixtures/input.txt", "r", true], ["spec/fixtures/input.txt", "r", true],
+   ["test/input.txt", "r", false], ["test/fixtures/link.txt", "r", false],
+   ["test/fixtures/input.txt", "r+", false]].each do |path, mode, trusted|
+    it "#{trusted ? 'trusts' : 'marks opaque'} a test reading #{path} through an open file in #{mode} mode" do
       tests = test_code.sub("def test_calculate = assert_equal(3, Sample.calculate)", <<~RUBY.chomp)
         def test_calculate
-          file = File.open(File.expand_path(#{path.inspect}))
+          file = File.open(File.expand_path(#{path.inspect}), #{mode.inspect})
           assert_equal("fixture\\n", file.read)
           file.close
           assert_equal(3, Sample.calculate)
@@ -488,9 +489,31 @@ RSpec.describe "ripr reach-map" do
         expect(status.exitstatus).to eq(0), error
         map = JSON.parse(File.read(artifact(directory)))
         expect(map.fetch("opaque_load")).to be(false)
-        expect(map.fetch("opaque_tests")).to eq(fixture ? [] : ["SampleTest#test_calculate"])
+        expect(map.fetch("opaque_tests")).to eq(trusted ? [] : ["SampleTest#test_calculate"])
         expect(map.fetch("test_files")).to include(path => Digest::SHA256.hexdigest("fixture\n"))
       end
+    end
+  end
+
+  it "records a temporary write through an open fixture file as opaque" do
+    tests = test_code.sub("def test_calculate = assert_equal(3, Sample.calculate)", <<~RUBY.chomp)
+      def test_calculate
+        path = File.expand_path("test/fixtures/input.txt")
+        file = File.open(path, "r+")
+        file.write("change!\\n")
+        file.rewind
+        assert_equal("change!\\n", file.read)
+        file.rewind
+        file.write("fixture\\n")
+        file.close
+        assert_equal(3, Sample.calculate)
+      end
+    RUBY
+    with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests, "test/fixtures/input.txt" => "fixture\n") do |directory|
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      map = JSON.parse(File.read(artifact(directory)))
+      expect(map.fetch("opaque_tests")).to include("SampleTest#test_calculate")
     end
   end
 

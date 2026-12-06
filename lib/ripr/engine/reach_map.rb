@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "fcntl"
 require "tempfile"
 require "fileutils"
 require "json"
@@ -19,21 +20,23 @@ module Ripr
       SETTINGS = %i[include exclude framework tests operators arid_callees seed samples boot rails static].freeze
       PROCESS_CALLS = %i[exec fork spawn system ` popen].freeze
       PROCESS_OWNERS = [Kernel, Kernel.singleton_class, Process.singleton_class, IO.singleton_class].freeze
-      FILE_METHODS = %i[read binread readlines readline gets getc getbyte readchar readbyte readpartial read_nonblock sysread pread
-                        open new foreach each each_line each_byte each_char stat lstat atime mtime ctime birthtime size size? exist? exists?
-                        file? directory? symlink? readable? writable? executable? empty? readlink glob [] entries children each_child
-                        write binwrite syswrite pwrite copy_stream].freeze
+      FILE_WRITES = %i[write binwrite syswrite pwrite write_nonblock print printf puts putc << truncate reopen copy_stream].freeze
+      FILE_METHODS = (%i[read binread readlines readline gets getc getbyte readchar readbyte readpartial read_nonblock sysread pread
+                         open new foreach each each_line each_byte each_char stat lstat atime mtime ctime birthtime
+                         size size? exist? exists? file? directory? symlink? readable? writable? executable? empty?
+                         readlink glob [] entries children each_child] +
+                      FILE_WRITES).freeze
       FILE_CALLS = FILE_METHODS.to_h { |name| [name, true] }.freeze
       CONTENT_READS = %i[read binread readlines].freeze
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
       end.freeze
       FILE_PATH = File.instance_method(:path)
+      FILE_FLAGS = IO.instance_method(:fcntl)
       INSTANCE_OF = Object.instance_method(:instance_of?)
       INSTANCE_VARIABLE_GET = Object.instance_method(:instance_variable_get)
       DIRECTORY_QUERIES = %i[[] glob].freeze
-      NON_SCALAR_FILE_METHODS = %i[open new write binwrite syswrite pwrite copy_stream foreach
-                                   each each_line each_byte each_char each_child].freeze
+      NON_SCALAR_FILE_METHODS = (%i[open new foreach each each_line each_byte each_char each_child] + FILE_WRITES).freeze
       FILE_READS = (FILE_METHODS - NON_SCALAR_FILE_METHODS).to_h { |name| [name, true] }.freeze
       REFLECTIVE_CALLS = %i[eval class_eval module_eval instance_eval define_method define_singleton_method load
                             const_source_location].freeze
@@ -74,7 +77,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 11, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 12, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -451,8 +454,8 @@ module Ripr
         if loading && FILE_READS[name] && event.event != :call
           record_load_read(event) if returning
         elsif name == :open && event.event != :call
-          record_opaque if returning && !unchanged_fixture?(event.return_value)
-        elsif !returning && !unchanged_fixture?(event.self)
+          record_opaque if returning && !unchanged_fixture?(event.return_value, opened: true)
+        elsif !returning && (FILE_WRITES.include?(name) || !unchanged_fixture?(event.self))
           record_opaque
         end
       end
@@ -483,7 +486,7 @@ module Ripr
         end
       end
 
-      def unchanged_fixture?(value)
+      def unchanged_fixture?(value, opened: false)
         return false unless INSTANCE_OF.bind_call(value, File)
 
         absolute = FILE_PATH.bind_call(value)
@@ -492,7 +495,9 @@ module Ripr
         return false unless absolute == File.realpath(absolute)
 
         path = absolute.delete_prefix("#{@root}/")
-        @test_inputs.key?(path) && !@sources.key?(path)
+        return false unless @test_inputs.key?(path) && !@sources.key?(path)
+
+        !opened || (FILE_FLAGS.bind_call(value, Fcntl::F_GETFL) & Fcntl::O_ACCMODE) == Fcntl::O_RDONLY
       rescue IOError, TypeError, SystemCallError
         false
       end
