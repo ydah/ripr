@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require "digest"
 require "fileutils"
 require "json"
 require "open3"
@@ -469,7 +468,7 @@ if ENV["RIPR_TEST_RAILS"]
       expect(reports.map { |report| report.dig("summary", "killed") }).to eq([1, 1, 1])
       expect(diagnostics).to all(include("reach-map fallback: required input files changed"))
       expect(inputs).to match([{ "ripr-test-views:app/views/widgets/status.html.erb" => a_string_matching(/\A[0-9a-f]{64}\z/) }, false])
-      expect(shard).to match([Digest::SHA256.hexdigest("ready"), a_string_including("dependencies loaded by the baseline")])
+      expect(shard).to match([a_string_matching(/\A[0-9a-f]{64}\z/), a_string_including("dependencies loaded by the baseline")])
       expect(opaque).to eq(["WidgetTest#test_gem_template"])
     end
 

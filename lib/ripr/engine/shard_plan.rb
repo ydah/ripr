@@ -85,9 +85,15 @@ module Ripr
         Digest::SHA256.hexdigest(JSON.generate(content))
       end
 
-      def self.feature_inputs(features)
+      def self.feature_inputs(features, observed: {})
         root = Dir.pwd
-        file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }
+        inputs = file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }
+        return inputs if observed.empty?
+
+        observed.each do |path, checksum|
+          inputs[path] = Snapshot.feature_fingerprint(path, root:, resolved: path, content_digest: checksum)
+        end
+        inputs.sort.to_h
       end
 
       def self.matching_file_inputs?(files:, features:)
@@ -158,7 +164,7 @@ module Ripr
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
         end
 
-        inputs = self.class.feature_inputs($LOADED_FEATURES - existing).merge(@capture.template_inputs)
+        inputs = self.class.feature_inputs($LOADED_FEATURES - existing, observed: @capture.template_inputs)
         result.merge("test_load_inputs" => inputs)
       end
 
