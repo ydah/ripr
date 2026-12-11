@@ -89,8 +89,9 @@ module Ripr
     end
 
     def self.mte(results, sources, thresholds)
+      by_file = results.group_by { |mutant| mutant.fetch("location").fetch("file") }
       files = sources.to_h do |path, source|
-        mutants = results.select { |m| m.fetch("location").fetch("file") == path }.map do |mutant|
+        mutants = by_file.fetch(path, []).map do |mutant|
           location = mutant.fetch("location")
           reason = mutant["accepted"] || mutant["invalid_reason"] || mutant["error"] || mutant.fetch("status")
           suggestion = input_suggestion(mutant)
