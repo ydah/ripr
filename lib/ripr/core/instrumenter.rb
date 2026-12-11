@@ -46,7 +46,7 @@ module Ripr
 
       def isolate(candidates, accepted)
         code = render(accepted + candidates)
-        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse(code).success?
+        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse_success?(code)
         return accepted if candidates.length <= 1
 
         middle = candidates.length / 2
