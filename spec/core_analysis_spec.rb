@@ -436,6 +436,12 @@ RSpec.describe "Core source analysis" do
     expect(result.fetch(:mutants).first.fetch(:mode)).to eq("unknown")
   end
 
+  it "matches arid callees by the receiver's final name" do
+    source = "def value; Rails.logger.debug(1); @logger.warn(2); self.logger.error(3); logs.info(4); 5; end"
+    result = analyze(source, operators: ["statement_removal"])
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:original) }).to eq(["logs.info(4)"])
+  end
+
   it "avoids replacing explicit control flow with return_nil or statement removal" do
     %w[return raise fail].each do |keyword|
       result = analyze("def value; #{keyword} 1; end", operators: %w[return_nil statement_removal])

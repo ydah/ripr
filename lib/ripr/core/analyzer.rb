@@ -283,9 +283,10 @@ module Ripr
       end
 
       def arid?(node)
-        return true if node.is_a?(Prism::CallNode) && @arid_callees.any? do |pattern|
-          callee = node.receiver ? "#{node.receiver.location.slice}.#{node.name}" : node.name.to_s
-          File.fnmatch?(pattern, callee)
+        if node.is_a?(Prism::CallNode)
+          receiver = node.receiver&.location&.slice
+          callees = receiver ? ["#{receiver}.#{node.name}", "#{receiver[/[^.:@$]+\z/]}.#{node.name}"] : [node.name.to_s]
+          return true if @arid_callees.any? { |pattern| callees.any? { |callee| File.fnmatch?(pattern, callee) } }
         end
 
         node.compact_child_nodes.any? { |child| arid?(child) }
