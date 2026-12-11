@@ -451,6 +451,34 @@ RSpec.describe "Core source analysis" do
     expect(skipped).to eq([["lib/example.rb", 2, 29, "initialize return value is discarded"]])
   end
 
+  it "does not replace the discarded return value of assignment methods" do
+    skipped = []
+    source = <<~RUBY
+      class Account
+        def name=(value)
+          @name = value
+        end
+
+        def []=(key, value)
+          @values[key] = value
+        end
+
+        def self.limit=(value)
+          @limit = value
+        end
+
+        def ==(other) = other.equal?(self)
+        def <=(other) = other.equal?(self)
+      end
+    RUBY
+    result = analyze(source, operators: ["return_nil"], skipped: skipped)
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:subject) }).to eq(["Account#==", "Account#<="])
+    expect(skipped.map { |_, line, _, reason| [line, reason] }).to eq(
+      [[3, "assignment method return value is discarded"], [7, "assignment method return value is discarded"],
+       [11, "assignment method return value is discarded"]]
+    )
+  end
+
   it "does not replace expressions that always evaluate to nil with nil" do
     source = <<~RUBY
       def reset(value)
