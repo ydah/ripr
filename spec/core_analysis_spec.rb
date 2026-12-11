@@ -46,6 +46,7 @@ RSpec.describe "Core source analysis" do
         (1..limit)
         (1...limit)
         (..limit)
+        items[1..]
         items.select(&:odd?)
         items.reject { |item| item.odd? }
         items.min
