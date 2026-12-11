@@ -451,6 +451,31 @@ RSpec.describe "Core source analysis" do
     expect(skipped).to eq([["lib/example.rb", 2, 29, "initialize return value is discarded"]])
   end
 
+  it "does not replace expressions that always evaluate to nil with nil" do
+    source = <<~RUBY
+      def reset(value)
+        nil
+        value.clear
+        nil
+      end
+
+      def drain(queue)
+        queue.shift until queue.empty?
+      end
+
+      def find(queue)
+        while queue.any?
+          break queue.first
+        end
+      end
+    RUBY
+    mutants = analyze(source, operators: %w[return_nil statement_removal]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:subject, :operator, :original) }).to eq(
+      [["Object#reset", "statement_removal", "value.clear"],
+       ["Object#find", "return_nil", "while queue.any?\n    break queue.first\n  end"]]
+    )
+  end
+
   it "keeps ids stable across prefix lines while source hashes detect method edits" do
     source = "def value(x); x >= 18; end\n"
     before = analyze(source).fetch(:mutants)
