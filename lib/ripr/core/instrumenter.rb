@@ -38,6 +38,7 @@ module Ripr
 
       def render(sites)
         @emitted = []
+        @rendered = {}
         @by_node = sites.group_by { |site| [site[:node].location.start_offset, site[:node].location.end_offset, site[:node].type] }
         root = Prism.parse(@source).value
         # Prism excludes __END__ data and final whitespace from its root location.
@@ -54,6 +55,10 @@ module Ripr
       end
 
       def rewrite(node)
+        @rendered[node.node_id] ||= render_node(node)
+      end
+
+      def render_node(node)
         location = node.location
         cursor = location.start_offset
         rendered = {}
