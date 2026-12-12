@@ -48,6 +48,22 @@ RSpec.describe "incremental ripr commands" do
     JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
   end
 
+  it "runs mutations again when a requested reach map is missing" do
+    with_project do |directory|
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, File.read(source).sub("age >= 18", "age >= 17"))
+      options = %w[--since HEAD --jobs 1]
+
+      command(directory, *options)
+      command(directory, *options)
+      expect(snapshot(directory).fetch("metrics")).to include("reused" => 1)
+
+      _, error = command(directory, *options, "--reach-map", ".ripr/missing-reach-map.json")
+      expect(error).to include("reach-map fallback: artifact is missing or too large")
+      expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
   it "reuses custom boot results only when the boot inputs are unchanged" do
     with_project do |directory|
       threshold = File.join(directory, "config", "threshold.txt")
