@@ -48,6 +48,8 @@ Six rounds on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, measured the S
 
 Tracking gem templates cut the median diff run by 23%. The updated diff run finished ahead of the ordinary test command in three of six rounds, with a median 0.09 seconds longer. Every diff run produced the same report as a full ripr baseline of 831 tests. All 13 variants were killed, with zero errors or timeouts. [Previous ripr revision](https://github.com/ydah/ripr/commit/f4927fa31d5c883d0995f9e210ac84cfff1f8abe) · [Updated ripr revision](https://github.com/ydah/ripr/commit/3bdecb377f282a7f657077a098240ecb1a759e48)
 
+With library file-read checks and Rails template fingerprints, the same replay ran 100 of 831 baseline tests. Its mutation report matched the report from the full baseline byte-for-byte. [Measured ripr revision](https://github.com/ydah/ripr/commit/f93f90c9c83535d34c90ac2b410dc34c5c24bcc3)
+
 To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
 
 ```bash
@@ -82,6 +84,14 @@ bundle exec ripr "${flags[@]}" --since "$base" --reach-map "$map" \
 ```
 
 For the full ripr control, omit `--reach-map "$map"`.
+
+With 64 untracked shard artifacts in `.ripr/`, six rounds on the same Fizzy change measured median wall times of 5.11 seconds (4.91–5.40) for Rails, 6.01 seconds (5.64–6.40) for the previous diff run, and 4.96 seconds (4.84–5.55) for the updated diff run. The updated diff finished within the Rails test time in four of six rounds. Both diff revisions ran 65 tests and produced byte-identical reports to the 831-test control, with all 13 variants killed. [Previous revision](https://github.com/ydah/ripr/commit/4123574ecd084123eb9cf46191f61fb19ceaef07) · [Updated revision](https://github.com/ydah/ripr/commit/603c8a00fb3691ffd9eba7fdc7b273a91cf205c6)
+
+Without a prior `.ripr/` directory, twelve alternating pairs on the updated revision measured median wall times of 4.78 seconds (4.58–5.91) for Rails and 4.93 seconds (4.83–5.46) for the diff run. The diff finished within the Rails test time in two of twelve pairs. All 24 timed commands passed. All twelve diff reports matched the 831-test control byte for byte. The first attempt at the full control failed a Fizzy ID assertion and passed on retry.
+
+In a six-round comparison on the same revision, the median was 4.94 seconds (4.92–5.25) with `bundle exec ripr`, 4.97 seconds (4.94–5.04) with `bundle exec ruby /path/to/ripr/exe/ripr`, and 4.88 seconds (4.82–5.29) for Rails. Both diff commands ran 65 tests and matched the full control.
+
+Use the setup above with Ruby 3.4.7 and 12 workers. Use the same command form to record and replay each map. Bundler loads a different set of Ruby files when the invocation changes, which can trigger a full baseline. For the clean runs, start each command without `.ripr/` and alternate the command order across twelve pairs. For the artifact runs, create four untracked report files in each of 16 subdirectories under `.ripr/previous-shards/` before each timed command. Use the same recorded map for both revisions in the artifact runs and run each possible order of the Rails command and the two diff commands once.
 
 ### Cross-tool verdicts
 

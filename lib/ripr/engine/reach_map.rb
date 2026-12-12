@@ -470,7 +470,12 @@ module Ripr
         return true if project_path?(path)
 
         first_caller = true
-        caller_locations(2, indirect_read ? nil : 12).each do |frame|
+        depth = -1
+        Thread.each_caller_location do |frame|
+          depth += 1
+          next if depth.zero? # Skip the observer frame, as with caller_locations(2).
+          break if depth > 12 && !indirect_read
+
           location = frame.absolute_path || frame.path
           next if location == __FILE__ || location == path || frame.path == path || location.start_with?("<internal:")
 
