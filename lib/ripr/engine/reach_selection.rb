@@ -36,6 +36,7 @@ module Ripr
         raise Unusable, "project structure or boot inputs changed" unless @artifact.slice(*comparable.keys) == comparable
 
         @required_inputs = @artifact["required_inputs"]
+        @gem_templates = @artifact["gem_templates"]
         @external_features = @artifact["external_features"]
         raise Unusable, "required input files changed" unless @capture.matching_required_inputs?(@required_inputs)
 
@@ -63,6 +64,7 @@ module Ripr
       def required_inputs_match?
         !@capture.untracked_external_feature? && @capture.required_inputs <= @required_inputs &&
           @capture.matching_required_inputs?(@required_inputs) &&
+          @capture.matching_gem_templates?(@gem_templates) &&
           @external_features.is_a?(Hash) && @capture.external_required_inputs == @external_features
       end
 
