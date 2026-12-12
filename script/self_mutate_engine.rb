@@ -170,7 +170,7 @@ module SelfMutateEngine
 
   module_function
 
-  def run(root, jobs:, timeout_seconds:, only:, shard: nil)
+  def run(root, jobs:, timeout_seconds:, only:, shard: nil, baseline_relative_timeout: false)
     selected = ENV.fetch("BUNDLE_GEMFILE", "")
     selected_path = File.expand_path(selected) unless selected.empty?
     gemfile = selected_path == File.expand_path(RAILS_GEMFILE, root) ? RAILS_GEMFILE : "Gemfile"
@@ -191,7 +191,9 @@ module SelfMutateEngine
 
       baselines = run_baselines(project, workspace, valid, jobs, timeout_seconds * 2, bundle)
       warn "Engine/runtime original tests passed in #{baselines.size} suites"
-      results = run_mutants(project, workspace, valid, analyses, jobs, timeout_seconds, bundle, baselines:)
+      results = run_mutants(
+        project, workspace, valid, analyses, jobs, timeout_seconds, bundle, baselines:, baseline_relative_timeout:
+      )
       results.concat(invalid.map { |mutant| outcome(mutant, "status" => "invalid") })
       report(analyses, baselines, results, seconds: (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
     end
@@ -365,20 +367,28 @@ module SelfMutateEngine
     [spec]
   end
 
-  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle, baselines:)
+  def run_mutants(project, workspace, mutants, analyses, jobs, timeout_seconds, bundle, baselines:,
+                  baseline_relative_timeout:)
+    timeout_for = lambda do |mutant|
+      next timeout_seconds unless baseline_relative_timeout
+
+      tests = suite(mutant, gemfile: bundle.fetch(:gemfile))
+      seconds = baselines.fetch(tests.join(" ")).fetch("seconds")
+      (seconds * 1.5).ceil.clamp(timeout_seconds, timeout_seconds * 2)
+    end
     completed = 0
     progress = lambda do |_, _, _|
       completed += 1
       warn "Engine/runtime mutants: #{completed}/#{mutants.size}" if (completed % 100).zero? || completed == mutants.size
     end
-    runs = Ripr::Engine::Child.batch(mutants, jobs: jobs, timeout: ->(_) { (timeout_seconds + 10) * 1000 },
+    runs = Ripr::Engine::Child.batch(mutants, jobs: jobs, timeout: ->(mutant) { (timeout_for.call(mutant) + 10) * 1000 },
                                               on_result: progress) do |mutant, _|
       path = mutant.fetch(:location).fetch(:file)
       Dir.mktmpdir("#{mutant.fetch(:id)}-", workspace) do |directory|
         copy_project(project, directory)
         source = analyses.fetch(path).fetch(:source)
         File.binwrite(File.join(directory, path), Ripr::Core::Instrumenter.mutate(source, mutant))
-        run_mutant_specs(directory, mutant, timeout_seconds, bundle, baselines:)
+        run_mutant_specs(directory, mutant, timeout_for.call(mutant), bundle, baselines:)
       end
     end
     runs.map { |mutant, result| outcome(mutant, result) }
@@ -548,6 +558,9 @@ module SelfMutateEngine
       USAGE
       cli.on("--jobs N", Integer) { |number| options[:jobs] = number }
       cli.on("--timeout-seconds N", Integer) { |seconds| options[:timeout_seconds] = seconds }
+      cli.on("--baseline-relative-timeout", "Allow up to twice the configured timeout for slow original suites") do
+        options[:baseline_relative_timeout] = true
+      end
       cli.on("--only ID") { |id| options[:only] << id }
       cli.on("--shard INDEX/TOTAL") { |shard| options[:shard] = shard }
       cli.on("--merge") { merge = true }
@@ -556,7 +569,7 @@ module SelfMutateEngine
     root = File.expand_path("..", __dir__)
 
     if merge
-      abort parser.to_s if arguments.empty? || options[:shard]
+      abort parser.to_s if arguments.empty? || options[:shard] || options[:baseline_relative_timeout]
 
       puts JSON.pretty_generate(merge_reports(root, arguments, only: options.fetch(:only)))
     else

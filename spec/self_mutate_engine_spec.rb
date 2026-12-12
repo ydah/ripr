@@ -378,7 +378,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
-  it "allows original suites more time while keeping the mutant deadline" do
+  it "extends the mutant deadline to fit a slow original suite when requested" do
     require_relative "../script/self_mutate_engine"
 
     Dir.mktmpdir("ripr-engine-baseline-deadline") do |directory|
@@ -404,10 +404,15 @@ RSpec.describe "Engine and runtime self-mutation" do
       mutants = SelfMutateEngine.analyze(directory).fetch("lib/ripr/engine/child.rb").fetch(:mutants)
       mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == %w[1 2] }
 
-      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 3, only: [mutant.fetch(:id)])
+      options = { jobs: 1, timeout_seconds: 3, only: [mutant.fetch(:id)] }
+      report = SelfMutateEngine.run(directory, **options)
 
       expect(report.fetch("baselines").fetch("spec/engine_spec.rb")).to include("status" => "passed", "examples" => 1)
       expect(report.fetch("mutants").map { |result| result.fetch("status") }).to eq(["timeout"])
+
+      calibrated = SelfMutateEngine.run(directory, **options, baseline_relative_timeout: true)
+
+      expect(calibrated.fetch("mutants")).to contain_exactly(include("status" => "killed", "examples" => 1))
     end
   end
 
