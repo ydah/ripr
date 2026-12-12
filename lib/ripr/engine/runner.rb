@@ -178,12 +178,13 @@ module Ripr
       private
 
       def source_paths
-        patterns = if @paths.empty?
-                     @config[:include]
-                   else
-                     @paths.map { |p| File.directory?(p) ? "#{p}/**/*.rb" : p }
-                   end
-        files = patterns.flat_map { |pattern| Dir.glob(pattern) }.uniq.sort.select { |p| File.file?(p) && p.end_with?(".rb") }
+        files = (@paths.empty? ? @config[:include] : @paths).flat_map do |path|
+          if @paths.empty? || !File.exist?(path) then Dir.glob(path)
+          elsif File.directory?(path) then Dir.glob("**/*.rb", base: path).map { |file| File.join(path, file) }
+          else [path]
+          end
+        end
+        files = files.uniq.sort.select { |p| File.file?(p) && p.end_with?(".rb") }
         files.map! { |path| relative(path) }
         files.uniq!
         files.reject { |path| @config[:exclude].any? { |pattern| File.fnmatch?(pattern, path, File::FNM_PATHNAME) } }
