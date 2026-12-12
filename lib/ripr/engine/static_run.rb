@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tempfile"
+require_relative "child"
 
 module Ripr
   module Engine
@@ -46,7 +47,7 @@ module Ripr
                     plan: @plan_identity, record_outcomes:, track_reach: }
         options = @plan_file ? { PLAN_FD => @plan_file } : {}
         script = <<~RUBY
-          puts JSON.generate(Ripr::Engine::StaticRun.run(JSON.parse($stdin.read)))
+          puts Ripr::Engine::Child.encode(Ripr::Engine::StaticRun.run(JSON.parse($stdin.read)))
           $stdout.flush
           exit! 0
         RUBY

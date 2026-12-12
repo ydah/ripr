@@ -178,6 +178,15 @@ RSpec.describe "mutation execution" do
     expect(array).to eq("status" => "error", "error" => "child returned a non-object result")
   end
 
+  it "returns a worker result whose failure text is not valid UTF-8" do
+    result = Ripr::Engine::Child.call(timeout_ms: 1000) do
+      { "success" => false, "failures" => [{ "id" => "t", "message" => "bad \xff", "detail" => "\xE6\x97\xA5\xff".b }] }
+    end
+    expect(result).to eq("success" => false, "failures" => [{ "id" => "t", "message" => "bad \uFFFD", "detail" => "\u65E5\uFFFD" }])
+    raised = Ripr::Engine::Child.call(timeout_ms: 1000) { raise "bad \xff" }
+    expect(raised).to eq("status" => "error", "error" => "RuntimeError: bad \uFFFD")
+  end
+
   it "converts a worker's SystemExit to a structured result with its explanation" do
     result = Ripr::Engine::Child.call(timeout_ms: 1000) { raise SystemExit.new(9, "worker requested shutdown") }
     expect(result).to eq("status" => "error", "error" => "SystemExit: worker requested shutdown")
