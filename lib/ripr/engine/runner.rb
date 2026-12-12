@@ -706,7 +706,7 @@ module Ripr
           raise ReachSelection::Unusable, "the selected baseline failed or had incomplete observations"
         end
         unless result.fetch("reach_inputs_match")
-          raise ReachSelection::Unusable, "required Ruby inputs changed during the selected baseline"
+          raise ReachSelection::Unusable, "required input files changed during the selected baseline"
         end
 
         @metrics["baseline_reach_map"] = true

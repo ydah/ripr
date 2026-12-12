@@ -13,9 +13,10 @@ module Ripr
       Digest::SHA256.hexdigest(Marshal.dump(ENV.to_a.sort))
     end
 
-    def self.feature_fingerprint(path, root: Dir.pwd, resolved: File.realpath(path))
+    def self.feature_fingerprint(path, root: Dir.pwd, resolved: File.realpath(path), content_digest: nil)
       target = resolved.delete_prefix("#{File.realpath(root)}/")
-      Digest::SHA256.hexdigest("#{target}\0#{Digest::SHA256.file(resolved).hexdigest}")
+      checksum = content_digest || Digest::SHA256.file(resolved).hexdigest
+      Digest::SHA256.hexdigest("#{target}\0#{checksum}")
     end
 
     def initialize(path = ".ripr/snapshot.json")
