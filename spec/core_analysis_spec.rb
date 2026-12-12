@@ -510,6 +510,12 @@ RSpec.describe "Core source analysis" do
     )
   end
 
+  it "plans one mutation when two operators produce the same rewrite" do
+    source = "def value(total)\n  return 1 if total.zero?\n  2\nend\n"
+    mutants = analyze(source, operators: %w[condition_negation predicate_method]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:operator, :mutated) }).to eq([["condition_negation", "!(total.zero?)"]])
+  end
+
   it "keeps ids stable across prefix lines while source hashes detect method edits" do
     source = "def value(x); x >= 18; end\n"
     before = analyze(source).fetch(:mutants)

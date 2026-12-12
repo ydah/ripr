@@ -32,6 +32,7 @@ module Ripr
         @subjects = Hash.new(0)
         @static = 0
         @disabled = {}
+        @rewrites = {}
       end
 
       def call
@@ -309,6 +310,10 @@ module Ripr
         original = node.location.slice
         offset = location.start_offset - node.location.start_offset
         mutated = definition.rewrite(original, replacement, offset, location.length)
+        rewrite = [node.location.start_offset, node.location.end_offset, mutated]
+        return if @rewrites.key?(rewrite)
+
+        @rewrites[rewrite] = true
         reason = @disabled[node.location.start_line]
         accepted = reason && (reason[0].empty? || reason[0].include?(operator)) ? reason[1] : nil
         mutant = context.merge(id: Digest::SHA256.hexdigest(full_id)[0, 10], full_id: full_id, site: key,
