@@ -666,6 +666,14 @@ RSpec.describe "Core source analysis" do
     expect(mutant.fetch(:location)).to eq(file: "lib/example.rb", line: 2, column: 3, end_line: 2, end_column: 10)
   end
 
+  it "counts span columns in characters after multibyte text" do
+    source = "def value(a, b)\n  label = \"日本語\"; a + b; defined?(a > 1)\nend\n"
+    skipped = []
+    mutant = analyze(source, operators: ["arithmetic"], skipped: skipped).fetch(:mutants).first
+    expect(mutant.fetch(:location)).to eq(file: "lib/example.rb", line: 2, column: 18, end_line: 2, end_column: 23)
+    expect(skipped).to eq([["lib/example.rb", 2, 34, "defined? operand requires its original syntax"]])
+  end
+
   it "marks statement removal invalid when it leaves an undefined pinned pattern variable" do
     source = "def value(input)\n  pinned = 1\n  input in ^pinned\nend\n"
     expect(Prism.parse(source)).to be_success
