@@ -263,9 +263,7 @@ module Ripr
     def self.describe_exit(exit)
       kind, value = exit
       case kind
-      when "return"
-        value = value[1] if value.is_a?(Array) && %w[TrueClass FalseClass NilClass Integer].include?(value.first)
-        "returned #{JSON.generate(value)}"
+      when "return" then "returned #{display_value(value)}"
       when "return_type" then "returned an instance of #{value}"
       when "raise" then "raised #{value}"
       when "not_called" then "was not called"
@@ -273,8 +271,35 @@ module Ripr
       end
     end
 
+    def self.display_value(token)
+      ruby_value(token).inspect
+    rescue ArgumentError, TypeError, NoMethodError, EncodingError
+      JSON.generate(token)
+    end
+
+    def self.ruby_value(token)
+      kind, *fields = token
+      case kind
+      when "TrueClass", "FalseClass", "NilClass", "Integer" then fields.first
+      when "Float" then token_bytes(fields.first).unpack1("G")
+      when "String" then token_bytes(fields.last)
+      when "Symbol" then token_bytes(fields.first).to_sym
+      when "Rational" then Rational(*fields)
+      when "Array" then fields.last.map { |item| ruby_value(item) }
+      when "Hash" then fields.last.drop(1).to_h { |key, item| [ruby_value(key), ruby_value(item)] }
+      when "Range"
+        exclude_end, first, last = fields.last
+        Range.new(ruby_value(first), ruby_value(last), exclude_end)
+      else raise ArgumentError, "unsupported value token"
+      end
+    end
+
+    def self.token_bytes((encoding, hex))
+      [hex].pack("H*").force_encoding(encoding)
+    end
+
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
-                         :describe_exit, :write_text, :write_gap
+                         :describe_exit, :display_value, :ruby_value, :token_bytes, :write_text, :write_gap
 
     def self.html(report)
       HTML.render(report)
