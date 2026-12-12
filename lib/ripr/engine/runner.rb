@@ -740,7 +740,9 @@ module Ripr
         return result if result["success"] || allow_failure
 
         failures = result["failures"] || [result["error"] || result["status"]]
-        messages = failures.map { |failure| failure.is_a?(Hash) ? failure["message"] : failure }
+        messages = failures.map do |failure|
+          failure.is_a?(Hash) ? failure.values_at("id", "message").compact.join(": ") : failure
+        end
         raise BaselineFailure, "baseline failed: #{messages.join('; ')}"
       end
 

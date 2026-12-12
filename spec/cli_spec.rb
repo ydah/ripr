@@ -293,9 +293,10 @@ RSpec.describe "ripr command" do
     Dir.mktmpdir("ripr-failure") do |dir|
       FileUtils.cp_r(File.join(fixture, "."), dir)
       File.write(File.join(dir, "test/sample_test.rb"),
-                 "require 'minitest/autorun'; class BrokenTest < Minitest::Test; def test_broken; flunk; end; end")
-      _, _, status = command("--full", directory: dir)
+                 "require 'minitest/autorun'; class BrokenTest < Minitest::Test; def test_broken; flunk 'baseline assertion'; end; end")
+      _, error, status = command("--full", directory: dir)
       expect(status.exitstatus).to eq(4)
+      expect(error).to include("baseline failed: BrokenTest#test_broken: baseline assertion")
     end
   end
 
