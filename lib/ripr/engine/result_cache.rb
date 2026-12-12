@@ -8,6 +8,7 @@ require_relative "../snapshot"
 require_relative "../literal_products"
 require_relative "../core/reuse_planner"
 require_relative "method_exits"
+require_relative "test_declarations"
 
 module Ripr
   module Engine
@@ -33,6 +34,7 @@ module Ripr
         discard_stale_worker_results
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
         @test_hashes = test_files.sort.to_h { |path| [path, Digest::SHA256.file(path).hexdigest] }
+        @test_setup_inputs = test_setup_inputs(framework)
         lockfiles = %w[Gemfile.lock .rspec .rspec-local]
         if framework == "rspec"
           lockfiles << File.join(Dir.home, ".rspec")
@@ -53,7 +55,8 @@ module Ripr
         end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
         context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
-                   settings, dependencies, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil), environment_hash]
+                   settings, dependencies, @test_setup_inputs, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil),
+                   environment_hash]
         context << boot_digest if booted && !shared_baseline
         execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs],
                      config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
@@ -134,6 +137,7 @@ module Ripr
         end
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
+                                                         "test_setup_inputs" => @test_setup_inputs,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
                                                          "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
                                                          "worker_load_inputs" => worker_load_inputs)
@@ -241,6 +245,26 @@ module Ripr
       private_class_method :installed_feature?, :installed_feature_prefixes
 
       private
+
+      def test_setup_inputs(framework)
+        return @test_hashes if @test_hashes.empty?
+
+        superclasses = %w[Minitest::Test]
+        superclasses << "ActiveSupport::TestCase" if defined?(::ActiveSupport::TestCase)
+        return @test_hashes unless TestDeclarations.safe_registration?(framework, superclasses)
+
+        previous, old_hashes = @previous.values_at("test_setup_inputs", "test_hashes")
+        paths = nil
+        @test_hashes.reject do |path, checksum|
+          if previous.is_a?(Hash) && old_hashes.is_a?(Hash) && old_hashes[path] == checksum
+            !previous.key?(path)
+          else
+            paths ||= @test_hashes.keys.map { |file| File.realpath(file) }
+            source = File.binread(path)
+            Digest::SHA256.hexdigest(source) == checksum && TestDeclarations.standalone?(source, path:, test_files: paths)
+          end
+        end
+      end
 
       def matching_shard_inputs?(inputs)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash

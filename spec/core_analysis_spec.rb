@@ -516,6 +516,16 @@ RSpec.describe "Core source analysis" do
     expect(mutants.map { |mutant| mutant.values_at(:operator, :mutated) }).to eq([["condition_negation", "!(total.zero?)"]])
   end
 
+  it "leaves equality conditions to the comparison mutation" do
+    source = "def value(age)\n  return 1 if age == 18\n  return 2 unless age != 20\n  3 if age > 30\nend\n"
+    mutants = analyze(source, operators: %w[comparison condition_negation]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:operator, :mutated) }).to contain_exactly(
+      ["comparison", "age != 18"], ["comparison", "age == 20"], ["comparison", "age >= 30"], ["condition_negation", "!(age > 30)"]
+    )
+    negations = analyze(source, operators: %w[condition_negation]).fetch(:mutants)
+    expect(negations.map { |mutant| mutant.fetch(:mutated) }).to eq(["!(age == 18)", "!(age != 20)", "!(age > 30)"])
+  end
+
   it "keeps ids stable across prefix lines while source hashes detect method edits" do
     source = "def value(x); x >= 18; end\n"
     before = analyze(source).fetch(:mutants)
