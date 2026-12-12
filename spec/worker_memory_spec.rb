@@ -70,9 +70,10 @@ RSpec.describe Ripr::Engine::WorkerMemory do
     end
   end
 
-  it "uses the macOS page size and the parent RSS in kilobytes" do
+  it "counts free, speculative, and inactive macOS pages and divides by the parent RSS in kilobytes" do
     stub_const("RUBY_PLATFORM", "arm64-darwin25")
-    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages purgeable: 250.\n"
+    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages inactive: 200.\n" \
+              "Pages speculative: 50.\nPages purgeable: 600.\n"
     success = instance_double(Process::Status, success?: true)
     allow(Open3).to receive(:capture2).with("/usr/bin/vm_stat", err: File::NULL).and_return([vm_stat, success])
     allow(Open3).to receive(:capture2).with("/bin/ps", "-o", "rss=", "-p", Process.pid.to_s, err: File::NULL)

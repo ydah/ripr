@@ -43,9 +43,9 @@ module Ripr
         stats = command("/usr/bin/vm_stat")
         size = number(stats, /page size of (\d+) bytes/)
         free = number(stats, /^Pages free:\s+(\d+)\./)
-        purgeable = number(stats, /^Pages purgeable:\s+(\d+)\./)
+        reclaimable = %w[inactive speculative].sum { |kind| number(stats, /^Pages #{kind}:\s+(\d+)\./).to_i }
         rss = Integer(command("/bin/ps", "-o", "rss=", "-p", Process.pid.to_s).to_s, 10, exception: false)
-        [size && free && (size * (free + purgeable.to_i)), rss && (rss * 1024)]
+        [size && free && (size * (free + reclaimable)), rss && (rss * 1024)]
       end
 
       def number(output, pattern)
