@@ -50,6 +50,8 @@ module Ripr
       MAX_LOAD_STRING_BYTES = 2 * 1024 * 1024
       MAX_LOAD_BYTES = 16 * 1024 * 1024
 
+      attr_reader :template_inputs
+
       def self.external_fingerprints
         config_home = File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config"))
         paths = [File.join(Dir.home, ".rspec"), File.join(config_home, "rspec", "options")]
@@ -71,7 +73,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 8, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 9, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -137,7 +139,30 @@ module Ripr
       def required_inputs
         prefix = "#{@root}/"
         paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
-        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true).merge(@template_inputs)
+        templates = @template_inputs.filter_map do |path, checksum|
+          [path.delete_prefix(prefix), template_fingerprint(path, checksum)] if path.start_with?(prefix)
+        end.to_h
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true).merge(templates)
+      end
+
+      def gem_templates
+        @template_inputs.filter_map do |path, checksum|
+          key = gem_template_key(path) unless path.start_with?("#{@root}/")
+          [key, template_fingerprint(path, checksum)] if key
+        end.sort.to_h
+      end
+
+      def matching_gem_templates?(inputs)
+        inputs.is_a?(Hash) && inputs.all? do |key, checksum|
+          name, relative = key.split(":", 2)
+          spec = Gem.loaded_specs[name] if defined?(Gem)
+          next false unless spec && relative
+
+          path = "#{File.expand_path(spec.full_gem_path)}/#{relative}"
+          File.expand_path(path) == path && File.file?(path) && File.realpath(path) == path && template_fingerprint(path) == checksum
+        end
+      rescue IOError, SystemCallError, ArgumentError
+        false
       end
 
       def untracked_external_feature?
@@ -207,13 +232,17 @@ module Ripr
         raise ArgumentError, "Git HEAD changed during reach-map capture" unless git.clean_head == base
 
         required = result.fetch("required_inputs")
-        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs? && matching_required_inputs?(required)
+        templates = result.fetch("gem_templates")
+        unless stable_inputs? && matching_required_inputs?(required) && matching_gem_templates?(templates)
+          raise ArgumentError, "project inputs changed during reach-map capture"
+        end
 
         inputs = test_inputs(test_files + tests.values.map { |test| test.fetch("file") })
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
                                     "framework" => framework, "database_inputs" => database_inputs, "tests" => tests,
                                     "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files,
-                                    "required_inputs" => required, "external_features" => result.fetch("external_features"))
+                                    "required_inputs" => required, "gem_templates" => templates,
+                                    "external_features" => result.fetch("external_features"))
         atomic_write(manifest.merge(result.fetch("observations")))
         PATH
       end
@@ -298,6 +327,7 @@ module Ripr
 
         @template_reader_path = path
         @template_readers = Hash.new(0)
+        @template_gem_roots = Gem.loaded_specs.transform_values { |spec| "#{File.expand_path(spec.full_gem_path)}/" }
         trace = TracePoint.new(:call, :return) do |event|
           thread = Thread.current
           if event.event == :call
@@ -322,12 +352,21 @@ module Ripr
         absolute = File.expand_path(path)
         resolved = File.realpath(absolute)
         return record_opaque unless absolute == resolved
+        return record_opaque unless absolute.start_with?("#{@root}/") || gem_template_key(absolute)
 
-        relative = relative_input(absolute, resolved:)
-        fingerprint = Snapshot.feature_fingerprint(relative, root: @root, resolved:, content_digest: digest(contents))
-        record_opaque unless (@template_inputs[relative] ||= fingerprint) == fingerprint
+        checksum = digest(contents)
+        record_opaque unless (@template_inputs[absolute] ||= checksum) == checksum
       rescue IOError, SystemCallError, ArgumentError
         record_opaque
+      end
+
+      def gem_template_key(path)
+        name, root = @template_gem_roots.find { |_name, prefix| path.start_with?(prefix) }
+        "#{name}:#{path.delete_prefix(root)}" if name
+      end
+
+      def template_fingerprint(path, content_digest = nil)
+        Snapshot.feature_fingerprint(path, root: @root, resolved: path, content_digest:)
       end
 
       def observe_effect(event, loading)

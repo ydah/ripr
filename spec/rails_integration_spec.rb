@@ -436,6 +436,90 @@ if ENV["RIPR_TEST_RAILS"]
       expect(diagnostics.last).to include("reach-map fallback: Rails database inputs changed or are unknown")
     end
 
+    it "narrows over unchanged gem templates and checks their bytes again on replay" do
+      inputs, reports, diagnostics, shard, opaque = run_fixture(<<~RUBY)
+        require "fileutils"
+        require "json"
+        require "open3"
+        require "tmpdir"
+
+        Dir.mktmpdir("ripr-gem-views") do |directory|
+          directory = File.realpath(directory)
+          gemspec = File.join(directory, "specifications/ripr-test-views-1.0.gemspec")
+          relative = "app/views/widgets/status.html.erb"
+          template = File.join(directory, "gems/ripr-test-views-1.0", relative)
+          initializer = <<~CODE
+            spec = Gem::Specification.new("ripr-test-views", "1.0")
+            spec.loaded_from = \#{gemspec.dump}
+            spec.activate
+          CODE
+          FileUtils.mkdir_p("config/initializers")
+          File.write("config/initializers/gem_views.rb", initializer)
+          FileUtils.mkdir_p(File.dirname(template))
+          File.write(template, "ready")
+          File.write(".gitignore", "/tmp/\\n/log/\\n/.ripr/\\n/test.sqlite3*\\n")
+          test = "test/widget_test.rb"
+          reader = "  def test_gem_template = assert_includes(ActionView::Template::Sources::File.new(\#{template.dump}).to_s, 'ready')"
+          tests = File.read(test).sub(/\\nend\\n\\z/, "\\n\#{reader}\\nend\\n")
+          File.write(test, "require 'action_view/template/sources/file'\\n\#{tests}")
+          system("git", "init", "-q", exception: true)
+          system("git", "-c", "maintenance.auto=false", "add", ".", exception: true)
+          system("git", "-c", "maintenance.auto=false", "-c", "user.name=Ripr Test", "-c", "user.email=test@example.test",
+                 "commit", "-qm", "fixture", exception: true)
+
+          command = ->(*args, expected: 0) do
+            output, error, status = Open3.capture3(RbConfig.ruby, #{executable.dump}, *args,
+                                                   "--rails", "--operators", "comparison", "--jobs", "1")
+            raise error unless status.exitstatus == expected
+
+            [output, error]
+          end
+          command.call("reach-map")
+          map = File.read(".ripr/reach-map.json")
+          source = "app/models/widget.rb"
+          original = File.read(source)
+          File.write(source, original.sub("stock >= MINIMUM_STOCK", "stock >= 1"))
+          args = %w[--since HEAD --reach-map .ripr/reach-map.json --reporter agent]
+          selected, = command.call(*args)
+
+          File.write(template, "ready again")
+          changed, changed_diagnostic = command.call(*args)
+
+          fallback = File.join(directory, "replacement.html.erb")
+          File.write(fallback, "ready")
+          File.unlink(template)
+          File.symlink(fallback, template)
+          redirected, redirected_diagnostic = command.call(*args)
+
+          reports = [selected, changed, redirected].map { |output| JSON.parse(output) }
+          diagnostics = [changed_diagnostic, redirected_diagnostic]
+          File.write(source, original)
+          File.unlink(template)
+          File.write(template, "ready")
+          command.call("shard-plan", "1")
+          plan = JSON.parse(File.read(".ripr/shard-plan.json"))
+          File.write(template, "ready again")
+          _, shard_diagnostic = command.call("--shard", "1/1", expected: 1)
+          shard = [plan.dig("identity", "test_load_inputs", template), shard_diagnostic]
+
+          File.write(test, File.read(test).sub(template.dump, fallback.dump))
+          system("git", "-c", "maintenance.auto=false", "add", test, exception: true)
+          system("git", "-c", "maintenance.auto=false", "-c", "user.name=Ripr Test", "-c", "user.email=test@example.test",
+                 "commit", "-qm", "external template", exception: true)
+          command.call("reach-map")
+          opaque = JSON.parse(File.read(".ripr/reach-map.json")).fetch("opaque_tests")
+          puts JSON.generate([[JSON.parse(map)["gem_templates"], map.include?(directory)], reports, diagnostics, shard, opaque])
+        end
+      RUBY
+
+      expect(reports.map { |report| report.dig("run", "metrics", "baseline_tests_run") }).to eq([1, 2, 2])
+      expect(reports.map { |report| report.dig("summary", "killed") }).to eq([1, 1, 1])
+      expect(diagnostics).to all(include("reach-map fallback: required input files changed"))
+      expect(inputs).to match([{ "ripr-test-views:app/views/widgets/status.html.erb" => a_string_matching(/\A[0-9a-f]{64}\z/) }, false])
+      expect(shard).to match([a_string_matching(/\A[0-9a-f]{64}\z/), a_string_including("dependencies loaded by the baseline")])
+      expect(opaque).to eq(["WidgetTest#test_gem_template"])
+    end
+
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
       it "clones disconnected PostgreSQL snapshots and falls back to the same captured data" do
         results = run_fixture(<<~'RUBY', url: postgresql_url)

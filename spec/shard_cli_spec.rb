@@ -512,7 +512,7 @@ RSpec.describe "ripr shared shard plan" do
 
   {
     boot: "loaded tests, boot inputs, or database",
-    baseline: "Ruby dependencies loaded by the baseline"
+    baseline: "dependencies loaded by the baseline"
   }.each do |phase, message|
     it "rejects changed Ruby dependencies loaded during #{phase}" do
       with_project do |directory|
@@ -611,7 +611,7 @@ RSpec.describe "ripr shared shard plan" do
 
       FileUtils.ln_sf("updated/helper.rb", link)
       _, error = command(directory, "--shard", "1/1", "--report-dir", ".ripr/after", exit_code: 1)
-      expect(error).to include("Ruby dependencies loaded by the baseline")
+      expect(error).to include("dependencies loaded by the baseline")
       expect(File).not_to exist(File.join(directory, ".ripr/after/shard.json"))
       _, error = command(directory, "merge", fragment, exit_code: 1)
       expect(error).to include("shard plan test, Ruby, or boot inputs have changed")

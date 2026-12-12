@@ -85,9 +85,12 @@ module Ripr
         Digest::SHA256.hexdigest(JSON.generate(content))
       end
 
-      def self.feature_inputs(features)
+      def self.feature_inputs(features, observed: {})
         root = Dir.pwd
-        file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }
+        templates = observed.to_h do |path, checksum|
+          [path, Snapshot.feature_fingerprint(path, root:, resolved: path, content_digest: checksum)]
+        end
+        file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }.merge(templates).sort.to_h
       end
 
       def self.matching_file_inputs?(files:, features:)
@@ -158,7 +161,8 @@ module Ripr
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
         end
 
-        result.merge("test_load_inputs" => self.class.feature_inputs($LOADED_FEATURES - existing))
+        inputs = self.class.feature_inputs($LOADED_FEATURES - existing, observed: @capture.template_inputs)
+        result.merge("test_load_inputs" => inputs)
       end
 
       def boot_identity(framework, paths, tests, rails, load_reached)
@@ -197,7 +201,7 @@ module Ripr
           raise ArgumentError, "shard plan has invalid test load inputs"
         end
         unless self.class.feature_inputs(inputs.keys) == inputs
-          raise ArgumentError, "shard plan does not match Ruby dependencies loaded by the baseline"
+          raise ArgumentError, "shard plan does not match dependencies loaded by the baseline"
         end
 
         @test_load_inputs = inputs
