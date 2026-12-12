@@ -25,7 +25,7 @@ module Ripr
         @include_static = static
         @file_hash = Digest::SHA256.hexdigest(source) if static
         @arid_callees = arid_callees
-        @sites = []
+        @sites = {}
         @mutants = []
         @warnings = []
         @skipped = skipped
@@ -50,7 +50,7 @@ module Ripr
           @pure = !code.force_encoding(@source.encoding).match?(/\b(using|refine)\b/)
           discover(parsed.value, [], false, @include_static ? "root" : nil)
         end
-        { source: @source, sites: @sites, mutants: @mutants, warnings: @warnings, static: @static }
+        { source: @source, sites: @sites.values, mutants: @mutants, warnings: @warnings, static: @static }
       end
 
       private
@@ -316,11 +316,7 @@ module Ripr
           mutant[:invalid] = true
         end
         @mutants << mutant
-        site = @sites.find { |entry| entry[:key] == key }
-        unless site
-          site = { key: key, node: node, operator: operator, variants: [], pure: @pure }
-          @sites << site
-        end
+        site = @sites[key] ||= { key: key, node: node, operator: operator, variants: [], pure: @pure }
         site[:variants] << mutant
       end
 
