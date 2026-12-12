@@ -85,10 +85,21 @@ module Ripr
       end
 
       def self.feature_inputs(features)
-        features.select { |path| path.start_with?("/") && File.file?(path) }.sort.uniq.to_h do |path|
-          [path, Digest::SHA256.file(path).hexdigest]
+        root = Dir.pwd
+        file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }
+      end
+
+      def self.matching_file_inputs?(files:, features:)
+        files.is_a?(Hash) && features.is_a?(Hash) && file_inputs(files.keys) == files && feature_inputs(features.keys) == features
+      end
+
+      def self.file_inputs(paths)
+        paths.select { |path| path.start_with?("/") && File.file?(path) }.sort.uniq.to_h do |path|
+          checksum = block_given? ? yield(path) : Digest::SHA256.file(path).hexdigest
+          [path, checksum]
         end
       end
+      private_class_method :file_inputs
 
       def self.assign(costs, count)
         buckets = Array.new(count) { [] }

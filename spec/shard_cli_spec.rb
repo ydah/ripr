@@ -461,6 +461,41 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "rejects a shard plan after a required symlink resolves to an identical file in a different directory" do
+    with_project do |directory|
+      support = File.join(directory, ".ripr")
+      { "original" => 6, "updated" => 5 }.each do |name, threshold|
+        folder = File.join(support, name)
+        FileUtils.mkdir_p(folder)
+        File.write(File.join(folder, "helper.rb"), "require_relative 'threshold'\n")
+        File.write(File.join(folder, "threshold.rb"), "SHARD_TEST_DEPENDENCY = #{threshold}\n")
+      end
+      link = File.join(support, "helper.rb")
+      File.symlink("original/helper.rb", link)
+      test = File.join(directory, "test/subject_test.rb")
+      replacement = "require_relative '../.ripr/helper'\n    assert_equal false, Subject.low?(SHARD_TEST_DEPENDENCY)"
+      File.write(test, File.read(test).sub("assert_equal false, Subject.low?(5)", replacement))
+      File.write(File.join(directory, ".rspec"), "# Project options\n")
+      git(directory, "add", ".rspec")
+      commit(directory)
+      command(directory, "shard-plan", "1")
+      command(directory, "--shard", "1/1", "--report-dir", ".ripr/before")
+      fragment = ".ripr/before/shard.json"
+      command(directory, "merge", fragment)
+      output, = command(directory, "--reporter", "agent")
+      expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 3)
+      snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
+
+      FileUtils.ln_sf("updated/helper.rb", link)
+      _, error = command(directory, "--shard", "1/1", "--report-dir", ".ripr/after", exit_code: 1)
+      expect(error).to include("Ruby dependencies loaded by the baseline")
+      expect(File).not_to exist(File.join(directory, ".ripr/after/shard.json"))
+      _, error = command(directory, "merge", fragment, exit_code: 1)
+      expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
+      expect(File.binread(File.join(directory, ".ripr/snapshot.json"))).to eq(snapshot)
+    end
+  end
+
   it "rejects a changed preloaded Ruby dependency" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, ".ripr"))
