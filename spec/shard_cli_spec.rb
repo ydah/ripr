@@ -123,6 +123,52 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  {
+    worker: "shard worker Ruby inputs have changed or cannot be verified",
+    baseline: "project inputs changed while preparing the shard plan"
+  }.each do |input, diagnostic|
+    it "preserves the previous shard result when a mutation changes a #{input} input" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, ".ripr"))
+        support = File.join(directory, ".ripr/worker_support.rb")
+        trigger = File.join(directory, ".ripr/rewrite_input")
+        fixture = File.join(directory, "test/worker_fixture.txt")
+        File.write(support, "SHARD_WORKER_THRESHOLD = 5\n")
+        File.write(fixture, "original\n")
+        File.write(File.join(directory, ".git/info/exclude"), "/test/worker_fixture.txt\n")
+        changed_path, changed_contents = input == :worker ? [support, "SHARD_WORKER_THRESHOLD = 4\n"] : [fixture, "changed\n"]
+        File.write(File.join(directory, "test/subject_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/subject"
+
+          class SubjectTest < Minitest::Test
+            def test_low
+              return unless Subject.low?(5)
+
+              require_relative "../.ripr/worker_support"
+              File.binwrite(#{changed_path.dump}, #{changed_contents.dump}) if File.file?(#{trigger.dump})
+              assert_equal 4, SHARD_WORKER_THRESHOLD
+            end
+          end
+        RUBY
+        commit(directory)
+        command(directory, "shard-plan", "1", "--jobs", "1")
+        command(directory, "--shard", "1/1", "--jobs", "1", "--reporter", "agent")
+        fragment = File.join(directory, ".ripr/report/shard.json")
+        previous = File.binread(fragment)
+        expect(JSON.parse(previous).fetch("worker_load_inputs")).to have_key(File.realpath(support))
+
+        File.write(trigger, "rewrite\n")
+        output, error = command(directory, "--shard", "1/1", "--jobs", "1", "--reporter", "agent", exit_code: 1)
+
+        expect(error).to include(diagnostic)
+        expect(output).to be_empty
+        expect(File.binread(changed_path)).to eq(changed_contents)
+        expect(File.binread(fragment)).to eq(previous)
+      end
+    end
+  end
+
   it "assigns the longest candidate first and resolves equal weights deterministically" do
     costs = { "zero-b" => 0, "slow" => 9, "equal-b" => 4, "medium" => 7, "equal-a" => 4, "zero-a" => 0 }
     shards = Ripr::Engine::ShardPlan.assign(costs, 2)
