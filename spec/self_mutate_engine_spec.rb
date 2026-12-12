@@ -132,7 +132,7 @@ RSpec.describe "Engine and runtime self-mutation" do
       ordinary = SelfMutateEngine.suite(mutant)
       expect(ordinary).not_to include(SelfMutateEngine::RAILS_BASELINE_SPEC)
       expect(SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile"))
-        .to eq([*ordinary, SelfMutateEngine::RAILS_BASELINE_SPEC])
+        .to eq([SelfMutateEngine::RAILS_BASELINE_SPEC, *ordinary])
     end
   end
 
@@ -188,11 +188,13 @@ RSpec.describe "Engine and runtime self-mutation" do
     suite = SelfMutateEngine.suite(mutant)
     expect(suite).to include("spec/shard_cli_spec.rb", *SelfMutateEngine::SUITES.fetch("runner.rb"))
     rails_suite = SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile")
-    expect(rails_suite[0...-1]).to eq(suite)
-    path, line = rails_suite.last.split(":")
-    expect(path).to eq("spec/rails_integration_spec.rb")
-    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-      .to include('it "restores the same Rails test database and worker identity on repeated baselines"')
+    description = "uses both configured Rails workers for ordinary mutation trials"
+    workers = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb", description)
+    expect(rails_suite).to eq([workers, SelfMutateEngine::RAILS_BASELINE_SPEC, *suite])
+
+    preparation = mutant.merge(subject: "Ripr::Engine::Runner#prepare_rails_workers")
+    expect(SelfMutateEngine.suite(preparation, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+      .to eq([workers, *SelfMutateEngine.suite(preparation)])
   end
 
   it "adds the String shard guidance example only for shard-report writing mutations" do

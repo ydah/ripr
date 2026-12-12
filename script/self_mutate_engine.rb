@@ -50,6 +50,8 @@ module SelfMutateEngine
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
+  rails_workers = "uses both configured Rails workers for ordinary mutation trials"
+  RAILS_WORKERS_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_workers)
   rails_product = "diagnoses zero products using the booted Rails worker database"
   RAILS_PRODUCT_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_product)
   RAILS_PRODUCT_WORKER_SUBJECTS = %w[Ripr::Engine::Scheduler#execute Ripr::Engine::Scheduler#observe_trials].freeze
@@ -57,6 +59,7 @@ module SelfMutateEngine
   RAILS_REACH_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_reach)
   RAILS_EXAMPLES = {
     RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
+    RAILS_WORKERS_SPEC => "Rails integration #{rails_workers}",
     RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}",
     RAILS_REACH_SPEC => "Rails integration #{rails_reach}"
   }.freeze
@@ -119,6 +122,7 @@ module SelfMutateEngine
                    "restarts from the invoking directory and runs a full baseline after failed narrowing"),
       focused_spec("spec/shard_cli_spec.rb", "applies the configured RSpec random seed only to repeated and shared baselines")
     ],
+    "prepare_rails_workers" => [RAILS_WORKERS_SPEC],
     "probe_baseline" => [
       focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests load a new Ruby dependency"),
       focused_spec("spec/reach_selection_cli_spec.rb", "runs the full baseline when selected tests first load a worktree alias")
@@ -133,7 +137,7 @@ module SelfMutateEngine
       focused_spec("spec/shard_cli_spec.rb", "retains RSpec pending outcomes while requiring every runnable test in the baseline"),
       RAILS_BASELINE_SPEC
     ],
-    "run_project" => ["spec/shard_cli_spec.rb", RAILS_BASELINE_SPEC],
+    "run_project" => ["spec/shard_cli_spec.rb", RAILS_WORKERS_SPEC, RAILS_BASELINE_SPEC],
     "with_project" => [
       focused_spec("spec/reach_map_cli_spec.rb", "records the full baseline with the \#{loader || 'default'} loader"),
       SHARD_BASELINE_SPEC
@@ -299,9 +303,8 @@ module SelfMutateEngine
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
 
     if file == "runner.rb" && RUNNER_BASELINE_SPECS.key?(method)
-      tests = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)]
-      tests.delete(RAILS_BASELINE_SPEC) unless gemfile == RAILS_GEMFILE
-      return tests
+      rails, ordinary = [*SUITES.fetch(file), *RUNNER_BASELINE_SPECS.fetch(method)].partition { |test| RAILS_EXAMPLES.key?(test) }
+      return gemfile == RAILS_GEMFILE ? rails + ordinary : ordinary
     end
     return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if subject == "Ripr::Engine::Scheduler#shard_costs"
