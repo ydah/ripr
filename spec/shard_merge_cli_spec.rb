@@ -5,17 +5,23 @@ require "fileutils"
 require "json"
 require "open3"
 require "rbconfig"
+require "shellwords"
 require "tmpdir"
 
 RSpec.describe "ripr merge" do
   let(:root) { File.expand_path("..", __dir__) }
 
-  def in_project(test_source: nil)
+  def in_project(test_source: nil, files: {})
     Dir.mktmpdir("ripr-shard-aggregate") do |directory|
       fixture = File.join(root, "test/fixtures/projects/minitest_basic")
       %w[lib test].each { |path| FileUtils.cp_r(File.join(fixture, path), directory) }
       File.write(File.join(directory, "test/sample_test.rb"), test_source) if test_source
       File.write(File.join(directory, ".gitignore"), ".ripr/\ntest/fixtures/\n")
+      files.each do |name, contents|
+        path = File.join(directory, name)
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, contents)
+      end
       %w[init add commit].zip([["-q"], ["."], ["-qm", "fixture"]]).each do |command, arguments|
         _, error, status = Open3.capture3("git", "-c", "user.name=Ripr", "-c", "user.email=ripr@example.test",
                                           "-c", "maintenance.auto=false", command, *arguments, chdir: directory)
@@ -80,6 +86,23 @@ RSpec.describe "ripr merge" do
       changed = JSON.parse(ripr(directory, *options, environment: enabled))
       expect(changed.dig("run", "metrics")).to include("reused" => 0, "baseline_tests_run" => 1)
       expect(changed.fetch("summary")).to include("killed" => 0, "not_reached" => 1)
+    end
+  end
+
+  it "ignores a merged snapshot whose shard environment disagrees with its cache key" do
+    in_project do |directory|
+      options = %w[--operators comparison --reporter agent]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      ripr(directory, "merge", ".ripr/report/shard.json", *options)
+
+      path = File.join(directory, ".ripr/snapshot.json")
+      snapshot = JSON.parse(File.read(path))
+      snapshot.fetch("shard_inputs")["environment"] = Digest::SHA256.hexdigest("different environment")
+      File.write(path, JSON.generate(snapshot))
+
+      report = JSON.parse(ripr(directory, *options))
+      expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
     end
   end
 
@@ -210,6 +233,35 @@ RSpec.describe "ripr merge" do
     end
   end
 
+  it "keeps the project bootstrap command in merged diagnostic suggestions" do
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+      class SampleTest < Minitest::Test
+        def test_adult
+          assert FIXTURE_BOOTED
+          assert Sample.adult?(20)
+        end
+      end
+    RUBY
+    in_project(test_source: test) do |directory|
+      boot = ".ripr/fixture boot.rb"
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, boot), "FIXTURE_BOOTED = true\n")
+      options = ["--operators", "comparison", "--boot", boot]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+
+      report = ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "agent")
+      gap = JSON.parse(report).fetch("gaps").fetch(0)
+      rerun = Shellwords.split(gap.fetch("rerun"))
+      expect(rerun).to eq(["ripr", "--only", gap.fetch("id"), "--boot", boot])
+      expect(Shellwords.split(gap.fetch("accept"))).to eq(["ripr", "accept", gap.fetch("id"), "--boot", boot, "--reason", "..."])
+      verified = ripr(directory, *rerun.drop(1), "--reporter", "agent")
+      expect(JSON.parse(verified).fetch("gaps").fetch(0)).to include("id" => gap.fetch("id"), "kind" => "not_infected")
+    end
+  end
+
   it "rejects a changed ignored test fixture before publishing a merged result" do
     test = <<~RUBY
       require "minitest/autorun"
@@ -236,6 +288,53 @@ RSpec.describe "ripr merge" do
         expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
       end
       expect(File).not_to exist(File.join(directory, ".ripr/snapshot.json"))
+    end
+  end
+
+  {
+    "shard fragment" => ["shard.json", %w[--shard 1/1]],
+    "shard JSON report" => ["mutation.json", %w[--shard 1/1 --reporter json]],
+    "shard profile" => ["profile.json", %w[--shard 1/1 --profile]],
+    "merged HTML report" => ["index.html", %w[merge .ripr/report/shard.json --reporter html]],
+    "merged JSON report" => ["mutation.json", %w[merge .ripr/report/shard.json --reporter json]]
+  }.each do |output, (filename, arguments)|
+    it "preserves a test fixture that would be replaced by a #{output}" do
+      test = <<~RUBY
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_adult
+            fixture = File.open(File.expand_path("fixtures/#{filename}", __dir__))
+            assert Sample.adult?(18) if fixture.read == "enabled"
+          ensure
+            fixture&.close
+          end
+        end
+      RUBY
+      in_project(test_source: test) do |directory|
+        fixture = File.join(directory, "test/fixtures", filename)
+        FileUtils.mkdir_p(File.dirname(fixture))
+        File.write(fixture, "enabled")
+        options = %w[--operators comparison]
+        preparation = options + (arguments.include?("--profile") ? ["--profile"] : [])
+        ripr(directory, "shard-plan", "1", *preparation)
+        ripr(directory, "--shard", "1/1", *preparation)
+        ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "json", *options)
+        saved = %w[.ripr/snapshot.json .ripr/report/shard.json .ripr/report/mutation.json]
+        saved << ".ripr/report/profile.json" if preparation.include?("--profile")
+        before = saved.to_h do |path|
+          absolute = File.join(directory, path)
+          [absolute, File.binread(absolute)]
+        end
+
+        stdout = ripr(directory, *arguments, "--report-dir", "test/fixtures", *options, expected: 1) do |error|
+          expect(error).to include("cannot replace")
+        end
+        expect(stdout).to be_empty
+        expect(Dir.children(File.dirname(fixture))).to eq([filename])
+        expect(File.binread(fixture)).to eq("enabled")
+        before.each { |path, contents| expect(File.binread(path)).to eq(contents) }
+      end
     end
   end
 
@@ -414,6 +513,63 @@ RSpec.describe "ripr merge" do
       end
       expect(File.binread(output)).to eq(original)
       expect(File.binread(snapshot)).to eq("snapshot sentinel")
+    end
+  end
+
+  it "prevents merged reports from replacing sources, boot settings, and required Ruby files through hard links" do
+    files = {
+      ".ripr/unloaded.rb" => "module Dormant; def self.reached?(age) = age >= 1; end\n",
+      "config/local.yml" => "enabled: true\n",
+      ".ripr/loaded.rb" => "CHECK_BOUNDARY = true\n",
+      ".ripr/late.rb" => "# Loaded by the baseline\n",
+      ".ripr/worker.rb" => "# Loaded by a mutation worker\n"
+    }
+    test = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+      require_relative "../.ripr/loaded"
+
+      class SampleTest < Minitest::Test
+        def test_adult
+          eligible = Sample.adult?(18)
+          if eligible
+            require_relative "../.ripr/late"
+          else
+            require_relative "../.ripr/worker"
+          end
+          assert eligible if CHECK_BOUNDARY
+        end
+      end
+    RUBY
+    in_project(test_source: test, files:) do |directory|
+      options = %w[--operators comparison lib/sample.rb .ripr/unloaded.rb]
+      ripr(directory, "shard-plan", "1", *options)
+      ripr(directory, "--shard", "1/1", *options)
+      plan = JSON.parse(File.read(File.join(directory, ".ripr/shard-plan.json"))).fetch("identity")
+      root = File.realpath(directory)
+      expect(plan.fetch("sources").keys).to include(".ripr/unloaded.rb")
+      expect(plan.dig("inputs", "boot_inputs").keys).to include("config/local.yml")
+      expect(plan.fetch("loaded_features").keys).to include(File.join(root, ".ripr/loaded.rb"))
+      expect(plan.fetch("test_load_inputs").keys).to include(File.join(root, ".ripr/late.rb"))
+      fragment = JSON.parse(File.read(File.join(directory, ".ripr/report/shard.json")))
+      expect(fragment.fetch("worker_load_inputs").keys).to include(File.join(root, ".ripr/worker.rb"))
+      expect(fragment.fetch("worker_load_inputs")).not_to have_key(File.join(root, ".ripr/late.rb"))
+
+      report_dir = ".ripr/guarded"
+      FileUtils.mkdir_p(File.join(directory, report_dir))
+      output = File.join(directory, report_dir, "mutation.json")
+      files.each do |name, contents|
+        input = File.join(directory, name)
+        File.link(input, output)
+        stdout = ripr(directory, "merge", ".ripr/report/shard.json", "--reporter", "json", "--report-dir", report_dir,
+                      expected: 1) do |error|
+          expect(error).to include("shard merge outputs cannot replace their inputs")
+        end
+        expect(stdout).to be_empty
+        expect(File).to be_identical(input, output)
+        expect(File.binread(input)).to eq(contents)
+        File.unlink(output)
+      end
     end
   end
 

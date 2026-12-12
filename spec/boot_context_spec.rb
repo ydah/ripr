@@ -214,6 +214,26 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  ["Time.now", "Dir.glob('setup.rb') { |path| path }"].each do |operation|
+    it "stops tracing the rest of boot after #{operation} prevents cache reuse" do
+      write("setup.rb", "#{operation}\n")
+      traces = []
+      allow(TracePoint).to receive(:new).and_wrap_original do |constructor, *events, &callback|
+        constructor.call(*events, &callback).tap { |trace| traces << trace }
+      end
+      context = described_class.new(boot: "setup.rb", rails: false)
+
+      active_traces = context.observe do
+        load File.expand_path("setup.rb")
+        traces.select(&:enabled?)
+      end
+
+      expect(traces).not_to be_empty
+      expect(active_traces).to be_empty
+      expect(context.fingerprint).to be_nil
+    end
+  end
+
   it "rejects application file operations whose yielded values cannot be observed" do
     write("source.yml", "enabled: true\n")
     write("setup.rb", "File.foreach('source.yml') { |line| line }\n")

@@ -129,7 +129,7 @@ tests: "spec/**/*_spec.rb"
 jobs: auto
 ```
 
-Use `bundle exec ripr --help` for CLI options and `bundle exec ripr list operators` for available mutations. CLI flags override file settings. Ignore `.ripr/` in Git. Use `--full` to bypass cached results, especially after changing external test data or environment variables.
+Use `bundle exec ripr --help` for CLI options and `bundle exec ripr list operators` for available mutations. CLI flags override file settings. Ignore `.ripr/` in Git. Use `--full` to bypass cached results, especially after changing external test data.
 
 Use `bundle exec ripr list mutants --skipped` to see excluded mutation sites and their reasons without running tests.
 

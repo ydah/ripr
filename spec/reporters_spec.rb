@@ -17,6 +17,35 @@ RSpec.describe Ripr::Reporters do
     expect(report.fetch("files").fetch("lib/a.rb").fetch("language")).to eq("ruby")
   end
 
+  it "shows observed return values as Ruby literals" do
+    values = {
+      ["Float", %w[ASCII-8BIT 4056800000000000]] => "90.0",
+      ["String", false, %w[UTF-8 68c3a96c6c6f]] => "héllo".inspect,
+      ["Symbol", %w[US-ASCII 73796d]] => ":sym",
+      ["Rational", 1, 3] => "(1/3)",
+      ["Array", false, [["Integer", 1], ["String", false, %w[UTF-8 61]]]] => '[1, "a"]',
+      ["Hash", false, [["NilClass", nil], [["Symbol", %w[US-ASCII 61]], ["Integer", 1]]]] => { a: 1 }.inspect,
+      ["Range", true, [false, ["Integer", 1], ["Integer", 2]]] => "1..2",
+      ["Range", true, [true, ["NilClass", nil], ["Float", %w[ASCII-8BIT 4000000000000000]]]] => "...2.0",
+      ["Data", ["Data", "Point", 1], true, [["Integer", 1]]] => '["Data",["Data","Point",1],true,[["Integer",1]]]'
+    }
+    values.each do |token, text|
+      proof = { "test_id" => "t", "call" => 1, "original" => ["return", ["NilClass", nil]], "mutant" => ["return", token] }
+      report = described_class.mte([mutant.merge("status" => "not_revealed", "propagation" => proof)], { "lib/a.rb" => "" }, {})
+      reason = report.fetch("files").fetch("lib/a.rb").fetch("mutants").first.fetch("statusReason")
+      expect(reason).to include("A#b returned nil → returned #{text} in t (call 1).")
+    end
+  end
+
+  it "describes a nil-or-exception exit separately from an unknown exit" do
+    [[["ambiguous_exit"], "returned nil or raised an exception"], [["unknown"], "had an unknown exit"]].each do |exit, text|
+      proof = { "test_id" => "t", "call" => 1, "original" => ["return", ["Integer", 1]], "mutant" => exit }
+      report = described_class.mte([mutant.merge("status" => "not_revealed", "propagation" => proof)], { "lib/a.rb" => "" }, {})
+      reason = report.fetch("files").fetch("lib/a.rb").fetch("mutants").first.fetch("statusReason")
+      expect(reason).to include("A#b returned 1 → #{text} in t (call 1).")
+    end
+  end
+
   it "includes the acceptance reason in ignored mutation reports" do
     accepted = mutant.merge("status" => "accepted", "accepted" => "Only strictly positive inputs are supported")
     report = described_class.mte([accepted], { "lib/a.rb" => "" }, {})

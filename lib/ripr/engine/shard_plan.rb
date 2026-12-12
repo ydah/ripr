@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require_relative "../reporters"
 require_relative "../snapshot"
 require_relative "reach_map"
 require_relative "result_cache"
@@ -85,11 +86,24 @@ module Ripr
       end
 
       def self.feature_inputs(features, observed: {})
-        existing = features.select { |path| path.start_with?("/") && File.file?(path) }
-        (existing | observed.keys).sort.to_h do |path|
-          [path, observed.fetch(path) { Digest::SHA256.file(path).hexdigest }]
+        root = Dir.pwd
+        templates = observed.to_h do |path, checksum|
+          [path, Snapshot.feature_fingerprint(path, root:, resolved: path, content_digest: checksum)]
+        end
+        file_inputs(features) { |path| Snapshot.feature_fingerprint(path, root:) }.merge(templates).sort.to_h
+      end
+
+      def self.matching_file_inputs?(files:, features:)
+        files.is_a?(Hash) && features.is_a?(Hash) && file_inputs(files.keys) == files && feature_inputs(features.keys) == features
+      end
+
+      def self.file_inputs(paths)
+        paths.select { |path| path.start_with?("/") && File.file?(path) }.sort.uniq.to_h do |path|
+          checksum = block_given? ? yield(path) : Digest::SHA256.file(path).hexdigest
+          [path, checksum]
         end
       end
+      private_class_method :file_inputs
 
       def self.assign(costs, count)
         buckets = Array.new(count) { [] }
@@ -102,11 +116,23 @@ module Ripr
         buckets
       end
 
+      def self.output_conflict?(outputs, identity, inputs: [])
+        project_inputs = identity.values_at("sources", "test_inputs", "loaded_features", "test_load_inputs").grep(Hash).flat_map(&:keys)
+        project_inputs.concat(identity.dig("inputs", "boot_inputs")&.keys || [])
+        protected_paths = (inputs + project_inputs).map { |path| File.expand_path(path) }.uniq
+        outputs.any? do |output|
+          path = File.expand_path(output)
+          protected_paths.include?(path) || (File.exist?(path) && protected_paths.any? { |input| File.identical?(input, path) })
+        end
+      end
+
       def initialize(config, sources, probe_table, index:, total:)
         @index = index
         @total = total
         @path = File.expand_path(config[:shard_plan] || PATH)
         validate_output_path!(config[:report_dir])
+        @report_paths = Reporters.output_paths(config)
+        @report_paths << File.join(config[:report_dir], "profile.json") if config[:profile]
         @git = Git.new
         @since = config[:since]
         if probe_table.values.flatten.tally.any? { |_, count| count > 1 }
@@ -213,8 +239,10 @@ module Ripr
         unless ResultCache.current_load_inputs?(worker_load_inputs)
           raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
         end
-        if worker_load_inputs.keys.any? { |input| input == path || File.identical?(input, path) }
-          raise ArgumentError, "shard report cannot replace a worker input"
+
+        identity = @document.data.fetch("identity")
+        if self.class.output_conflict?([path, *@report_paths], identity, inputs: worker_load_inputs.keys)
+          raise ArgumentError, "shard report cannot replace a project input"
         end
 
         validate_stable_inputs!

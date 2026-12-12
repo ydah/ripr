@@ -55,21 +55,24 @@ module Ripr
         @observed = true
         return yield if @opaque
 
-        query_traces = []
+        traces = []
+        inspect_boot = lambda do |event|
+          inspect_event(event) unless @opaque
+          traces.reverse_each(&:disable) if @opaque
+        end
         %i[glob []].each do |call|
           target = Dir.method(call)
           next unless target.source_location&.first == "<internal:dir>"
 
-          query_trace = TracePoint.new(:return) { |event| inspect_event(event) unless @opaque }
-          query_traces << query_trace
+          query_trace = TracePoint.new(:return, &inspect_boot)
+          traces << query_trace
           query_trace.enable(target:)
         end
-        trace = TracePoint.new(:call, :b_call, :c_call, :c_return, :script_compiled) do |event|
-          inspect_event(event) unless @opaque
-        end
+        trace = TracePoint.new(:call, :b_call, :c_call, :c_return, :script_compiled, &inspect_boot)
+        traces << trace
         trace.enable(&)
       ensure
-        query_traces&.reverse_each(&:disable)
+        traces&.reverse_each(&:disable)
       end
 
       def fingerprint(sqlite_snapshots: nil)

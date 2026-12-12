@@ -10,6 +10,7 @@ RSpec.describe Ripr::Engine::WorkerMemory do
       allow(File).to receive(:binread).with("/proc/meminfo").and_return("MemAvailable: 20000 kB\n")
       allow(File).to receive(:binread).with("/proc/self/status").and_return("VmRSS: 2000 kB\n")
       allow(File).to receive(:binread).with("/proc/self/cgroup").and_return("0::/parent/test\n")
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_raise(Errno::ENOENT)
       allow(File).to receive(:binread).with("/sys/fs/cgroup/memory.max").and_return("max\n")
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/memory.max").and_return("8192000\n")
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/memory.current").and_return("2048000\n")
@@ -26,6 +27,31 @@ RSpec.describe Ripr::Engine::WorkerMemory do
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/test/memory.current").and_return("2048000\n")
 
       expect(described_class.limit).to eq(1)
+    end
+
+    it "uses the tighter quota at a cgroup mount's root or a descendant" do
+      mountinfo = <<~'MOUNTINFO'
+        22 21 0:32 /parent /run/worker\040limits rw - cgroup2 cgroup rw
+      MOUNTINFO
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_return(mountinfo)
+      allow(File).to receive(:binread).with("/run/worker limits/memory.max").and_return("10240000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/memory.current").and_return("2048000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/test/memory.max").and_return("6144000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/test/memory.current").and_return("2048000\n")
+
+      expect(described_class.limit).to eq(2)
+
+      allow(File).to receive(:binread).with("/proc/self/cgroup").and_return("0::/parent\n")
+      expect(described_class.limit).to eq(4)
+    end
+
+    it "ignores cgroup mount roots that only share a path prefix" do
+      mountinfo = "22 21 0:32 /par /run/unrelated rw - cgroup2 cgroup rw\n"
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_return(mountinfo)
+      allow(File).to receive(:binread).with("/run/unrelated/memory.max").and_return("0\n")
+      allow(File).to receive(:binread).with("/run/unrelated/memory.current").and_return("0\n")
+
+      expect(described_class.limit).to eq(3)
     end
 
     it "ignores cgroup paths that escape their reported hierarchy" do
@@ -70,9 +96,10 @@ RSpec.describe Ripr::Engine::WorkerMemory do
     end
   end
 
-  it "uses the macOS page size and the parent RSS in kilobytes" do
+  it "counts free, speculative, and inactive macOS pages and divides by the parent RSS in kilobytes" do
     stub_const("RUBY_PLATFORM", "arm64-darwin25")
-    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages purgeable: 250.\n"
+    vm_stat = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages inactive: 200.\n" \
+              "Pages speculative: 50.\nPages purgeable: 600.\n"
     success = instance_double(Process::Status, success?: true)
     allow(Open3).to receive(:capture2).with("/usr/bin/vm_stat", err: File::NULL).and_return([vm_stat, success])
     allow(Open3).to receive(:capture2).with("/bin/ps", "-o", "rss=", "-p", Process.pid.to_s, err: File::NULL)
