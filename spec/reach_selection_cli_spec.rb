@@ -1235,6 +1235,33 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  { "the test thread" => ["ScriptRunner.run", 2],
+    "a background thread" => ["Thread.new { ScriptRunner.run }.value", 3] }.each do |thread, (execution, count)|
+    it "keeps tests that execute an untracked Ruby file through a library on #{thread}" do
+      tests = minitest.sub("assert(Sample.positive?)", "assert(#{execution})")
+                      .sub("  def test_positive", "  def test_unrelated = assert(Sample.positive?)\n  def test_positive")
+      Dir.mktmpdir("ripr-external-script-runner") do |library|
+        write(library, "runner.rb", 'module ScriptRunner; def self.run = Kernel.load("fixtures/check.rb", true); end')
+        preload = File.realpath(File.join(library, "runner.rb"))
+        environment = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{preload}"].compact.join(" ") }
+        files = { ".gitignore" => "/.ripr/\n/fixtures/\n",
+                  "test/sample_test.rb" => tests, "fixtures/check.rb" => "# Initial check\n" }
+
+        with_project(files) do |directory|
+          base = capture(directory, environment:)
+          write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+          expect(baseline_count(select_report(directory, base, environment:))).to eq(count)
+
+          write(directory, "fixtures/check.rb", "raise 'changed check'\n")
+
+          _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json", environment:)
+          expect(status.exitstatus).to eq(4), error
+          expect(error).to include("baseline failed", "changed check")
+        end
+      end
+    end
+  end
+
   it "keeps tests that inspect source through an anonymous file handle" do
     observer = 'File.open("lib/sample.rb") { |file| assert_includes(File.new(file.fileno, autoclose: false).read, "3 + 2") }'
     tests = minitest.sub("assert(Sample.positive?)", observer)
