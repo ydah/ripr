@@ -10,9 +10,13 @@ module Ripr
       def self.summary(results)
         counts = STATUSES.to_h { |status| [status, results.count { |result| result["status"] == status }] }
         counts["survived"] = SURVIVORS.sum { |status| counts.fetch(status) }
+        counts.merge("score" => score(counts).round(1))
+      end
+
+      def self.score(counts)
         detected = counts.fetch("killed") + counts.fetch("timeout")
         total = detected + counts.fetch("survived") + counts.fetch("error")
-        counts.merge("score" => total.zero? ? 100.0 : (detected * 100.0 / total).round(1))
+        total.zero? ? 100.0 : detected * 100.0 / total
       end
     end
   end

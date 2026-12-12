@@ -23,7 +23,7 @@ module Ripr
         unless @artifact.is_a?(Hash) && [3, ReachMap::VERSION].include?(@artifact["version"])
           raise Unusable, "artifact version is unsupported"
         end
-        raise Unusable, "boot or test loading made an opaque observation" unless @artifact["opaque_load"] == false
+        raise Unusable, "the recorded baseline made an opaque observation" unless @artifact["opaque_load"] == false
 
         @git = Git.new
         @base = @git.merge_base(config[:since])
@@ -34,6 +34,10 @@ module Ripr
         current = @capture.provenance
         comparable = current.except("sources", "method_hashes")
         raise Unusable, "project structure or boot inputs changed" unless @artifact.slice(*comparable.keys) == comparable
+
+        @required_inputs = @artifact["required_inputs"]
+        @external_features = @artifact["external_features"]
+        raise Unusable, "required input files changed" unless @capture.matching_required_inputs?(@required_inputs)
 
         validate_sources(current)
         validate_observations(current)
@@ -54,6 +58,12 @@ module Ripr
 
       def capture(&)
         @capture.capture(methods: false, &)
+      end
+
+      def required_inputs_match?
+        !@capture.untracked_external_feature? && @capture.required_inputs <= @required_inputs &&
+          @capture.matching_required_inputs?(@required_inputs) &&
+          @external_features.is_a?(Hash) && @capture.external_required_inputs == @external_features
       end
 
       def load_files(paths, framework, allowed:)
@@ -83,6 +93,7 @@ module Ripr
            !@capture.matching_load?(@artifact["load_reads"])
           raise Unusable, "test discovery or load-time reach changed"
         end
+        raise Unusable, "required input files changed" unless required_inputs_match?
 
         database = @capture.database_inputs(rails)
         raise Unusable, "Rails database inputs changed or are unknown" unless database && database == @artifact["database_inputs"]
