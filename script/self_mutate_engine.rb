@@ -60,12 +60,15 @@ module SelfMutateEngine
   RAILS_REACH_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_reach)
   rails_gem_template = "narrows over unchanged gem templates and checks their bytes again on replay"
   RAILS_GEM_TEMPLATE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_gem_template)
+  rails_upload = "omits only verified Active Storage upload checksum reads from a reduced baseline"
+  RAILS_UPLOAD_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_upload)
   RAILS_EXAMPLES = {
     RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
     RAILS_WORKERS_SPEC => "Rails integration #{rails_workers}",
     RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}",
     RAILS_REACH_SPEC => "Rails integration #{rails_reach}",
-    RAILS_GEM_TEMPLATE_SPEC => "Rails integration #{rails_gem_template}"
+    RAILS_GEM_TEMPLATE_SPEC => "Rails integration #{rails_gem_template}",
+    RAILS_UPLOAD_SPEC => "Rails integration #{rails_upload}"
   }.freeze
   GEM_TEMPLATE_SUBJECTS = %w[
     Ripr::Engine::ReachMap#gem_template_key
@@ -292,7 +295,12 @@ module SelfMutateEngine
     file = File.basename(mutant.fetch(:location).fetch(:file))
     subject = mutant.fetch(:subject)
     return [RAILS_GEM_TEMPLATE_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && GEM_TEMPLATE_SUBJECTS.include?(subject)
-    return [RAILS_REACH_SPEC, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && RAILS_REACH_SUBJECTS.include?(subject)
+    return [RAILS_UPLOAD_SPEC, RAILS_BASELINE_SPEC] if gemfile == RAILS_GEMFILE && file == "storage_upload_reads.rb"
+
+    upload = gemfile == RAILS_GEMFILE && %w[Ripr::Engine::ReachMap#capture Ripr::Engine::ReachMap#observe_file].include?(subject)
+    uploads = upload ? [RAILS_UPLOAD_SPEC, RAILS_BASELINE_SPEC] : []
+    return [RAILS_REACH_SPEC, *uploads, *SUITES.fetch(file)] if gemfile == RAILS_GEMFILE && RAILS_REACH_SUBJECTS.include?(subject)
+    return [*uploads, *SUITES.fetch(file)] unless uploads.empty?
 
     return ["spec/static_run_spec.rb", *SUITES.fetch(file), *STATIC_REPLAY_SPECS] if subject == "Ripr::Engine::Runner#run_static"
     return [*SUITES.fetch(file), *STATIC_REPLAY_SPECS] if %w[Ripr::Engine::StaticRun#call Ripr::Engine::StaticRun.run].include?(subject)

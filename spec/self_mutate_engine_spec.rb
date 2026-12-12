@@ -177,7 +177,8 @@ RSpec.describe "Engine and runtime self-mutation" do
         mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: "Ripr::Engine::#{method}" }
         ordinary = SelfMutateEngine.suite(mutant)
         expect(ordinary).not_to include(example)
-        expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq([example, *ordinary])
+        uploads = method == "ReachMap#capture" ? [SelfMutateEngine::RAILS_UPLOAD_SPEC, SelfMutateEngine::RAILS_BASELINE_SPEC] : []
+        expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq([example, *uploads, *ordinary])
       end
     end
 
