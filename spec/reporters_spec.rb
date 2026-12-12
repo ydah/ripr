@@ -20,7 +20,7 @@ RSpec.describe Ripr::Reporters do
   it "shows observed return values as Ruby literals" do
     values = {
       ["Float", %w[ASCII-8BIT 4056800000000000]] => "90.0",
-      ["String", false, %w[UTF-8 68c3a96c6c6f]] => '"héllo"',
+      ["String", false, %w[UTF-8 68c3a96c6c6f]] => "héllo".inspect,
       ["Symbol", %w[US-ASCII 73796d]] => ":sym",
       ["Rational", 1, 3] => "(1/3)",
       ["Array", false, [["Integer", 1], ["String", false, %w[UTF-8 61]]]] => '[1, "a"]',
