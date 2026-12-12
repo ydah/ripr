@@ -46,6 +46,7 @@ RSpec.describe "Core source analysis" do
         (1..limit)
         (1...limit)
         (..limit)
+        items[1..]
         items.select(&:odd?)
         items.reject { |item| item.odd? }
         items.min
@@ -157,6 +158,7 @@ RSpec.describe "Core source analysis" do
 
     expect(comparison.call(20, 18, ">=")).to be(false)
     expect(comparison.call(18, 18, ">=")).to be(true)
+    expect(comparison.call("b", "b", ">=")).to be_nil
     expect(arithmetic.call(1e20, 1.0, "+")).to be(false)
     expect(arithmetic.call(8, 1, "+")).to be(true)
     expect(arithmetic.call(8, 0, "/")).to be_nil
@@ -434,11 +436,84 @@ RSpec.describe "Core source analysis" do
     expect(result.fetch(:mutants).first.fetch(:mode)).to eq("unknown")
   end
 
+  it "matches arid callees by the receiver's final name" do
+    source = "def value; Rails.logger.debug(1); @logger.warn(2); self.logger.error(3); logs.info(4); 5; end"
+    result = analyze(source, operators: ["statement_removal"])
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:original) }).to eq(["logs.info(4)"])
+  end
+
   it "avoids replacing explicit control flow with return_nil or statement removal" do
     %w[return raise fail].each do |keyword|
       result = analyze("def value; #{keyword} 1; end", operators: %w[return_nil statement_removal])
       expect(result.fetch(:mutants)).to be_empty
     end
+  end
+
+  it "does not replace the discarded return value of initialize" do
+    skipped = []
+    source = "class Account\n  def initialize(balance) = @balance = balance\n  def balance = @balance\nend\n"
+    result = analyze(source, operators: ["return_nil"], skipped: skipped)
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:subject) }).to eq(["Account#balance"])
+    expect(skipped).to eq([["lib/example.rb", 2, 29, "initialize return value is discarded"]])
+  end
+
+  it "does not replace the discarded return value of assignment methods" do
+    skipped = []
+    source = <<~RUBY
+      class Account
+        def name=(value)
+          @name = value
+        end
+
+        def []=(key, value)
+          @values[key] = value
+        end
+
+        def self.limit=(value)
+          @limit = value
+        end
+
+        def ==(other) = other.equal?(self)
+        def <=(other) = other.equal?(self)
+      end
+    RUBY
+    result = analyze(source, operators: ["return_nil"], skipped: skipped)
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:subject) }).to eq(["Account#==", "Account#<="])
+    expect(skipped.map { |_, line, _, reason| [line, reason] }).to eq(
+      [[3, "assignment method return value is discarded"], [7, "assignment method return value is discarded"],
+       [11, "assignment method return value is discarded"]]
+    )
+  end
+
+  it "does not replace expressions that always evaluate to nil with nil" do
+    source = <<~RUBY
+      def reset(value)
+        nil
+        value.clear
+        nil
+      end
+
+      def drain(queue)
+        queue.shift until queue.empty?
+      end
+
+      def find(queue)
+        while queue.any?
+          break queue.first
+        end
+      end
+    RUBY
+    mutants = analyze(source, operators: %w[return_nil statement_removal]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:subject, :operator, :original) }).to eq(
+      [["Object#reset", "statement_removal", "value.clear"],
+       ["Object#find", "return_nil", "while queue.any?\n    break queue.first\n  end"]]
+    )
+  end
+
+  it "plans one mutation when two operators produce the same rewrite" do
+    source = "def value(total)\n  return 1 if total.zero?\n  2\nend\n"
+    mutants = analyze(source, operators: %w[condition_negation predicate_method]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:operator, :mutated) }).to eq([["condition_negation", "!(total.zero?)"]])
   end
 
   it "keeps ids stable across prefix lines while source hashes detect method edits" do

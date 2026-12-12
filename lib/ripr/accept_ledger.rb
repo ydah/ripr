@@ -44,14 +44,5 @@ module Ripr
       end
       entry
     end
-
-    def reason_for(mutant)
-      entry = read.find { |item| item["full_id"] == mutant["full_id"] && item["method_hash"] == mutant["method_hash"] }
-      entry && entry["reason"]
-    end
-
-    def stale?(mutant)
-      read.any? { |entry| entry["full_id"] == mutant["full_id"] && entry["method_hash"] != mutant["method_hash"] }
-    end
   end
 end

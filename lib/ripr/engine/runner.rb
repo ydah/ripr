@@ -164,7 +164,8 @@ module Ripr
           tests = adapter.tests
           result = run_baseline do
             baseline = reach_map.capture(loading: false) { run_baseline_tests(adapter, nil) }
-            baseline.merge("observations" => reach_map.observations)
+            baseline.merge("observations" => reach_map.observations, "required_inputs" => reach_map.required_inputs,
+                           "external_features" => reach_map.external_required_inputs)
           end
           [result, tests, database_inputs]
         end
@@ -194,7 +195,6 @@ module Ripr
           root: @plan_root,
           sources: @sources.transform_values { |source| Digest::SHA256.hexdigest(source) },
           codes: @codes.transform_values { |code| [code.encoding.name, [code].pack("m0")] },
-          table: @table,
           activations: @mutants.each_with_object({}) do |mutant, activations|
             activations[mutant.full_id] ||= static_activation(mutant) if mutant.static && !mutant.invalid
           end
@@ -208,9 +208,7 @@ module Ripr
         sources = prepared.fetch("sources")
         return unless source_paths == sources.keys && sources.all? { |path, digest| Digest::SHA256.file(path).hexdigest == digest }
 
-        codes = prepared.fetch("codes").transform_values { |encoding, bytes| bytes.unpack1("m0").force_encoding(encoding) }
-        @table = prepared.fetch("table")
-        @codes = codes
+        @codes = prepared.fetch("codes").transform_values { |encoding, bytes| bytes.unpack1("m0").force_encoding(encoding) }
         true
       rescue KeyError, TypeError, ArgumentError, SystemCallError, IOError
         false
@@ -703,9 +701,12 @@ module Ripr
 
         ids = @reach_selection.test_ids(adapter.tests, framework: @framework, paths: @test_files, rails: @rails,
                                                        load_reached: load_reached & probe_table.keys)
-        result = probe_baseline(adapter, probe_table, ids, allow_failure: true)
+        result = probe_baseline(adapter, probe_table, ids, allow_failure: true, reach_selection: @reach_selection)
         unless result["success"] && result.fetch("tests").keys == ids && !result.dig("probe", "load_reached").intersect?(probe_table.keys)
           raise ReachSelection::Unusable, "the selected baseline failed or had incomplete observations"
+        end
+        unless result.fetch("reach_inputs_match")
+          raise ReachSelection::Unusable, "required input files changed during the selected baseline"
         end
 
         @metrics["baseline_reach_map"] = true
@@ -717,7 +718,7 @@ module Ripr
         nil
       end
 
-      def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false)
+      def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false, reach_selection: nil)
         run_baseline(allow_failure: allow_failure) do
           probe = Probe.new(probe_table, samples: @config[:samples])
           R.probe = probe
@@ -728,6 +729,7 @@ module Ripr
             result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
             result["test_load_inputs"] = inputs
           end
+          result["reach_inputs_match"] = reach_selection.required_inputs_match? if reach_selection && result["success"]
           result.merge("probe" => probe.snapshot)
         end
       end
@@ -738,7 +740,9 @@ module Ripr
         return result if result["success"] || allow_failure
 
         failures = result["failures"] || [result["error"] || result["status"]]
-        messages = failures.map { |failure| failure.is_a?(Hash) ? failure["message"] : failure }
+        messages = failures.map do |failure|
+          failure.is_a?(Hash) ? failure.values_at("id", "message").compact.join(": ") : failure
+        end
         raise BaselineFailure, "baseline failed: #{messages.join('; ')}"
       end
 
