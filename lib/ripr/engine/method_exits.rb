@@ -111,7 +111,7 @@ module Ripr
 
           retained = calls.select do |test, observations|
             observations == second[subject][test] && observations.all? &&
-              observations.any? { |exit| exit != AMBIGUOUS_EXIT && exit != TRUNCATED_EXIT }
+              observations.any? { |exit| %w[return raise].include?(exit.first) }
           end
           stable[subject] = retained.freeze unless retained.empty?
         end.freeze
@@ -137,7 +137,8 @@ module Ripr
           shared_calls.times do |index|
             a = before[index]
             b = after[index]
-            if a && b && a != AMBIGUOUS_EXIT && (b != AMBIGUOUS_EXIT || a.first == "return")
+            if a && b && a != UNKNOWN_EXIT && a != AMBIGUOUS_EXIT && b != UNKNOWN_EXIT &&
+               (b != AMBIGUOUS_EXIT || a.first == "return")
               return revealed(test, index, a, b) if a != b
             else
               comparable = false
@@ -308,7 +309,7 @@ module Ripr
           raised = @raised[fiber]
           raised.exits << frame if raised && Value::IDENTITY.bind_call(frame.raised, raised)
         else
-          frame.calls[frame.index] = return_exit(value)
+          frame.calls[frame.index] = return_exit(value) || UNKNOWN_EXIT
         end
       end
 
