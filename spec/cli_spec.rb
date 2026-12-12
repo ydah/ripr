@@ -213,6 +213,34 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "fails the threshold gate when the unrounded score is below it" do
+    Dir.mktmpdir("ripr-threshold") do |directory|
+      FileUtils.mkdir_p(File.join(directory, "lib"))
+      FileUtils.mkdir_p(File.join(directory, "test"))
+      File.write(File.join(directory, "lib/flags.rb"), <<~RUBY)
+        def first_flag = true
+        def second_flag = true
+        def third_flag = true
+      RUBY
+      File.write(File.join(directory, "test/flags_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "flags"
+
+        class FlagsTest < Minitest::Test
+          def test_flags
+            assert first_flag
+            assert second_flag
+            third_flag
+          end
+        end
+      RUBY
+
+      _, error, status = command("--full", "--jobs", "1", "--operators", "boolean_literal", "--threshold", "66.7", directory:)
+
+      expect(status.exitstatus).to eq(2), error
+    end
+  end
+
   it "validates options and configuration before running tests" do
     _, _, status = command("--jobs", "0")
     expect(status.exitstatus).to eq(1)
