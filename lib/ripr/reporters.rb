@@ -89,8 +89,9 @@ module Ripr
     end
 
     def self.mte(results, sources, thresholds)
+      by_file = results.group_by { |mutant| mutant.fetch("location").fetch("file") }
       files = sources.to_h do |path, source|
-        mutants = results.select { |m| m.fetch("location").fetch("file") == path }.map do |mutant|
+        mutants = by_file.fetch(path, []).map do |mutant|
           location = mutant.fetch("location")
           reason = mutant["accepted"] || mutant["invalid_reason"] || mutant["error"] || mutant.fetch("status")
           suggestion = input_suggestion(mutant)
@@ -111,6 +112,14 @@ module Ripr
         [path, { "language" => "ruby", "source" => source, "mutants" => mutants }]
       end
       { "schemaVersion" => "2", "thresholds" => thresholds.slice("high", "low"), "files" => files }
+    end
+
+    def self.output_paths(config)
+      reporters = config[:reporters]
+      paths = []
+      paths << File.join(config[:report_dir], "mutation.json") if reporters.intersect?(%w[json html])
+      paths << File.join(config[:report_dir], "index.html") if reporters.include?("html")
+      paths
     end
 
     def self.write(results, runner, config, stdout: $stdout, string_samples: {})

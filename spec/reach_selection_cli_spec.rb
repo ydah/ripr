@@ -5,7 +5,6 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
-require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -508,6 +507,8 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   it "matches reflective lookups against the fully qualified omitted class name" do
+    require "ripr/engine/reach_selection"
+
     node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
     klass = Struct.new(:name).new("Acme::Billing::LastTest")
 
@@ -682,6 +683,183 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  { "at test loading" => false, "during tests" => true }.each do |phase, lazy|
+    it "keeps verdicts current after an ignored Ruby helper changes #{phase}" do
+      application = <<~RUBY
+        module Sample
+          def self.calculate(amount) = amount >= 2
+          def self.positive? = true
+        end
+      RUBY
+      import = 'require_relative "../support/generated_expectation"'
+      tests = <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        #{import unless lazy}
+
+        class SampleTest < Minitest::Test
+          def test_calculate = assert(Sample.calculate(4))
+
+          def test_generated_expectation
+            #{import if lazy}
+            assert(GeneratedExpectation.allowed?)
+          end
+        end
+      RUBY
+      helper = "support/generated_expectation.rb"
+      contents = "module GeneratedExpectation; def self.allowed? = Sample.positive?; end\n"
+      files = { ".gitignore" => "/.ripr/\n/support/\n", ".ripr.yml" => "operators: [comparison]\n",
+                "lib/sample.rb" => application, "test/sample_test.rb" => tests, helper => contents }
+
+      with_project(files) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", application.sub("amount >= 2", "amount >= 3"))
+        expect(baseline_count(select_report(directory, base))).to eq(1)
+        cached = report(directory, base)
+        expect(cached.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        write(directory, helper, contents.sub("Sample.positive?", "Sample.calculate(3)"))
+        selected = select_report(directory, base)
+        full = report(directory, base, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        expect(selected.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+      end
+    end
+  end
+
+  %i[startup discovery execution].each do |phase|
+    it "falls back when an external Ruby dependency loaded during #{phase} changes" do
+      application = "module Sample; def self.calculate(amount) = amount >= 2; end\n"
+      tests = <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        #{'require ENV.fetch("RIPR_EXTERNAL_HELPER")' if phase == :discovery}
+        class SampleTest < Minitest::Test
+          def test_calculate = assert(Sample.calculate(4))
+          def test_boundary
+            #{'require ENV.fetch("RIPR_EXTERNAL_HELPER")' if phase == :execution}
+            assert(Sample.calculate(3)) if CHECK_BOUNDARY
+          end
+        end
+      RUBY
+      files = { ".ripr.yml" => "operators: [comparison]\n", "lib/sample.rb" => application, "test/sample_test.rb" => tests }
+      with_project(files) do |directory|
+        Dir.mktmpdir("ripr-external-helper") do |external|
+          helper = File.join(external, "expectation.rb")
+          environment = { "RIPR_EXTERNAL_HELPER" => helper }
+          environment["RUBYOPT"] = [ENV.fetch("RUBYOPT", nil), "-r#{helper}"].compact.join(" ") if phase == :startup
+          File.write(helper, "CHECK_BOUNDARY = false\n")
+          base = capture(directory, environment:)
+          expect(File.read(File.join(directory, ".ripr/reach-map.json"))).not_to include(external)
+          write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
+
+          if phase != :execution
+            stable = select_report(directory, base, environment:)
+            expect(stable.dig("run", "metrics")).to include("baseline_reach_map" => true, "baseline_tests_run" => 1)
+          end
+
+          File.write(helper, "CHECK_BOUNDARY = true\n")
+          full = report(directory, base, "--full", environment:)
+          expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+          selected = select_report(directory, base, environment:)
+          expect(baseline_count(selected)).to eq(2)
+          expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        end
+      end
+    end
+  end
+
+  it "falls back when a Ruby helper was loaded through an alias outside the worktree" do
+    application = <<~RUBY
+      module Sample
+        def self.calculate(amount) = amount >= 2
+      end
+    RUBY
+    first = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+      class FirstTest < Minitest::Test
+        def test_calculate = assert(Sample.calculate(4))
+      end
+    RUBY
+    last = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+      class LastTest < Minitest::Test
+        def test_boundary
+          require ENV.fetch("RIPR_EXTERNAL_HELPER")
+          assert(EXPECTATION.call)
+        end
+      end
+    RUBY
+    helper = "support/expectation.rb"
+    files = { ".gitignore" => "/.ripr/\n/support/\n", ".ripr.yml" => "operators: [comparison]\n",
+              "lib/sample.rb" => application, "test/first_test.rb" => first, "test/last_test.rb" => last,
+              helper => "EXPECTATION = -> { true }\n" }
+    with_project(files) do |directory|
+      Dir.mktmpdir("ripr-external-alias") do |external|
+        link = File.join(external, "expectation.rb")
+        File.symlink(File.join(directory, helper), link)
+        environment = { "RIPR_EXTERNAL_HELPER" => link }
+        base = capture(directory, environment:)
+        raw = File.read(File.join(directory, ".ripr/reach-map.json"))
+        expect(raw).not_to include(external)
+        expect(JSON.parse(raw)).to include("opaque_load" => true)
+
+        write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
+        write(directory, helper, "EXPECTATION = -> { Sample.calculate(3) }\n")
+        full = report(directory, base, "--full", environment:)
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+
+        selected = select_report(directory, base, "--reach-map-files", "test/last_test.rb", environment:)
+        expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+        expect(baseline_count(selected)).to eq(2)
+      end
+    end
+  end
+
+  it "falls back after a lazily required symlink changes its relative dependencies" do
+    application = <<~RUBY
+      module Sample
+        def self.calculate(amount) = amount >= 2
+      end
+    RUBY
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require "sample"
+
+      class SampleTest < Minitest::Test
+        def test_calculate = assert(Sample.calculate(4))
+
+        def test_boundary
+          require_relative "../support/expectation"
+          assert(EXPECTATION.call)
+        end
+      end
+    RUBY
+    files = { ".gitignore" => "/.ripr/\n/support/\n", ".ripr.yml" => "operators: [comparison]\n",
+              "lib/sample.rb" => application, "test/sample_test.rb" => tests }
+    with_project(files) do |directory|
+      { "original" => "true", "updated" => "Sample.calculate(3)" }.each do |name, expectation|
+        write(directory, "support/#{name}/expectation.rb", "require_relative 'setting'\n")
+        write(directory, "support/#{name}/setting.rb", "EXPECTATION = -> { #{expectation} }\n")
+      end
+      link = File.join(directory, "support/expectation.rb")
+      File.symlink("original/expectation.rb", link)
+      base = capture(directory)
+      write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
+      expect(baseline_count(select_report(directory, base))).to eq(1)
+
+      FileUtils.ln_sf("updated/expectation.rb", link)
+      selected = select_report(directory, base)
+      full = report(directory, base, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+      expect(baseline_count(selected)).to eq(2)
+    end
+  end
+
   it "falls back to the full baseline on an environment change" do
     with_project("test/sample_test.rb" => minitest) do |directory|
       base = capture(directory)
@@ -742,7 +920,7 @@ RSpec.describe "ripr reach-map selection" do
       tests = map.fetch("tests")
       changes = {
         "unsupported format" => [{ "version" => map.fetch("version") + 1 }, "artifact version is unsupported"],
-        "opaque load" => [{ "opaque_load" => true }, "boot or test loading made an opaque observation"],
+        "opaque load" => [{ "opaque_load" => true }, "the recorded baseline made an opaque observation"],
         "unknown database inputs" => [{ "database_inputs" => nil }, "Rails database inputs changed or are unknown"],
         "stale test location" => [{ "tests" => tests.merge(calculation => tests.fetch(calculation).merge("line" => 3)) },
                                   "discovered tests changed"],
@@ -772,12 +950,16 @@ RSpec.describe "ripr reach-map selection" do
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(directory, base))).to eq(1)
+      full = report(directory, base)
+      expect(baseline_count(full)).to eq(2)
+      expect(baseline_count(report(directory, base))).to eq(0)
 
       File.unlink(File.join(directory, ".ripr/reach-map.json"))
       fallback = select_report(directory, base) do |diagnostic|
         expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
       end
       expect(baseline_count(fallback)).to eq(2)
+      expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
     end
   end
 
@@ -814,7 +996,29 @@ RSpec.describe "ripr reach-map selection" do
       write(app, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(app, base))).to eq(1)
       write(directory, "lib/sibling.rb", "# changed\n")
-      expect(baseline_count(select_report(app, base))).to eq(2)
+      fallback = select_report(app, base) do |diagnostic|
+        expect(diagnostic).to include("reach-map fallback: repository paths outside the reach map changed")
+      end
+      expect(baseline_count(fallback)).to eq(2)
+    end
+  end
+
+  %w[none all].each do |coverage|
+    it "uses the ordinary baseline when the reach map selects #{coverage} of the tests" do
+      tests = if coverage == "all"
+                minitest.sub("assert(Sample.positive?)", "assert_equal(5, Sample.calculate)")
+              else
+                minitest.sub("assert_operator(Sample.calculate, :>=, 5)", "assert(Sample.positive?)")
+              end
+      with_project("test/sample_test.rb" => tests) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 1"))
+        fallback = select_report(directory, base) do |diagnostic|
+          expect(diagnostic).to include("reach-map fallback: the map cannot narrow this baseline")
+        end
+        expect(baseline_count(fallback)).to eq(2)
+        expect(File).to exist(File.join(directory, ".ripr/snapshot.json"))
+      end
     end
   end
 
@@ -831,6 +1035,87 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "runs the full baseline when selected tests load a new Ruby dependency" do
+    calculation = <<~RUBY.chomp
+      def self.calculate
+        require_relative "../support/optional" if false
+        3 + 2
+      end
+    RUBY
+    before = source.sub("def self.calculate = 3 + 2", calculation)
+    files = {
+      "lib/sample.rb" => before,
+      "support/optional.rb" => "OPTIONAL_HELPER_LOADED = true\n",
+      "test/first_test.rb" => minitest.sub("  def test_positive = assert(Sample.positive?)\n", ""),
+      "test/last_test.rb" => <<~RUBY
+        require "minitest/autorun"
+        require "sample"
+        class TrailingTest < Minitest::Test
+          def test_dependency
+            refute defined?(OPTIONAL_HELPER_LOADED), "optional helper changed what the later test observes"
+          end
+        end
+      RUBY
+    }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", before.sub("if false", "if true"))
+      flags = ["--since", base, "--scope", "method", "--reporter", "agent"]
+      _, full_error, full_status = run(directory, *flags)
+      expect(full_status.exitstatus).to eq(4), full_error
+      expect(full_error).to include("optional helper changed what the later test observes")
+
+      [[], %w[--reach-map-files test/last_test.rb]].each do |options|
+        _, error, status = run(directory, *flags, "--reach-map", ".ripr/reach-map.json", *options)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("optional helper changed what the later test observes")
+      end
+    end
+  end
+
+  it "runs the full baseline when selected tests first load a worktree alias" do
+    calculation = <<~RUBY.chomp
+      def self.calculate
+        require ENV.fetch("RIPR_EXTERNAL_HELPER") if false
+        3 + 2
+      end
+    RUBY
+    before = source.sub("def self.calculate = 3 + 2", calculation)
+    tests = minitest.sub("assert(Sample.positive?)", 'refute(defined?(LOADED_VIA_ALIAS), "external helper changed the test")')
+    helper = "support/expectation.rb"
+    with_project("lib/sample.rb" => before, "test/sample_test.rb" => tests, helper => "LOADED_VIA_ALIAS = true\n") do |directory|
+      Dir.mktmpdir("ripr-external-alias") do |external|
+        link = File.join(external, "expectation.rb")
+        File.symlink(File.join(directory, helper), link)
+        environment = { "RIPR_EXTERNAL_HELPER" => link }
+        base = capture(directory, environment:)
+        write(directory, "lib/sample.rb", before.sub("if false", "if true"))
+        flags = ["--since", base, "--scope", "method", "--reporter", "agent"]
+
+        _, full_error, full_status = run(directory, *flags, environment:)
+        expect(full_status.exitstatus).to eq(4), full_error
+        expect(full_error).to include("external helper changed the test")
+
+        _, error, status = run(directory, *flags, "--reach-map", ".ripr/reach-map.json", environment:)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("external helper changed the test")
+      end
+    end
+  end
+
+  it "keeps a reduced baseline when selected tests load a recorded Ruby dependency" do
+    original = source.sub("def self.calculate = 3 + 2",
+                          'def self.calculate; require_relative "../support/optional"; 3 + OPTIONAL_ADDEND; end')
+    files = { "lib/sample.rb" => original, "support/optional.rb" => "OPTIONAL_ADDEND = 2\n", "test/sample_test.rb" => minitest }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", original.sub("3 + OPTIONAL_ADDEND", "4 + OPTIONAL_ADDEND"))
+      selected = select_report(directory, base)
+      full = report(directory, base)
+      expect(selected.dig("run", "metrics")).to include("baseline_tests_run" => 1, "baseline_reach_map" => true)
+      expect(selected.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
+    end
+  end
   [nil, "require"].each do |loader|
     it "keeps tests that inspect source directly with the #{loader || 'default'} loader" do
       observer = 'assert_includes(File.read("lib/sample.rb"), "3 + 2")'
@@ -893,7 +1178,7 @@ RSpec.describe "ripr reach-map selection" do
       end
       with_project(files) do |directory|
         environment = if wrapped
-                        options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(directory, 'wrap-dir.rb')}"].compact
+                        options = [ENV.fetch("RUBYOPT", nil), "-r#{File.realpath(File.join(directory, 'wrap-dir.rb'))}"].compact
                         { "RUBYOPT" => options.join(" ") }
                       else
                         {}
@@ -924,6 +1209,28 @@ RSpec.describe "ripr reach-map selection" do
         write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
         _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json")
         expect(status.exitstatus).to eq(4), error
+      end
+    end
+  end
+
+  it "keeps tests that inspect source through a library file reader" do
+    observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
+    tests = minitest.sub("assert(Sample.positive?)", observer)
+    Dir.mktmpdir("ripr-external-reader") do |library|
+      write(library, "adapter.rb", "module Adapter; def self.read(path) = File.binread(path); end")
+      write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
+      options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
+      environment = { "RUBYOPT" => options.join(" ") }
+
+      with_project("test/sample_test.rb" => tests) do |directory|
+        base = capture(directory, environment:)
+        map = JSON.parse(File.read(File.join(directory, ".ripr/reach-map.json")))
+        expect(map).to include("opaque_load" => false, "opaque_tests" => ["SampleTest#test_positive"])
+
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+        _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json", environment:)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("baseline failed")
       end
     end
   end

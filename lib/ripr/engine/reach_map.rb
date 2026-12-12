@@ -3,7 +3,9 @@
 require "tempfile"
 require "fileutils"
 require "json"
+require "rbconfig"
 require_relative "../core/call_graph"
+require_relative "../snapshot"
 require_relative "../version"
 
 module Ripr
@@ -21,11 +23,13 @@ module Ripr
                         file? directory? symlink? readable? writable? executable? empty? readlink glob [] entries children each_child
                         write binwrite syswrite pwrite copy_stream].freeze
       FILE_CALLS = FILE_METHODS.to_h { |name| [name, true] }.freeze
+      CONTENT_READS = %i[read binread readlines].freeze
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
       end.freeze
       FILE_PATH = File.instance_method(:path)
       INSTANCE_OF = Object.instance_method(:instance_of?)
+      INSTANCE_VARIABLE_GET = Object.instance_method(:instance_variable_get)
       DIRECTORY_QUERIES = %i[[] glob].freeze
       NON_SCALAR_FILE_METHODS = %i[open new write binwrite syswrite pwrite copy_stream foreach
                                    each each_line each_byte each_char each_child].freeze
@@ -67,13 +71,14 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 2, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 7, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
         @reach = Hash.new { |hash, id| hash[id] = {} }
         @unattributed = {}
         @opaque_tests = {}
+        @template_inputs = {}
         @opaque_load = false
         @load_reads = Digest::SHA256.new
         @load_read_count = 0
@@ -83,6 +88,7 @@ module Ripr
 
       def capture(loading: true, methods: true, &)
         directory_returns = start_directory_return_traces(loading)
+        template_trace = start_template_trace unless loading
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
@@ -92,12 +98,17 @@ module Ripr
         methods ? trace.enable(&) : capture_tracepoint_calls(trace, loading, &)
       ensure
         directory_returns&.reverse_each(&:disable)
+        if template_trace
+          template_trace.disable
+          @opaque_load = true unless @template_readers.empty?
+          @template_readers = nil
+        end
       end
 
       def observations
         { "reach" => @reach.sort.to_h.transform_values { |ids| ids.keys.sort }, "unattributed" => @unattributed.keys.sort,
           "unresolved_files" => @unresolved_files.keys.sort, "opaque_tests" => @opaque_tests.keys.sort,
-          "opaque_load" => @opaque_load, "load_reads" => @load_reads.hexdigest }
+          "opaque_load" => @opaque_load || untracked_external_feature?, "load_reads" => @load_reads.hexdigest }
       end
 
       def matching_load?(digest)
@@ -117,6 +128,52 @@ module Ripr
 
       def test_inputs(paths)
         @test_inputs.merge(fingerprints(paths)).sort.to_h
+      end
+
+      def required_inputs
+        prefix = "#{@root}/"
+        paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true).merge(@template_inputs)
+      end
+
+      def untracked_external_feature?
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.any? do |path|
+          next false unless path.start_with?("/") && !path.start_with?(prefix)
+
+          File.realpath(path).start_with?(prefix)
+        rescue SystemCallError, ArgumentError
+          true
+        end
+      end
+
+      def external_required_inputs
+        libraries = RbConfig::CONFIG.values_at(*%w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir])
+        libraries << File.expand_path("../..", __dir__)
+        if defined?(Gem)
+          libraries.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } })
+        end
+        installed = libraries.compact.uniq.select { |path| File.directory?(path) }.flat_map do |path|
+          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
+        end
+
+        prefix = "#{@root}/"
+        $LOADED_FEATURES.filter_map do |path|
+          next unless path.start_with?("/") && !path.start_with?(prefix)
+
+          resolved = File.realpath(path)
+          next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
+
+          return nil unless File.file?(resolved)
+
+          [digest(path), Snapshot.feature_fingerprint(path, root: @root, resolved:)]
+        end.sort.to_h
+      rescue SystemCallError, IOError, ArgumentError
+        nil
+      end
+
+      def matching_required_inputs?(inputs)
+        inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
       end
 
       def test_metadata(test)
@@ -145,12 +202,14 @@ module Ripr
 
         raise ArgumentError, "Git HEAD changed during reach-map capture" unless git.clean_head == base
 
-        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs?
+        required = result.fetch("required_inputs")
+        raise ArgumentError, "project inputs changed during reach-map capture" unless stable_inputs? && matching_required_inputs?(required)
 
         inputs = test_inputs(test_files + tests.values.map { |test| test.fetch("file") })
         manifest = provenance.merge("version" => VERSION, "base" => base, "project_prefix" => git.project_prefix,
                                     "framework" => framework, "database_inputs" => database_inputs, "tests" => tests,
-                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files)
+                                    "test_order" => tests.keys, "test_files" => inputs, "test_load_order" => test_files,
+                                    "required_inputs" => required, "external_features" => result.fetch("external_features"))
         atomic_write(manifest.merge(result.fetch("observations")))
         PATH
       end
@@ -225,12 +284,59 @@ module Ripr
         traces&.reverse_each(&:disable)
       end
 
+      def start_template_trace
+        return unless @settings["rails"] && defined?(::ActionView::Template::Sources::File)
+
+        reader = ::ActionView::Template::Sources::File.instance_method(:to_s)
+        gem = Gem.loaded_specs["actionview"] if defined?(Gem)
+        path = File.join(gem.full_gem_path, "lib/action_view/template/sources/file.rb") if gem
+        return unless path && reader.source_location&.first == path
+
+        @template_reader_path = path
+        @template_readers = Hash.new(0)
+        trace = TracePoint.new(:call, :return) do |event|
+          thread = Thread.current
+          if event.event == :call
+            @template_readers[thread] += 1
+          else
+            @template_readers[thread] -= 1
+            @template_readers.delete(thread) if @template_readers[thread].zero?
+            record_template(event.self, event.return_value)
+          end
+        end
+        trace.enable(target: reader)
+        trace
+      rescue ArgumentError
+        @template_readers = nil
+        nil
+      end
+
+      def record_template(reader, contents)
+        path = INSTANCE_VARIABLE_GET.bind_call(reader, :@filename)
+        return record_opaque unless INSTANCE_OF.bind_call(path, String) && INSTANCE_OF.bind_call(contents, String)
+
+        absolute = File.expand_path(path)
+        resolved = File.realpath(absolute)
+        return record_opaque unless absolute == resolved
+
+        relative = relative_input(absolute, resolved:)
+        fingerprint = Snapshot.feature_fingerprint(relative, root: @root, resolved:, content_digest: digest(contents))
+        record_opaque unless (@template_inputs[relative] ||= fingerprint) == fingerprint
+      rescue IOError, SystemCallError, ArgumentError
+        record_opaque
+      end
+
       def observe_effect(event, loading)
         name = event.method_id
         return unless EFFECT_NAMES[name]
+        # The targeted Rails trace verifies the actual contents returned by this read.
+        if name == :binread && event.path == @template_reader_path && event.self.equal?(File) && @template_readers&.key?(Thread.current)
+          return
+        end
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
-          return if event.path == LOADER_PATH || !project_invocation?(event.path)
+          indirect_read = CONTENT_READS.include?(name)
+          return if event.path == LOADER_PATH || !project_invocation?(event.path, indirect_read:)
 
           if %i[call return].include?(event.event) && builtin_directory_query?(event)
             if event.event == :return
@@ -316,33 +422,50 @@ module Ripr
         FILE_OWNERS[owner] || (defined?(::Pathname) && owner == ::Pathname)
       end
 
-      def project_invocation?(path)
+      def project_invocation?(path, indirect_read: false)
         return true if project_path?(path)
 
-        caller = caller_locations(2, 12).find do |frame|
+        first_caller = true
+        caller_locations(2, indirect_read ? nil : 12).each do |frame|
           location = frame.absolute_path || frame.path
-          location != __FILE__ && location != path && frame.path != path && !location.start_with?("<internal:")
+          next if location == __FILE__ || location == path || frame.path == path || location.start_with?("<internal:")
+
+          # Deeper eval labels can belong to the CLI launcher.
+          candidate = first_caller ? location : frame.absolute_path
+          return true if project_path?(candidate)
+
+          # Loading Ruby libraries has its own dependency checks.
+          return false if !indirect_read || %w[require require_relative].include?(frame.base_label)
+
+          first_caller = false
         end
-        caller && project_path?(caller.absolute_path || caller.path)
+        false
       end
 
       def project_path?(path)
         path && !path.start_with?("<", "(") && File.expand_path(path, @root).start_with?("#{@root}/")
       end
 
-      def relative_input(path)
+      def relative_input(path, resolved: nil)
         absolute = File.expand_path(path, @root)
-        unless absolute.start_with?("#{@root}/") && File.realpath(absolute).start_with?("#{@root}/")
+        unless absolute.start_with?("#{@root}/") && (resolved || File.realpath(absolute)).start_with?("#{@root}/")
           raise ArgumentError, "reach-map requires project inputs inside the Git worktree: #{path}"
         end
 
         absolute.delete_prefix("#{@root}/")
       end
 
-      def fingerprints(paths)
+      def fingerprints(paths, track_resolution: false)
         absolute_paths = paths.map { |path| File.expand_path(path, @root) }
         absolute_paths.uniq.sort.select { |path| File.file?(path) }.to_h do |path|
-          [relative_input(path), Digest::SHA256.file(path).hexdigest]
+          resolved = File.realpath(path)
+          relative = relative_input(path, resolved:)
+          checksum = if track_resolution
+                       Snapshot.feature_fingerprint(path, root: @root, resolved:)
+                     else
+                       Digest::SHA256.file(resolved).hexdigest
+                     end
+          [relative, checksum]
         end
       end
 

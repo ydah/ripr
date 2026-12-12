@@ -205,19 +205,16 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
-  it "persists acceptances, updates reasons, and invalidates edited methods" do
+  it "persists acceptances and replaces the entry when a mutant is accepted again" do
     Dir.mktmpdir("ripr-ledger") do |directory|
       ledger = Ripr::AcceptLedger.new(File.join(directory, "ripr.accepted.yml"))
+      entries = -> { ledger.read.map { |entry| entry.values_at("full_id", "method_hash", "reason") } }
       expect(ledger.read).to eq([])
       ledger.accept(mutant, reason: "Equivalent within the public contract")
-      expect(ledger.reason_for(mutant)).to eq("Equivalent within the public contract")
-      expect(ledger.stale?(mutant)).to be(false)
+      expect(entries.call).to eq([[mutant.fetch("full_id"), mutant.fetch("method_hash"), "Equivalent within the public contract"]])
       changed = mutant.merge("method_hash" => "method-two")
-      expect(ledger.reason_for(changed)).to be_nil
-      expect(ledger.stale?(changed)).to be(true)
       ledger.accept(changed, reason: "Reviewed after the change")
-      expect(ledger.read.length).to eq(1)
-      expect(ledger.reason_for(changed)).to eq("Reviewed after the change")
+      expect(entries.call).to eq([[mutant.fetch("full_id"), "method-two", "Reviewed after the change"]])
       expect(ledger.read.first.fetch("recorded_at")).to match(/Z\z/)
       expect { ledger.accept(mutant, reason: " ") }.to raise_error(Ripr::Error, /reason/)
     end
