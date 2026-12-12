@@ -10,6 +10,7 @@ RSpec.describe Ripr::Engine::WorkerMemory do
       allow(File).to receive(:binread).with("/proc/meminfo").and_return("MemAvailable: 20000 kB\n")
       allow(File).to receive(:binread).with("/proc/self/status").and_return("VmRSS: 2000 kB\n")
       allow(File).to receive(:binread).with("/proc/self/cgroup").and_return("0::/parent/test\n")
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_raise(Errno::ENOENT)
       allow(File).to receive(:binread).with("/sys/fs/cgroup/memory.max").and_return("max\n")
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/memory.max").and_return("8192000\n")
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/memory.current").and_return("2048000\n")
@@ -26,6 +27,31 @@ RSpec.describe Ripr::Engine::WorkerMemory do
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/test/memory.current").and_return("2048000\n")
 
       expect(described_class.limit).to eq(1)
+    end
+
+    it "uses the tighter quota at a cgroup mount's root or a descendant" do
+      mountinfo = <<~'MOUNTINFO'
+        22 21 0:32 /parent /run/worker\040limits rw - cgroup2 cgroup rw
+      MOUNTINFO
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_return(mountinfo)
+      allow(File).to receive(:binread).with("/run/worker limits/memory.max").and_return("10240000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/memory.current").and_return("2048000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/test/memory.max").and_return("6144000\n")
+      allow(File).to receive(:binread).with("/run/worker limits/test/memory.current").and_return("2048000\n")
+
+      expect(described_class.limit).to eq(2)
+
+      allow(File).to receive(:binread).with("/proc/self/cgroup").and_return("0::/parent\n")
+      expect(described_class.limit).to eq(4)
+    end
+
+    it "ignores cgroup mount roots that only share a path prefix" do
+      mountinfo = "22 21 0:32 /par /run/unrelated rw - cgroup2 cgroup rw\n"
+      allow(File).to receive(:binread).with("/proc/self/mountinfo").and_return(mountinfo)
+      allow(File).to receive(:binread).with("/run/unrelated/memory.max").and_return("0\n")
+      allow(File).to receive(:binread).with("/run/unrelated/memory.current").and_return("0\n")
+
+      expect(described_class.limit).to eq(3)
     end
 
     it "ignores cgroup paths that escape their reported hierarchy" do

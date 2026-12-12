@@ -22,21 +22,44 @@ module Ripr
       end
 
       def cgroup_available
-        path = read("/proc/self/cgroup")&.[](%r{^0::/(.*)$}, 1)
-        return unless path
+        path = read("/proc/self/cgroup")&.[](%r{^0::(/.*)$}, 1)
+        return unless path && !path.split("/").include?("..")
 
-        components = path.split("/")
-        return if components.include?("..")
+        mounts = cgroup_mounts(path)
+        mounts = [["/sys/fs/cgroup", path.delete_prefix("/")]] if mounts.empty?
+        directories = mounts.flat_map do |mount, suffix|
+          ancestors = [mount]
+          suffix.split("/").each { |component| ancestors << File.join(ancestors.last, component) }
+          ancestors
+        end
 
-        directories = ["/sys/fs/cgroup"]
-        components.each { |component| directories << File.join(directories.last, component) }
-        directories.filter_map do |directory|
+        directories.uniq.filter_map do |directory|
           maximum = Integer(read(File.join(directory, "memory.max")).to_s, 10, exception: false)
           next unless maximum
 
           current = Integer(read(File.join(directory, "memory.current")).to_s, 10, exception: false)
           maximum - current if current
         end.min
+      end
+
+      def cgroup_mounts(path)
+        read("/proc/self/mountinfo").to_s.lines.filter_map do |line|
+          entry, filesystem = line.split(" - ", 2)
+          next unless filesystem&.split&.first == "cgroup2"
+
+          root, mount = entry.split[3, 2]
+          next unless root&.start_with?("/") && mount&.start_with?("/")
+
+          root = unescape_mountinfo(root)
+          prefix = "#{root.delete_suffix('/')}/"
+          next unless path == root || path.start_with?(prefix)
+
+          [unescape_mountinfo(mount), path == root ? "" : path.delete_prefix(prefix)]
+        end
+      end
+
+      def unescape_mountinfo(field)
+        field.gsub(/\\(040|011|012|134)/) { Regexp.last_match(1).to_i(8).chr }
       end
 
       def mac_memory

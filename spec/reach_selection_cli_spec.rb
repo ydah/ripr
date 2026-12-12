@@ -5,7 +5,6 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
-require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -508,6 +507,8 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   it "matches reflective lookups against the fully qualified omitted class name" do
+    require "ripr/engine/reach_selection"
+
     node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
     klass = Struct.new(:name).new("Acme::Billing::LastTest")
 
@@ -949,12 +950,16 @@ RSpec.describe "ripr reach-map selection" do
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(directory, base))).to eq(1)
+      full = report(directory, base)
+      expect(baseline_count(full)).to eq(2)
+      expect(baseline_count(report(directory, base))).to eq(0)
 
       File.unlink(File.join(directory, ".ripr/reach-map.json"))
       fallback = select_report(directory, base) do |diagnostic|
         expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
       end
       expect(baseline_count(fallback)).to eq(2)
+      expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
     end
   end
 
@@ -1204,6 +1209,63 @@ RSpec.describe "ripr reach-map selection" do
         write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
         _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json")
         expect(status.exitstatus).to eq(4), error
+      end
+    end
+  end
+
+  it "keeps tests that inspect source through a library file reader" do
+    observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
+    tests = minitest.sub("assert(Sample.positive?)", observer)
+    Dir.mktmpdir("ripr-external-reader") do |library|
+      write(library, "adapter.rb", <<~RUBY)
+        module Adapter
+          def self.read(path, hops = 24)
+            return File.binread(path) if hops.zero?
+
+            read(path, hops - 1)
+          end
+        end
+      RUBY
+      write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
+      options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
+      environment = { "RUBYOPT" => options.join(" ") }
+
+      with_project("test/sample_test.rb" => tests) do |directory|
+        base = capture(directory, environment:)
+        map = JSON.parse(File.read(File.join(directory, ".ripr/reach-map.json")))
+        expect(map).to include("opaque_load" => false, "opaque_tests" => ["SampleTest#test_positive"])
+
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+        _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json", environment:)
+        expect(status.exitstatus).to eq(4), error
+        expect(error).to include("baseline failed")
+      end
+    end
+  end
+
+  { "the test thread" => ["ScriptRunner.run", 2],
+    "a background thread" => ["Thread.new { ScriptRunner.run }.value", 3] }.each do |thread, (execution, count)|
+    it "keeps tests that execute an untracked Ruby file through a library on #{thread}" do
+      tests = minitest.sub("assert(Sample.positive?)", "assert(#{execution})")
+                      .sub("  def test_positive", "  def test_unrelated = assert(Sample.positive?)\n  def test_positive")
+      Dir.mktmpdir("ripr-external-script-runner") do |library|
+        write(library, "runner.rb", 'module ScriptRunner; def self.run = Kernel.load("fixtures/check.rb", true); end')
+        preload = File.realpath(File.join(library, "runner.rb"))
+        environment = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), "-r#{preload}"].compact.join(" ") }
+        files = { ".gitignore" => "/.ripr/\n/fixtures/\n",
+                  "test/sample_test.rb" => tests, "fixtures/check.rb" => "# Initial check\n" }
+
+        with_project(files) do |directory|
+          base = capture(directory, environment:)
+          write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+          expect(baseline_count(select_report(directory, base, environment:))).to eq(count)
+
+          write(directory, "fixtures/check.rb", "raise 'changed check'\n")
+
+          _, error, status = run(directory, "--since", base, "--reach-map", ".ripr/reach-map.json", environment:)
+          expect(status.exitstatus).to eq(4), error
+          expect(error).to include("baseline failed", "changed check")
+        end
       end
     end
   end
