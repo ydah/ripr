@@ -27,7 +27,7 @@ module Ripr
       def call
         selected = isolate(@sites, [])
         code = render(selected)
-        selected = selected.select { |site| @emitted.include?(site[:key]) }
+        selected = selected.select { |site| @emitted.key?(site[:key]) }
         rejected = @sites - selected
         { code: code, site_table: selected.to_h { |site| [site[:key], site[:variants].map { |variant| variant[:id] }] },
           invalid: rejected.flat_map { |s| s[:variants].map { |v| v[:id] } },
@@ -37,7 +37,8 @@ module Ripr
       private
 
       def render(sites)
-        @emitted = []
+        @emitted = {}
+        @rendered = {}
         @by_node = sites.group_by { |site| [site[:node].location.start_offset, site[:node].location.end_offset, site[:node].type] }
         root = Prism.parse(@source).value
         # Prism excludes __END__ data and final whitespace from its root location.
@@ -46,7 +47,7 @@ module Ripr
 
       def isolate(candidates, accepted)
         code = render(accepted + candidates)
-        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse(code).success?
+        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse_success?(code)
         return accepted if candidates.length <= 1
 
         middle = candidates.length / 2
@@ -54,6 +55,10 @@ module Ripr
       end
 
       def rewrite(node)
+        @rendered[node.node_id] ||= render_node(node)
+      end
+
+      def render_node(node)
         location = node.location
         cursor = location.start_offset
         rendered = {}
@@ -76,7 +81,7 @@ module Ripr
       end
 
       def wrap(site, node, text, rendered, definition)
-        @emitted << site[:key]
+        @emitted[site[:key]] = true
         key = site[:key].dump
         case definition.instrument_template
         when :binary

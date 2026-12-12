@@ -28,7 +28,7 @@ module Ripr
                                                      rails: settings.fetch("rails"), boot: settings["boot"]))
         cache = cache_context(plan)
         inputs = verified_inputs(identity) if cache
-        check_output_paths(config, [plan_path, *paths, *worker_load_inputs.keys], cache: !cache.nil?)
+        check_output_paths(config, [plan_path, *paths, *worker_load_inputs.keys], identity, cache: !cache.nil?)
         probe = plan.fetch("baseline").fetch("probe")
         strings = probe.fetch("string_samples", {})
         raise ArgumentError, "shard plan has invalid String observations" unless Value.string_samples?(strings, probe.fetch("samples"))
@@ -105,25 +105,22 @@ module Ripr
           raise ArgumentError, "shard plan external settings have changed"
         end
 
-        files = identity.fetch("loaded_features").merge(identity.fetch("test_load_inputs"))
+        features = identity.fetch("loaded_features").merge(identity.fetch("test_load_inputs"))
         project_inputs = inputs.fetch("boot_inputs").merge(identity.fetch("test_inputs"))
-        files = project_inputs.transform_keys { |path| File.expand_path(path) }.merge(files)
-        raise ArgumentError, "shard plan test, Ruby, or boot inputs have changed" unless ShardPlan.feature_inputs(files.keys) == files
+        files = project_inputs.transform_keys { |path| File.expand_path(path) }
+        raise ArgumentError, "shard plan test, Ruby, or boot inputs have changed" unless ShardPlan.matching_file_inputs?(files:, features:)
 
-        { "environment" => identity.fetch("runtime").last, "files" => files }
+        { "environment" => identity.fetch("runtime").last, "files" => files, "features" => features }
       rescue SystemCallError, IOError
         raise ArgumentError, "cannot verify shard plan test, Ruby, or boot inputs"
       end
 
-      def self.check_output_paths(config, inputs, cache:)
-        reporters = config[:reporters]
-        paths = []
-        paths << File.join(config[:report_dir], "mutation.json") if reporters.intersect?(%w[json html])
-        paths << File.join(config[:report_dir], "index.html") if reporters.include?("html")
+      def self.check_output_paths(config, inputs, identity, cache:)
+        paths = Reporters.output_paths(config)
         paths << ".ripr/snapshot.json" if cache
-        if paths.any? { |path| inputs.any? { |input| File.expand_path(input) == File.expand_path(path) || File.identical?(input, path) } }
-          raise ArgumentError, "shard merge outputs cannot replace their inputs"
-        end
+        return unless ShardPlan.output_conflict?(paths, identity, inputs:)
+
+        raise ArgumentError, "shard merge outputs cannot replace their inputs"
       end
 
       private_class_method :sources_for, :report_context, :cache_context, :digest?, :verified_inputs, :check_output_paths

@@ -74,15 +74,28 @@ RSpec.describe "ripr repeated baselines" do
           def self.sample
             Process.clock_gettime(Process::CLOCK_MONOTONIC)
             SecureRandom.random_number(10)
+            Date.today
+            DateTime.now
           end
         end
       RUBY
 
       with_project(<<~RUBY) do
+        require "date"
         require #{helper.dump}
 
         def test_clock
           Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          change_outcome
+        end
+
+        def test_date
+          Date.today
+          change_outcome
+        end
+
+        def test_datetime
+          DateTime.now
           change_outcome
         end
 
@@ -104,6 +117,8 @@ RSpec.describe "ripr repeated baselines" do
         def test_lookalikes
           clock_gettime
           random_number
+          today
+          now
           change_outcome
         end
 
@@ -113,6 +128,8 @@ RSpec.describe "ripr repeated baselines" do
 
         def clock_gettime = 0
         def random_number = 1
+        def today = 2
+        def now = 3
 
         def change_outcome
           seen = File.exist?(name)
@@ -123,6 +140,8 @@ RSpec.describe "ripr repeated baselines" do
         report, warnings = command("--baseline-runs", "2")
         expect(warnings.lines.grep(/\Aripr: quarantined /).map(&:strip)).to contain_exactly(
           "ripr: quarantined SampleTest#test_clock: outcome changed (observed clock calls)",
+          "ripr: quarantined SampleTest#test_date: outcome changed (observed clock calls)",
+          "ripr: quarantined SampleTest#test_datetime: outcome changed (observed clock calls)",
           "ripr: quarantined SampleTest#test_seed: outcome changed (observed random calls)",
           "ripr: quarantined SampleTest#test_secure_random: outcome changed (observed random calls)",
           "ripr: quarantined SampleTest#test_external_helper: outcome changed",
@@ -165,6 +184,36 @@ RSpec.describe "ripr repeated baselines" do
       report, warnings = command("--baseline-runs", "2")
       expect(warnings).to include("test_conditional: mutation infection changed")
       expect(report.fetch("summary").fetch("killed")).to eq(1)
+    end
+  end
+
+  it "quarantines changes at earlier sites when the same test reaches an unchanged site last" do
+    with_project(<<~RUBY) do
+      def test_conditional
+        seen = File.exist?("marker")
+        Sample.adult?(18) unless seen
+        assert Sample.eligible?(seen ? 22 : 21)
+        assert Sample.senior?(65)
+        File.write("marker", "seen")
+      end
+
+      def test_stable
+        assert Sample.senior?(65)
+      end
+    RUBY
+      File.write("lib/sample.rb", <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+          def self.eligible?(age) = age >= 21
+          def self.senior?(age) = age >= 65
+        end
+      RUBY
+
+      report, warnings = command("--baseline-runs", "2")
+      warning = "ripr: quarantined SampleTest#test_conditional: mutation reach changed, mutation infection changed"
+      expect(warnings.lines.grep(/\Aripr: quarantined /).map(&:strip)).to eq([warning])
+      expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 6)
+      expect(report.fetch("summary")).to include("killed" => 1, "not_reached" => 2)
     end
   end
 

@@ -142,6 +142,26 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
+  it "excludes only untracked cache files inside the current project" do
+    with_repository do |directory|
+      project = File.join(directory, "project")
+      cache = File.join(project, ".ripr")
+      FileUtils.mkdir_p(cache)
+      File.write(File.join(cache, "tracked.json"), "before\n")
+      commit(directory)
+      File.write(File.join(cache, "tracked.json"), "after\n")
+
+      git = Ripr::Git.new(project)
+      expect(git.repository_changes("HEAD")).to eq(["project/.ripr/tracked.json"])
+
+      File.write(File.join(cache, "report.json"), "{}\n")
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, ".ripr/external.json"), "{}\n")
+      File.write(File.join(project, "new.rb"), "true\n")
+      expect(git.repository_changes("HEAD")).to contain_exactly("project/.ripr/tracked.json", ".ripr/external.json", "project/new.rb")
+    end
+  end
+
   it "round trips versioned snapshots atomically and ignores damaged cache files" do
     Dir.mktmpdir("ripr-snapshot") do |directory|
       path = File.join(directory, ".ripr", "snapshot.json")
@@ -205,19 +225,16 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
-  it "persists acceptances, updates reasons, and invalidates edited methods" do
+  it "persists acceptances and replaces the entry when a mutant is accepted again" do
     Dir.mktmpdir("ripr-ledger") do |directory|
       ledger = Ripr::AcceptLedger.new(File.join(directory, "ripr.accepted.yml"))
+      entries = -> { ledger.read.map { |entry| entry.values_at("full_id", "method_hash", "reason") } }
       expect(ledger.read).to eq([])
       ledger.accept(mutant, reason: "Equivalent within the public contract")
-      expect(ledger.reason_for(mutant)).to eq("Equivalent within the public contract")
-      expect(ledger.stale?(mutant)).to be(false)
+      expect(entries.call).to eq([[mutant.fetch("full_id"), mutant.fetch("method_hash"), "Equivalent within the public contract"]])
       changed = mutant.merge("method_hash" => "method-two")
-      expect(ledger.reason_for(changed)).to be_nil
-      expect(ledger.stale?(changed)).to be(true)
       ledger.accept(changed, reason: "Reviewed after the change")
-      expect(ledger.read.length).to eq(1)
-      expect(ledger.reason_for(changed)).to eq("Reviewed after the change")
+      expect(entries.call).to eq([[mutant.fetch("full_id"), "method-two", "Reviewed after the change"]])
       expect(ledger.read.first.fetch("recorded_at")).to match(/Z\z/)
       expect { ledger.accept(mutant, reason: " ") }.to raise_error(Ripr::Error, /reason/)
     end

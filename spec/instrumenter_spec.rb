@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "timeout"
 require "ripr/core/analyzer" if File.file?(File.expand_path("../lib/ripr/core/analyzer.rb", __dir__))
 require "ripr/core/instrumenter" if File.file?(File.expand_path("../lib/ripr/core/instrumenter.rb", __dir__))
 require "ripr/runtime" if File.file?(File.expand_path("../lib/ripr/runtime.rb", __dir__))
@@ -220,6 +221,14 @@ RSpec.describe "source instrumentation" do
     events = []
     expect(scope.compare(events)).to be(true)
     expect(events).to eq(%i[left right])
+  end
+
+  it "renders each operand once in right-nested arithmetic" do
+    expression = "x"
+    40.times { expression = "x + (#{expression})" }
+    scope, analysis, result = Timeout.timeout(5) { evaluate("def self.sum(x)\n  #{expression}\nend\n", operators: ["arithmetic"]) }
+    expect(result.fetch(:site_table).length).to eq(analysis.fetch(:sites).length)
+    expect(scope.sum(1)).to eq(41)
   end
 
   it "preserves bytes and line numbers around Japanese, heredocs, and data" do
