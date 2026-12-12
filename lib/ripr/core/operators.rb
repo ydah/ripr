@@ -140,7 +140,7 @@ module Ripr
       end
 
       def self.range_expression?(node, parent)
-        single_line?(node) && !PATTERNS.include?(parent&.type)
+        single_line?(node) && node.right && !PATTERNS.include?(parent&.type)
       end
 
       def self.range_variants(node)
