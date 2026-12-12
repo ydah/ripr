@@ -135,6 +135,41 @@ if ENV["RIPR_TEST_RAILS"]
       expect(created_test_database).to be(false)
     end
 
+    it "uses both configured Rails workers for ordinary mutation trials" do
+      status, report, workers = run_fixture(<<~'RUBY')
+        require "ripr/cli"
+        require "stringio"
+
+        File.open("app/models/widget.rb", "a") do |file|
+          file.puts "class Widget; def available? = stock >= 1; end"
+        end
+        File.write("test/widget_test.rb", <<~'TEST')
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            setup do
+              @widget = Widget.find_by!(label: "booted")
+              @widget.stock = 1
+              File.write("worker-#{ENV.fetch('TEST_ENV_NUMBER')}", "")
+            end
+
+            def test_stocked = assert(@widget.stocked?)
+            def test_available = assert(@widget.available?)
+          end
+        TEST
+
+        output = StringIO.new
+        args = %w[--rails --jobs 2 --operators comparison --reporter agent]
+        status = Ripr::CLI.start(args, stdout: output)
+        puts JSON.generate([status, JSON.parse(output.string), Dir.glob("worker-*")])
+      RUBY
+
+      expect(status).to eq(0)
+      expect(report.fetch("summary")).to include("killed" => 2, "error" => 0, "timeout" => 0, "survived" => 0)
+      expect(workers).to contain_exactly("worker-", "worker-2")
+    end
+
     it "restores the same Rails test database and worker identity on repeated baselines" do
       code, report, created_test_database = run_fixture(<<~RUBY)
         require "ripr/cli"
@@ -179,6 +214,66 @@ if ENV["RIPR_TEST_RAILS"]
       expect(code).to eq(0)
       expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 4, "reused" => 0)
       expect(report.fetch("summary")).to include("killed" => 0, "survived" => 2, "timeout" => 0, "error" => 0)
+      expect(created_test_database).to be(false)
+    end
+
+    it "diagnoses zero products using the booted Rails worker database" do
+      status, report, created_test_database = run_fixture(<<~RUBY)
+        require "ripr/cli"
+        require "stringio"
+        require "timeout"
+
+        File.open("app/models/widget.rb", "a") do |file|
+          file.puts <<~MODEL
+            class Widget
+              Duration = Struct.new(:seconds)
+
+              def duration(minute)
+                Duration.new(minute * 60)
+              end
+
+              def worker_duration(minute)
+                Duration.new(minute * 60)
+              end
+            end
+          MODEL
+        end
+
+        File.write("test/widget_test.rb", <<~TEST)
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            self.use_transactional_tests = false
+
+            def test_zero_duration
+              assert_equal ["booted"], Widget.where(label: ["booted", "duration write"]).pluck(:label)
+              widget = Widget.find_by!(label: "booted")
+              assert_equal 0, widget.duration(0).seconds
+              Widget.create!(label: "duration write", stock: 1)
+            end
+
+            def test_worker_duration
+              assert_equal ["booted"], Widget.where(label: ["booted", "worker write"]).pluck(:label)
+              widget = Widget.find_by!(label: "booted")
+              minute = ENV.fetch("TEST_ENV_NUMBER").empty? ? 0 : 3
+              assert_instance_of Widget::Duration, widget.worker_duration(minute)
+              Widget.create!(label: "worker write", stock: 1)
+            end
+          end
+        TEST
+
+        output = StringIO.new
+        args = %w[--rails --jobs 2 --operators arithmetic,integer_literal --reporter agent-v2]
+        status = Timeout.timeout(30) { Ripr::CLI.start(args, stdout: output) }
+        puts JSON.generate([status, JSON.parse(output.string), File.exist?("test.sqlite3")])
+      RUBY
+
+      expect(status).to eq(0)
+      gaps = report.fetch("gaps").select { |gap| gap.fetch("original") == "60" }
+      expect(gaps.map { |gap| gap.fetch("subject") }.tally).to eq("Widget#duration" => 3, "Widget#worker_duration" => 3)
+      expect(gaps).to all(include("stage" => "not_propagated", "suggested_inputs" => [[3, 60]],
+                                  "hint" => a_string_including("native Integer")))
       expect(created_test_database).to be(false)
     end
 

@@ -10,6 +10,15 @@ RSpec.describe "Engine and runtime self-mutation" do
   let(:root) { File.expand_path("..", __dir__) }
   let(:script) { File.join(root, "script/self_mutate_engine.rb") }
 
+  it "uses the prepared worker examples for static plan mutations in Runner" do
+    require_relative "../script/self_mutate_engine"
+
+    %w[run_static restore_static_plan].each do |method|
+      mutant = { location: { file: "lib/ripr/engine/runner.rb" }, subject: "Ripr::Engine::Runner##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to include("spec/static_run_spec.rb")
+    end
+  end
+
   it "exercises probe and kill verification for static replay mutations" do
     require_relative "../script/self_mutate_engine"
 
@@ -82,9 +91,12 @@ RSpec.describe "Engine and runtime self-mutation" do
     suite = SelfMutateEngine.suite(mutant)
     expect(suite).to include("spec/baseline_stability_cli_spec.rb", "spec/shard_cli_spec.rb",
                              *SelfMutateEngine::SUITES.fetch("runner.rb"))
-    path, line = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).fetch(0).split(":")
-    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-      .to include('it "retains trailing Minitest declarations containing')
+    declarations = suite.grep(%r{\Aspec/reach_selection_cli_spec\.rb:\d+\z}).map do |selector|
+      path, line = selector.split(":")
+      File.readlines(File.join(root, path)).fetch(Integer(line) - 1)
+    end
+    expect(declarations).to include(a_string_including("retains trailing Minitest declarations containing"),
+                                    a_string_including("runs the full baseline when a requested reach map is missing"))
   end
 
   it "keeps the ordinary Runner suite and adds the CLI examples for baseline workflows" do
@@ -93,6 +105,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     workflows = {
       "call" => ["plans one baseline and runs disjoint slices", "files when a trailing declaration is independent"],
       "diff_test_priorities" => ["runs remaining covering tests after a changed test passes"],
+      "execute_selection" => ["plans one baseline and runs disjoint slices", "verdicts while only executing the affected baseline test"],
       "load_tests" => ["files when a trailing declaration is independent", "runs a full baseline after failed narrowing"],
       "probe_baseline" => ["runs the full baseline when selected tests load a new Ruby dependency", "first load a worktree alias"],
       "run_baseline" => ["honors a higher timeout base when recording a reach map", "uses the configured timeout base"],
@@ -119,8 +132,42 @@ RSpec.describe "Engine and runtime self-mutation" do
       ordinary = SelfMutateEngine.suite(mutant)
       expect(ordinary).not_to include(SelfMutateEngine::RAILS_BASELINE_SPEC)
       expect(SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile"))
-        .to eq([*ordinary, SelfMutateEngine::RAILS_BASELINE_SPEC])
+        .to eq([SelfMutateEngine::RAILS_BASELINE_SPEC, *ordinary])
     end
+  end
+
+  it "adds the Rails product case when mutating product replays with the Rails bundle" do
+    require_relative "../script/self_mutate_engine"
+
+    mutant = { location: { file: "lib/ripr/engine/scheduler.rb" }, subject: "Ripr::Engine::Scheduler#execute_product" }
+    ordinary = SelfMutateEngine.suite(mutant)
+    expect(ordinary).to include("spec/literal_products_spec.rb")
+    expect(ordinary).not_to include(SelfMutateEngine::RAILS_PRODUCT_SPEC)
+    expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+      .to eq([*ordinary, SelfMutateEngine::RAILS_PRODUCT_SPEC])
+  end
+
+  it "runs the Rails reach-map case for input tracking mutations with the Rails bundle" do
+    require_relative "../script/self_mutate_engine"
+
+    description = "selects Rails tests with a matching reach map and falls back when SQLite inputs change"
+    example = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb", description)
+    subjects = {
+      "reach_map.rb" => %w[ReachMap#capture ReachMap#matching_required_inputs? ReachMap#record_template
+                           ReachMap#required_inputs ReachMap#start_template_trace],
+      "reach_selection.rb" => %w[ReachSelection#required_inputs_match? ReachSelection#test_ids]
+    }
+    subjects.each do |file, methods|
+      methods.each do |method|
+        mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: "Ripr::Engine::#{method}" }
+        ordinary = SelfMutateEngine.suite(mutant)
+        expect(ordinary).not_to include(example)
+        expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq([example, *ordinary])
+      end
+    end
+
+    unrelated = { location: { file: "lib/ripr/engine/reach_map.rb" }, subject: "Ripr::Engine::ReachMap#method_ids" }
+    expect(SelfMutateEngine.suite(unrelated, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq(SelfMutateEngine.suite(unrelated))
   end
 
   it "uses the shard specifications for shard-only mutations in Runner" do
@@ -141,11 +188,13 @@ RSpec.describe "Engine and runtime self-mutation" do
     suite = SelfMutateEngine.suite(mutant)
     expect(suite).to include("spec/shard_cli_spec.rb", *SelfMutateEngine::SUITES.fetch("runner.rb"))
     rails_suite = SelfMutateEngine.suite(mutant, gemfile: "gemfiles/rails.gemfile")
-    expect(rails_suite[0...-1]).to eq(suite)
-    path, line = rails_suite.last.split(":")
-    expect(path).to eq("spec/rails_integration_spec.rb")
-    expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-      .to include('it "restores the same Rails test database and worker identity on repeated baselines"')
+    description = "uses both configured Rails workers for ordinary mutation trials"
+    workers = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb", description)
+    expect(rails_suite).to eq([workers, SelfMutateEngine::RAILS_BASELINE_SPEC, *suite])
+
+    preparation = mutant.merge(subject: "Ripr::Engine::Runner#prepare_rails_workers")
+    expect(SelfMutateEngine.suite(preparation, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+      .to eq([workers, *SelfMutateEngine.suite(preparation)])
   end
 
   it "adds the String shard guidance example only for shard-report writing mutations" do
@@ -206,13 +255,28 @@ RSpec.describe "Engine and runtime self-mutation" do
 
     location = { file: "lib/ripr/engine/scheduler.rb" }
     scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
-    %w[diagnose_products execute_product].each do |method|
+    %w[diagnose_products execute_product stable_original_replays].each do |method|
       mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
       expect(SelfMutateEngine.suite(mutant)).to eq([*scheduler_specs, "spec/literal_products_spec.rb"])
     end
 
-    ordinary_mutant = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
-    expect(SelfMutateEngine.suite(ordinary_mutant)).to eq(scheduler_specs)
+    diagnose = { location: location, subject: "Ripr::Engine::Scheduler#diagnose" }
+    fallback = SelfMutateEngine.focused_spec("spec/literal_products_spec.rb",
+                                             "preserves the existing exit trials before running a separate product fallback")
+    expect(SelfMutateEngine.suite(diagnose)).to eq([fallback, *scheduler_specs])
+  end
+
+  it "runs the Rails zero-product fixture for scheduler worker selection" do
+    require_relative "../script/self_mutate_engine"
+
+    location = { file: "lib/ripr/engine/scheduler.rb" }
+    scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
+    %w[execute observe_trials].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
+      expect(SelfMutateEngine.suite(mutant)).to eq(scheduler_specs)
+      expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE))
+        .to eq([SelfMutateEngine::RAILS_PRODUCT_SPEC, *scheduler_specs])
+    end
   end
 
   it "adds product and reach-map evidence examples to result-cache mutations" do
@@ -253,18 +317,20 @@ RSpec.describe "Engine and runtime self-mutation" do
     expect(examples.fetch("spec/shard_merge_cli_spec.rb")).to include("only loaded by a mutation worker")
   end
 
-  it "adds the disjoint shard CLI example to the selection and cost suites" do
+  it "adds the shard cost and verification replay CLI examples to the scheduler suite" do
     require_relative "../script/self_mutate_engine"
 
-    subjects = { "runner.rb" => "Ripr::Engine::Runner#execute_selection", "scheduler.rb" => "Ripr::Engine::Scheduler#shard_costs" }
-    subjects.each do |file, subject|
-      mutant = { location: { file: "lib/ripr/engine/#{file}" }, subject: subject }
+    examples = {
+      "shard_costs" => ["spec/shard_cli_spec.rb", "plans one baseline and runs disjoint slices without replacing the ordinary snapshot"],
+      "verify_kills" => ["spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"]
+    }
+    examples.each do |method, (file, description)|
+      mutant = { location: { file: "lib/ripr/engine/scheduler.rb" }, subject: "Ripr::Engine::Scheduler##{method}" }
       suite = SelfMutateEngine.suite(mutant)
-      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch(file))
+      expect(suite[0...-1]).to eq(SelfMutateEngine::SUITES.fetch("scheduler.rb"))
       path, line = suite.last.split(":")
-      expect(path).to eq("spec/shard_cli_spec.rb")
-      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1))
-        .to include('it "plans one baseline and runs disjoint slices without replacing the ordinary snapshot"')
+      expect(path).to eq(file)
+      expect(File.readlines(File.join(root, path)).fetch(Integer(line) - 1)).to include(%(it "#{description}"))
     end
   end
 
@@ -314,7 +380,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
-  it "allows original suites more time while keeping the mutant deadline" do
+  it "extends the mutant deadline to fit a slow original suite when requested" do
     require_relative "../script/self_mutate_engine"
 
     Dir.mktmpdir("ripr-engine-baseline-deadline") do |directory|
@@ -340,10 +406,15 @@ RSpec.describe "Engine and runtime self-mutation" do
       mutants = SelfMutateEngine.analyze(directory).fetch("lib/ripr/engine/child.rb").fetch(:mutants)
       mutant = mutants.find { |candidate| candidate.values_at(:original, :mutated) == %w[1 2] }
 
-      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 3, only: [mutant.fetch(:id)])
+      options = { jobs: 1, timeout_seconds: 3, only: [mutant.fetch(:id)] }
+      report = SelfMutateEngine.run(directory, **options)
 
       expect(report.fetch("baselines").fetch("spec/engine_spec.rb")).to include("status" => "passed", "examples" => 1)
       expect(report.fetch("mutants").map { |result| result.fetch("status") }).to eq(["timeout"])
+
+      calibrated = SelfMutateEngine.run(directory, **options, baseline_relative_timeout: true)
+
+      expect(calibrated.fetch("mutants")).to contain_exactly(include("status" => "killed", "examples" => 1))
     end
   end
 
@@ -447,6 +518,40 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "credits a kill only when its failing example passed on the original code" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-killing-example") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      path = "lib/ripr/engine/profile.rb"
+      File.write(File.join(directory, path), "module Fixture; def self.value = 1; end\n")
+      spec = File.join(directory, "spec/profile_spec.rb")
+      File.write(spec, <<~RUBY)
+        require_relative "../lib/ripr/engine/profile"
+        RSpec.describe "fixture" do
+          it "checks the alternate value when available" do
+            skip "unavailable" unless Fixture.value == 2
+            expect(Fixture.value).to eq(1)
+          end
+
+          it "requires a positive value" do
+            expect(Fixture.value).to be_positive
+          end
+        end
+      RUBY
+      variants = SelfMutateEngine.analyze(directory).fetch(path).fetch(:mutants)
+      ids = variants.select { |mutant| %w[0 2].include?(mutant.fetch(:mutated)) }.map { |mutant| mutant.fetch(:id) }
+      report = SelfMutateEngine.run(directory, jobs: 1, timeout_seconds: 10, only: ids)
+
+      expect(report.fetch("mutants")).to contain_exactly(
+        include("mutated" => "0", "status" => "killed", "killed_by" => "fixture requires a positive value"),
+        include("mutated" => "2", "status" => "error", "error" => include("did not pass on original code"))
+      )
+      expect(report.fetch("baselines").fetch("spec/profile_spec.rb")).not_to have_key("passing_examples")
+      report.fetch("mutants").each { |mutant| expect(mutant).not_to have_key("failed_example") }
+    end
+  end
+
   it "rejects shards that passed different examples in the same original suite" do
     require_relative "../script/self_mutate_engine"
 
@@ -473,6 +578,39 @@ RSpec.describe "Engine and runtime self-mutation" do
       write_shard.call(2)
       expect { SelfMutateEngine.merge_reports(directory, reports, only: ids) }
         .to raise_error(ArgumentError, "Engine shards passed different baseline examples for spec/profile_spec.rb")
+    end
+  end
+
+  it "reaps a timed-out RSpec process when signaling its group is denied" do
+    require_relative "../script/self_mutate_engine"
+
+    Dir.mktmpdir("ripr-engine-denied-signal") do |directory|
+      SelfMutateEngine.copy_project(root, directory)
+      file = "spec/sleeping_spec.rb"
+      File.write(File.join(directory, file), "sleep 30\n")
+      pid = nil
+      kill_process = Process.method(:kill)
+      allow(Process).to receive(:spawn).and_wrap_original do |spawn, *args, **kwargs|
+        spawn.call(*args, **kwargs).tap { |child| pid ||= child }
+      end
+      allow(Process).to receive(:kill).and_wrap_original do |kill, signal, target|
+        raise Errno::EPERM, "injected group denial" if pid && target == -pid
+
+        kill.call(signal, target)
+      end
+
+      result = SelfMutateEngine.run_specs(directory, [file], timeout_seconds: 0.5, bundle_path: nil)
+      expect(result).to include("status" => "timeout", "cleanup_error" => include("injected group denial"))
+      expect { Process.wait(pid) }.to raise_error(Errno::ECHILD)
+    ensure
+      begin
+        if pid && Process.waitpid(pid, Process::WNOHANG).nil?
+          kill_process.call("KILL", pid)
+          Process.wait(pid)
+        end
+      rescue Errno::ECHILD, Errno::ESRCH
+        nil
+      end
     end
   end
 
@@ -509,7 +647,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
-  it "requires the Rails example to pass when it selects it alongside other specs" do
+  it "requires selected Rails examples to pass alongside other specs" do
     require_relative "../script/self_mutate_engine"
 
     Dir.mktmpdir("ripr-engine-rails-spec") do |directory|
@@ -518,10 +656,12 @@ RSpec.describe "Engine and runtime self-mutation" do
       File.write(File.join(directory, "spec/rails_integration_spec.rb"), "")
 
       config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
-      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC]
+      tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC, SelfMutateEngine::RAILS_PRODUCT_SPEC,
+               SelfMutateEngine::RAILS_REACH_SPEC]
       result = SelfMutateEngine.run_specs(directory, tests, **config)
 
-      expect(result).to include("status" => "error", "error" => include("Rails baseline example"))
+      expect(result).to include("status" => "error")
+      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products", "selects Rails tests")
     end
   end
 end

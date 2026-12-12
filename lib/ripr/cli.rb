@@ -163,7 +163,7 @@ module Ripr
 
     def quality_exit(config, summary)
       return 2 if config[:fail_on_survived] && summary.fetch("survived").positive?
-      return 2 if config[:thresholds]["break"] && summary.fetch("score") < config[:thresholds].fetch("break")
+      return 2 if config[:thresholds]["break"] && Core::Classifier.score(summary) < config[:thresholds].fetch("break")
 
       0
     end
