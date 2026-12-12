@@ -47,6 +47,8 @@ Five alternating pairs on macOS 26.3 (arm64), with Ruby 3.4.7 and 12 workers, me
 
 Ripr ran in less time in four of the five pairs. The ranges overlap. A separate full ripr baseline ran 831 tests and produced the same mutation report as every reach-map run. All 13 variants were killed, with zero errors or timeouts.
 
+With library file-read checks and Rails template fingerprints, the same replay ran 100 of 831 baseline tests. Its mutation report matched the report from the full baseline byte-for-byte. [Measured ripr revision](https://github.com/ydah/ripr/commit/f93f90c9c83535d34c90ac2b410dc34c5c24bcc3)
+
 To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
 
 ```bash
