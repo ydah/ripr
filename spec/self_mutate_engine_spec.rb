@@ -136,6 +136,20 @@ RSpec.describe "Engine and runtime self-mutation" do
     end
   end
 
+  it "exercises gem template replay for the reach-map template methods" do
+    require_relative "../script/self_mutate_engine"
+
+    example = SelfMutateEngine.focused_spec("spec/rails_integration_spec.rb",
+                                            "narrows over unchanged gem templates and checks their bytes again on replay")
+    location = { file: "lib/ripr/engine/reach_map.rb" }
+    %w[gem_template_key gem_templates matching_gem_templates?].each do |method|
+      mutant = { location: location, subject: "Ripr::Engine::ReachMap##{method}" }
+      ordinary = SelfMutateEngine.suite(mutant)
+      expect(ordinary).not_to include(example)
+      expect(SelfMutateEngine.suite(mutant, gemfile: SelfMutateEngine::RAILS_GEMFILE)).to eq([example, *ordinary])
+    end
+  end
+
   it "adds the Rails product case when mutating product replays with the Rails bundle" do
     require_relative "../script/self_mutate_engine"
 
@@ -657,11 +671,12 @@ RSpec.describe "Engine and runtime self-mutation" do
 
       config = { bundle_path: Bundler.settings[:path] && File.expand_path(Bundler.settings[:path], root), timeout_seconds: 10 }
       tests = ["spec/ordinary_spec.rb", SelfMutateEngine::RAILS_BASELINE_SPEC, SelfMutateEngine::RAILS_PRODUCT_SPEC,
-               SelfMutateEngine::RAILS_REACH_SPEC]
+               SelfMutateEngine::RAILS_REACH_SPEC, SelfMutateEngine::RAILS_GEM_TEMPLATE_SPEC]
       result = SelfMutateEngine.run_specs(directory, tests, **config)
 
       expect(result).to include("status" => "error")
-      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products", "selects Rails tests")
+      expect(result.fetch("error")).to include("restores the same Rails test database", "diagnoses zero products", "selects Rails tests",
+                                               "narrows over unchanged gem templates")
     end
   end
 end
