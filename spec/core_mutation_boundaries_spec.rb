@@ -130,16 +130,24 @@ RSpec.describe "Core mutation boundaries" do
       def value(items)
         array = [1]
         hash = { key: 2 }
+        empty = [], {}
+        lines = [
+          3
+        ]
         items.first { :fallback }
         items.size
         items.first
         items.last
+        items&.size
+        items&.
+          size
       end
     RUBY
-    mutants = analyze(source, operators: %w[collection_literal collection_method]).fetch(:mutants)
+    mutants = analyze(source, operators: %w[collection_literal collection_method safe_navigation]).fetch(:mutants)
 
-    expect(mutants.map { |mutant| mutant.values_at(:replacement, :mutated) }).to contain_exactly(
-      ["[]", "[]"], ["{}", "{}"], ["last", "items.last"], ["first", "items.first"]
+    expect(mutants.map { |mutant| mutant.values_at(:original, :mutated) }).to contain_exactly(
+      ["[1]", "[]"], ["{ key: 2 }", "{}"], ["items.first", "items.last"], ["items.last", "items.first"],
+      ["items&.size", "items.size"]
     )
   end
 
