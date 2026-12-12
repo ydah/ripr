@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "reach_map"
+require_relative "test_declarations"
 
 module Ripr
   module Engine
@@ -101,7 +102,7 @@ module Ripr
         tests = discovered.to_h { |test| [test.fetch("id"), @capture.test_metadata(test)] }
         raise Unusable, "discovered tests changed" unless tests == (@file_plan&.tests || @artifact.fetch("tests"))
 
-        if @file_plan && !safe_registration?(framework, @file_plan.superclasses)
+        if @file_plan && !TestDeclarations.safe_registration?(framework, @file_plan.superclasses)
           raise Unusable, "test file pruning cannot verify #{framework} registration hooks"
         end
 
@@ -131,14 +132,16 @@ module Ripr
 
       def declaration_superclasses(retained, omitted, tests, framework)
         retained_nodes = retained.map { |path| statements(path) }
-        imports = retained_nodes.flat_map { |nodes| nodes.take_while { |node| literal_require(node) }.map { |node| literal_require(node) } }
+        imports = retained_nodes.flat_map do |nodes|
+          nodes.take_while { |node| TestDeclarations.literal_require(node) }.map(&TestDeclarations.method(:literal_require))
+        end
         omitted_classes = []
         superclasses = []
         omitted.each do |path|
           nodes = statements(path)
-          requires = nodes.take_while { |node| literal_require(node) }
+          requires = nodes.take_while { |node| TestDeclarations.literal_require(node) }
           declarations = nodes.drop(requires.size)
-          return nil if declarations.empty? || requires.any? { |node| !imports.include?(literal_require(node)) }
+          return nil if declarations.empty? || requires.any? { |node| !imports.include?(TestDeclarations.literal_require(node)) }
 
           if framework == "minitest"
             return nil unless minitest_declarations?(path, declarations, tests)
@@ -146,62 +149,12 @@ module Ripr
             omitted_classes.concat(declarations.map(&:name))
             superclasses.concat(declarations.map { |node| node.superclass.location.slice })
           else
-            return nil unless declarations.all? { |node| literal_rspec_group?(node, receiver: "RSpec") }
+            return nil unless declarations.all? { |node| TestDeclarations.rspec_group?(node, receiver: "RSpec") }
           end
         end
         return if registration_dependency?(retained_nodes.flatten, framework, omitted_classes)
 
         superclasses.uniq
-      end
-
-      def safe_registration?(framework, superclasses)
-        if framework == "rspec"
-          config = ::RSpec.configuration
-          return false unless config.respond_to?(:on_example_group_definition_callbacks)
-
-          callbacks = config.on_example_group_definition_callbacks
-          return false unless callbacks.is_a?(Array) && callbacks.empty?
-
-          repository = config.instance_variable_get(:@derived_metadata_blocks)
-          return false unless repository.respond_to?(:items_and_filters)
-
-          filters = repository.items_and_filters
-          return filters.is_a?(Array) && filters.empty?
-        end
-
-        paths = %w[minitest activesupport].flat_map { |name| Gem.loaded_specs[name]&.full_require_paths || [] }
-        roots = paths.filter_map { |path| "#{File.realpath(path)}/" if File.directory?(path) }
-        return false unless standard_hook?(Object, :const_added, Module, [])
-
-        superclasses.all? do |superclass|
-          namespace, name = superclass.split("::")
-          namespace = loaded_constant(Object, namespace)
-          next false unless namespace.is_a?(Module)
-
-          base = loaded_constant(namespace, name)
-          next false unless base.is_a?(Class)
-
-          standard_hook?(base, :inherited, Class, roots) && standard_hook?(base, :method_added, Module, roots)
-        end
-      rescue NameError, TypeError, SystemCallError
-        false
-      end
-
-      def standard_hook?(receiver, name, native_owner, roots)
-        hook = receiver.method(name)
-        while (source = hook.source_location&.first)
-          return false unless File.realpath(source).start_with?(*roots)
-
-          hook = hook.super_method
-          return false unless hook
-        end
-        hook.owner == native_owner && hook.original_name == name && hook.super_method.nil?
-      end
-
-      def loaded_constant(namespace, name)
-        return if namespace.autoload?(name, false) || !namespace.const_defined?(name, false)
-
-        namespace.const_get(name, false)
       end
 
       def registration_dependency?(nodes, framework, omitted_classes)
@@ -247,48 +200,14 @@ module Ripr
         result.value.statements&.body || []
       end
 
-      def literal_require(node)
-        return unless node.is_a?(Prism::CallNode) && !node.receiver && !node.block && node.name == :require
-
-        args = node.arguments&.arguments
-        args.first.unescaped if args&.size == 1 && args.first.is_a?(Prism::StringNode)
-      end
-
       def minitest_declarations?(path, declarations, tests)
         declarations.all? do |node|
-          next false unless node.is_a?(Prism::ClassNode) && node.constant_path.is_a?(Prism::ConstantReadNode) &&
-                            %w[Minitest::Test ActiveSupport::TestCase].include?(node.superclass&.location&.slice) &&
-                            node.body.is_a?(Prism::StatementsNode)
+          next false unless TestDeclarations.minitest_class?(node)
 
           prefix = "#{node.name}#"
           class_tests = tests.select { |id, _| id.start_with?(prefix) }
-          class_tests.any? && class_tests.values.all? { |test| test.fetch("file") == path } &&
-            node.body.body.all? { |declaration| minitest_method?(declaration) }
+          class_tests.any? && class_tests.values.all? { |test| test.fetch("file") == path }
         end
-      end
-
-      def minitest_method?(node)
-        return !node.receiver if node.is_a?(Prism::DefNode)
-        return false unless node.is_a?(Prism::CallNode) && !node.receiver && node.block.is_a?(Prism::BlockNode)
-
-        (node.name == :test && literal_description?(node)) || (%i[setup teardown].include?(node.name) && !node.arguments)
-      end
-
-      def literal_rspec_group?(node, receiver: nil)
-        return false unless node.is_a?(Prism::CallNode) && node.receiver&.location&.slice == receiver &&
-                            %i[describe context].include?(node.name) && literal_description?(node) &&
-                            node.block.is_a?(Prism::BlockNode) && !node.block.parameters && node.block.body.is_a?(Prism::StatementsNode)
-
-        node.block.body.body.all? do |child|
-          literal_rspec_group?(child) ||
-            (child.is_a?(Prism::CallNode) && !child.receiver && %i[it example specify].include?(child.name) &&
-             literal_description?(child) && child.block.is_a?(Prism::BlockNode))
-        end
-      end
-
-      def literal_description?(node)
-        args = node.arguments&.arguments
-        args&.size == 1 && args.first.is_a?(Prism::StringNode)
       end
 
       def valid_digests?(entries)

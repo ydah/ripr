@@ -159,6 +159,7 @@ module SelfMutateEngine
     "shard_plan.rb" => %w[spec/shard_cli_spec.rb spec/shard_merge_cli_spec.rb],
     "shard_report.rb" => %w[spec/shard_merge_cli_spec.rb],
     "static_run.rb" => ["spec/static_run_spec.rb", *CLI_TESTS],
+    "test_declarations.rb" => %w[spec/cache_cli_spec.rb spec/reach_selection_cli_spec.rb],
     "type_checker.rb" => %w[spec/type_checker_spec.rb],
     "worker_memory.rb" => %w[spec/worker_memory_spec.rb]
   }.freeze
