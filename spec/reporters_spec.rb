@@ -37,6 +37,15 @@ RSpec.describe Ripr::Reporters do
     end
   end
 
+  it "describes a nil-or-exception exit separately from an unknown exit" do
+    [[["ambiguous_exit"], "returned nil or raised an exception"], [["unknown"], "had an unknown exit"]].each do |exit, text|
+      proof = { "test_id" => "t", "call" => 1, "original" => ["return", ["Integer", 1]], "mutant" => exit }
+      report = described_class.mte([mutant.merge("status" => "not_revealed", "propagation" => proof)], { "lib/a.rb" => "" }, {})
+      reason = report.fetch("files").fetch("lib/a.rb").fetch("mutants").first.fetch("statusReason")
+      expect(reason).to include("A#b returned 1 → #{text} in t (call 1).")
+    end
+  end
+
   it "includes the acceptance reason in ignored mutation reports" do
     accepted = mutant.merge("status" => "accepted", "accepted" => "Only strictly positive inputs are supported")
     report = described_class.mte([accepted], { "lib/a.rb" => "" }, {})
