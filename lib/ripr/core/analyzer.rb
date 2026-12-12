@@ -310,7 +310,7 @@ module Ripr
           mutant[:original_operator] = node.name.to_s
           mutant[:fixed_operands] = [node.receiver, node.arguments.arguments.first].map { |operand| fixed_operand?(operand) }
         end
-        if Prism.parse(Instrumenter.mutate(@source, mutant)).failure?
+        if Prism.parse_failure?(Instrumenter.mutate(@source, mutant))
           return if definition.instrument_template == :pattern
 
           mutant[:invalid] = true
