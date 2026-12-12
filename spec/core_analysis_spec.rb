@@ -674,6 +674,33 @@ RSpec.describe "Core source analysis" do
     expect(mutant.fetch(:invalid)).to be(true)
   end
 
+  it "skips literals that pattern syntax keeps out of instrumentation" do
+    source = <<~RUBY
+      def value(input, limit)
+        case input
+        in [1, *] if limit > 2 then 3
+        in {key: 4..5, flag: true} then :hash
+        in ^(limit + 6) then :pinned
+        end
+        input => {name: "seven"}
+        input in /eight/
+      end
+    RUBY
+    skipped = []
+    analysis = analyze(source, operators: Ripr::Core::Operators::FULL_NAMES, skipped: skipped)
+    expect(instrument(source, analysis).fetch(:invalid)).to be_empty
+    expect(analysis.fetch(:mutants).map { |mutant| mutant.fetch(:original) }).to include("2", "3", "6", "limit > 2")
+    expect(skipped).to contain_exactly(
+      ["lib/example.rb", 3, 7, "pattern requires its original syntax"],
+      ["lib/example.rb", 4, 12, "pattern requires its original syntax"],
+      ["lib/example.rb", 4, 12, "pattern requires its original syntax"],
+      ["lib/example.rb", 4, 15, "pattern requires its original syntax"],
+      ["lib/example.rb", 4, 24, "pattern requires its original syntax"],
+      ["lib/example.rb", 7, 19, "pattern requires its original syntax"],
+      ["lib/example.rb", 8, 12, "pattern requires its original syntax"]
+    )
+  end
+
   it "recognizes arid calls inside nested statements" do
     source = "def value; result = wrap(logger.info(:message)); compute; 1; end"
     result = analyze(source, operators: ["statement_removal"])

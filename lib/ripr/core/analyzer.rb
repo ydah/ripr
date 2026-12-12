@@ -49,6 +49,7 @@ module Ripr
             code[location.start_offset, location.length] = " " * location.length
           end
           @pure = !code.force_encoding(@source.encoding).match?(/\b(using|refine)\b/)
+          @patterns = pattern_nodes(parsed.value)
           discover(parsed.value, [], false, @include_static ? "root" : nil)
         end
         { source: @source, sites: @sites.values, mutants: @mutants, warnings: @warnings, static: @static }
@@ -236,7 +237,30 @@ module Ripr
       end
 
       def operator_variants(node, parent)
-        Operators.for(node, extended: @extended, parent: parent)
+        variants = Operators.for(node, extended: @extended, parent: parent)
+        return variants unless @patterns.key?(node.node_id)
+
+        skip(node.location, "pattern requires its original syntax") if variants.any? { |operator, *| @operators.include?(operator) }
+        []
+      end
+
+      def pattern_nodes(root)
+        nodes = {}
+        pending = [[root, false]]
+        until pending.empty?
+          node, pattern = pending.pop
+          nodes[node.node_id] = true if pattern
+          children(node).each do |field, child|
+            child_pattern = case node
+                            when Prism::InNode, Prism::MatchPredicateNode, Prism::MatchRequiredNode then field == "pattern"
+                            when Prism::PinnedExpressionNode then false
+                            when Prism::IfNode, Prism::UnlessNode then pattern && field != "predicate"
+                            else pattern
+                            end
+            pending << [child, child_pattern]
+          end
+        end
+        nodes
       end
 
       def contextual_variants(operator, node, ast_path, context)

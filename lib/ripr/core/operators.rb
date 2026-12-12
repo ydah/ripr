@@ -7,8 +7,6 @@ module Ripr
     module Operators
       EQUALITY = %w[== !=].freeze
       FINITE = Float.instance_method(:finite?)
-      PATTERNS = %i[match_predicate_node match_required_node in_node alternation_pattern_node array_pattern_node
-                    capture_pattern_node find_pattern_node hash_pattern_node].freeze
       LOGICAL_ASSIGNMENTS = %i[local_variable instance_variable class_variable global_variable constant constant_path call index]
                             .product(%i[or and]).map { |target, operator| :"#{target}_#{operator}_write_node" }.freeze
       PREDICATES = { positive?: "negative?", negative?: "positive?", present?: "blank?", blank?: "present?" }.freeze
@@ -146,8 +144,8 @@ module Ripr
         single_line?(node) && !node.block && node.call_operator_loc&.slice == "."
       end
 
-      def self.range_expression?(node, parent)
-        single_line?(node) && node.right && !PATTERNS.include?(parent&.type)
+      def self.range_expression?(node, _parent)
+        single_line?(node) && node.right
       end
 
       def self.range_variants(node)
