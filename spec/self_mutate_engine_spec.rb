@@ -253,7 +253,7 @@ RSpec.describe "Engine and runtime self-mutation" do
 
     location = { file: "lib/ripr/engine/scheduler.rb" }
     scheduler_specs = SelfMutateEngine::SUITES.fetch("scheduler.rb")
-    %w[diagnose_products execute_product].each do |method|
+    %w[diagnose_products execute_product stable_original_replays].each do |method|
       mutant = { location: location, subject: "Ripr::Engine::Scheduler##{method}" }
       expect(SelfMutateEngine.suite(mutant)).to eq([*scheduler_specs, "spec/literal_products_spec.rb"])
     end

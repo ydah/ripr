@@ -34,7 +34,8 @@ module SelfMutateEngine
   RUNNER_SHARD_METHODS = %w[record_shard_plan run_sharding empty_baseline write_shard_plan cache_metadata
                             use_shard_baseline validate_shard_baseline].freeze
   RESULT_CACHE_SHARD_METHODS = %w[Ripr::Engine::ResultCache.write_merged Ripr::Engine::ResultCache#matching_shard_inputs?].freeze
-  PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product].freeze
+  PRODUCT_DIAGNOSIS_SUBJECTS = %w[Ripr::Engine::Scheduler#diagnose_products Ripr::Engine::Scheduler#execute_product
+                                  Ripr::Engine::Scheduler#stable_original_replays].freeze
   PRODUCT_FALLBACK_SPEC = focused_spec("spec/literal_products_spec.rb",
                                        "preserves the existing exit trials before running a separate product fallback")
   RESULT_CACHE_EVIDENCE_SPECS = {
