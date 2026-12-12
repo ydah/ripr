@@ -114,7 +114,7 @@ RSpec.describe "ripr reach-map" do
       Process.singleton_class.prepend(Module.new do
         def clock_gettime(clock, *)
           value = super
-          clock == Process::CLOCK_MONOTONIC ? value * 1000 : value
+          clock == Process::CLOCK_MONOTONIC ? value * Integer(ENV.fetch("RIPR_TEST_CLOCK_SCALE", "1000"), 10) : value
         end
       end)
     RUBY
@@ -125,6 +125,12 @@ RSpec.describe "ripr reach-map" do
       expect(status.exitstatus).to eq(4)
       expect(error).to include("baseline failed: timeout")
       expect(File).not_to exist(artifact(directory))
+
+      environment = { "RIPR_TEST_CLOCK_SCALE" => "10" }
+      _, error, status = capture(directory, "--timeout-base", "50", ruby_args: ruby_args, environment: environment)
+      expect(status.exitstatus).to eq(0), error
+      expect(JSON.parse(File.read(artifact(directory))).fetch("tests").keys).to eq(%w[SampleTest#test_calculate SampleTest#test_positive])
+      File.unlink(artifact(directory))
 
       _, error, status = capture(directory, "--timeout-base", "5000000", ruby_args: ruby_args)
       expect(status.exitstatus).to eq(0), error

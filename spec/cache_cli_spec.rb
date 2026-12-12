@@ -48,6 +48,22 @@ RSpec.describe "incremental ripr commands" do
     JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
   end
 
+  it "runs mutations again when a requested reach map is missing" do
+    with_project do |directory|
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, File.read(source).sub("age >= 18", "age >= 17"))
+      options = %w[--since HEAD --jobs 1]
+
+      command(directory, *options)
+      command(directory, *options)
+      expect(snapshot(directory).fetch("metrics")).to include("reused" => 1)
+
+      _, error = command(directory, *options, "--reach-map", ".ripr/missing-reach-map.json")
+      expect(error).to include("reach-map fallback: artifact is missing or too large")
+      expect(snapshot(directory).fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
   it "reuses custom boot results only when the boot inputs are unchanged" do
     with_project do |directory|
       threshold = File.join(directory, "config", "threshold.txt")
@@ -215,15 +231,18 @@ RSpec.describe "incremental ripr commands" do
     with_project do |directory|
       worker_memory = File.expand_path("../lib/ripr/engine/worker_memory.rb", __dir__)
       stub = File.join(directory, "worker_limit.rb")
+      memory_limit = File.join(directory, ".ripr/worker-limit")
+      FileUtils.mkdir_p(File.dirname(memory_limit))
       File.write(stub, <<~RUBY)
         require "etc"
         require #{worker_memory.dump}
         Etc.define_singleton_method(:nprocessors) { 4 }
-        Ripr::Engine::WorkerMemory.define_singleton_method(:limit) { Integer(ENV.fetch("TEST_WORKER_LIMIT")) }
+        Ripr::Engine::WorkerMemory.define_singleton_method(:limit) { Integer(File.read(#{memory_limit.dump})) }
       RUBY
 
       %w[1 2].each do |limit|
-        _, error, status = Open3.capture3({ "TEST_WORKER_LIMIT" => limit }, RbConfig.ruby, "-r", stub, executable,
+        File.write(memory_limit, limit)
+        _, error, status = Open3.capture3(RbConfig.ruby, "-r", stub, executable,
                                           "--jobs", "auto", "--operators", "comparison", chdir: directory)
         expect(status.exitstatus).to eq(0), error
       end
@@ -440,6 +459,38 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "ignores call-graph reuse when an inherited environment change enables an assertion" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "spec"))
+      File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+        require_relative "../lib/sample"
+        RSpec.describe Sample do
+          it "checks the adult boundary when requested" do
+            boundary = Sample.adult?(18)
+            expect(boundary).to be(true) if ENV.fetch("RIPR_ASSERT_BOUNDARY") == "yes"
+            expect(Sample.adult?(20)).to be(true)
+          end
+        end
+      RUBY
+      source = File.join(directory, "lib/sample.rb")
+      disabled = { "RIPR_ASSERT_BOUNDARY" => "no" }
+      enabled = { "RIPR_ASSERT_BOUNDARY" => "yes" }
+      options = %w[--call-graph-reuse]
+
+      command(directory, *options, env: disabled)
+      File.write(source, File.read(source).sub("x + 1", "x + 2"))
+      reused, = command(directory, *options, env: disabled)
+      expect(reused.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 1)
+
+      File.write(source, File.read(source).sub("x + 2", "x + 3"))
+      updated, = command(directory, *options, env: enabled)
+      full, = command(directory, *options, "--full", env: enabled)
+      expect(full.fetch("summary")).to include("killed" => 1)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 1, "reused" => 0)
+    end
+  end
+
   it "observes only selected sites and refreshes evidence when the scope expands" do
     with_project do |directory|
       source = File.join(directory, "lib/sample.rb")
@@ -495,6 +546,26 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "rebuilds cached observations and verdicts after an inherited environment change" do
+    with_project do |directory|
+      test = File.join(directory, "test/sample_test.rb")
+      File.write(test, File.read(test).sub("adult?(20)", 'adult?(Integer(ENV.fetch("RIPR_TEST_AGE")))'))
+      warm_env = { "RIPR_TEST_AGE" => "20" }
+      changed_env = { "RIPR_TEST_AGE" => "18" }
+
+      cold, = command(directory, env: warm_env)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+      warm, = command(directory, env: warm_env)
+      expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+
+      updated, = command(directory, env: changed_env)
+      full, = command(directory, "--full", env: changed_env)
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+      expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
+    end
+  end
+
   it "runs only new tests in the baseline and invalidates a formerly unreached mutation" do
     with_project do |directory|
       File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
@@ -536,6 +607,108 @@ RSpec.describe "incremental ripr commands" do
       expect(data.fetch("baseline").fetch("tests").keys).to eq(["SampleTest#test_adult"])
       observed_left = data.fetch("baseline").fetch("probe").fetch("samples").values.flatten(1).map(&:first)
       expect(observed_left).not_to include(18)
+    end
+  end
+
+  { "adding" => [nil, 18, 20], "editing" => [20, 18, 20], "removing" => [20, nil, 18] }.each do |change, (before, after, default)|
+    it "refreshes other tests' baseline observations when #{change} shared test setup" do
+      with_project do |directory|
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          class SampleTest < Minitest::Test
+            def test_adult
+              age = defined?(SHARED_TEST_AGE) ? SHARED_TEST_AGE : #{default}
+              assert Sample.adult?(age)
+            end
+          end
+        RUBY
+        setup = File.join(directory, "test/setup_test.rb")
+        write_setup = lambda do |age|
+          File.write(setup, <<~RUBY)
+            require "minitest/autorun"
+            SHARED_TEST_AGE = #{age}
+            class SetupTest < Minitest::Test
+              def test_age = assert(SHARED_TEST_AGE.positive?)
+            end
+          RUBY
+        end
+        write_setup.call(before) if before
+        cold, = command(directory)
+        expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+        after ? write_setup.call(after) : File.unlink(setup)
+        updated, = command(directory)
+        full, = command(directory, "--full")
+        expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+        expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+        expect(updated.dig("run", "metrics")).to include("baseline_tests_run" => after ? 2 : 1, "reused" => 0)
+      end
+    end
+  end
+
+  it "refreshes retained tests when a registration hook changes their shared setup" do
+    with_project do |directory|
+      File.write(File.join(directory, "test/registration.rb"), <<~RUBY)
+        module SetupObserver
+          def inherited(test)
+            super
+            Object.const_set(:SHARED_TEST_AGE, 18) if test.name == "OptionalTest"
+          end
+        end
+        Minitest::Test.singleton_class.prepend(SetupObserver)
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        require_relative "registration"
+        class SampleTest < Minitest::Test
+          def test_adult
+            age = defined?(SHARED_TEST_AGE) ? SHARED_TEST_AGE : 20
+            assert Sample.adult?(age)
+          end
+        end
+      RUBY
+      cold, = command(directory)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+      File.write(File.join(directory, "test/z_optional_test.rb"), <<~RUBY)
+        class OptionalTest < Minitest::Test
+          def test_registration = assert(true)
+        end
+      RUBY
+      updated, = command(directory)
+      full, = command(directory, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
+    end
+  end
+
+  it "refreshes retained tests when they call a helper declared in another test file" do
+    with_project do |directory|
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_adult = assert(Sample.adult?(AgeTest.new(:test_age).age))
+        end
+      RUBY
+      helper = File.join(directory, "test/age_test.rb")
+      File.write(helper, <<~RUBY)
+        require "minitest/autorun"
+        class AgeTest < Minitest::Test
+          def age = 20
+          def test_age = assert(age.positive?)
+        end
+      RUBY
+      cold, = command(directory)
+      expect(cold.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
+
+      File.write(helper, File.read(helper).sub("def age = 20", "def age = 18"))
+      updated, = command(directory)
+      full, = command(directory, "--full")
+      expect(full.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
+      expect(updated.fetch("summary")).to eq(full.fetch("summary"))
     end
   end
 
