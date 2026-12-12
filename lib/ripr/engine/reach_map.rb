@@ -191,7 +191,8 @@ module Ripr
           next unless path.start_with?("/") && !path.start_with?(prefix)
 
           resolved = File.realpath(path)
-          next if path.start_with?(*installed) && resolved.start_with?(*installed) && !resolved.start_with?(prefix)
+          return nil if resolved.start_with?(prefix)
+          next if path.start_with?(*installed) && resolved.start_with?(*installed)
 
           return nil unless File.file?(resolved)
 
@@ -201,8 +202,11 @@ module Ripr
         nil
       end
 
-      def matching_required_inputs?(inputs)
-        inputs.is_a?(Hash) && fingerprints(inputs.keys, track_resolution: true) == inputs
+      def matching_required_inputs?(inputs, observed: {})
+        return false unless inputs.is_a?(Hash) && observed <= inputs
+
+        remaining = inputs.except(*observed.keys)
+        fingerprints(remaining.keys, track_resolution: true) == remaining
       end
 
       def test_metadata(test)
@@ -471,7 +475,12 @@ module Ripr
         return true if project_path?(path)
 
         first_caller = true
-        caller_locations(2, indirect_read ? nil : 12).each do |frame|
+        depth = -1
+        Thread.each_caller_location do |frame|
+          depth += 1
+          next if depth.zero? # Skip the observer frame, as with caller_locations(2).
+          break if depth > 12 && !indirect_read
+
           location = frame.absolute_path || frame.path
           next if location == __FILE__ || location == path || frame.path == path || location.start_with?("<internal:")
 

@@ -5,7 +5,6 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
-require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -508,6 +507,8 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   it "matches reflective lookups against the fully qualified omitted class name" do
+    require "ripr/engine/reach_selection"
+
     node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
     klass = Struct.new(:name).new("Acme::Billing::LastTest")
 
@@ -804,7 +805,7 @@ RSpec.describe "ripr reach-map selection" do
         base = capture(directory, environment:)
         raw = File.read(File.join(directory, ".ripr/reach-map.json"))
         expect(raw).not_to include(external)
-        expect(JSON.parse(raw)).to include("opaque_load" => true)
+        expect(JSON.parse(raw)).to include("opaque_load" => true, "external_features" => nil)
 
         write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
         write(directory, helper, "EXPECTATION = -> { Sample.calculate(3) }\n")
@@ -949,12 +950,16 @@ RSpec.describe "ripr reach-map selection" do
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(directory, base))).to eq(1)
+      full = report(directory, base)
+      expect(baseline_count(full)).to eq(2)
+      expect(baseline_count(report(directory, base))).to eq(0)
 
       File.unlink(File.join(directory, ".ripr/reach-map.json"))
       fallback = select_report(directory, base) do |diagnostic|
         expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
       end
       expect(baseline_count(fallback)).to eq(2)
+      expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
     end
   end
 
@@ -1098,6 +1103,28 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  it "runs the full baseline when the selected baseline changes an already loaded Ruby dependency" do
+    calculate = <<~RUBY.chomp
+      def self.calculate
+        File.write("support/helper.rb", "# changed") if 3 < 2
+        3 + 2
+      end
+    RUBY
+    original = source.sub("def self.calculate = 3 + 2", calculate)
+    files = { ".gitignore" => "/.ripr/\n/support/\n", "lib/sample.rb" => original,
+              "support/helper.rb" => "# original",
+              "test/sample_test.rb" => "require_relative '../support/helper'\n#{minitest}" }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", original.sub("3 < 2", "1 < 2"))
+
+      result = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("required input files changed during the selected baseline")
+      end
+      expect(baseline_count(result)).to eq(2)
+    end
+  end
+
   it "keeps a reduced baseline when selected tests load a recorded Ruby dependency" do
     original = source.sub("def self.calculate = 3 + 2",
                           'def self.calculate; require_relative "../support/optional"; 3 + OPTIONAL_ADDEND; end')
@@ -1212,7 +1239,15 @@ RSpec.describe "ripr reach-map selection" do
     observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
     tests = minitest.sub("assert(Sample.positive?)", observer)
     Dir.mktmpdir("ripr-external-reader") do |library|
-      write(library, "adapter.rb", "module Adapter; def self.read(path) = File.binread(path); end")
+      write(library, "adapter.rb", <<~RUBY)
+        module Adapter
+          def self.read(path, hops = 24)
+            return File.binread(path) if hops.zero?
+
+            read(path, hops - 1)
+          end
+        end
+      RUBY
       write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
       options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
       environment = { "RUBYOPT" => options.join(" ") }
