@@ -241,8 +241,17 @@ module Ripr
 
       def contextual_variants(operator, node, ast_path, context)
         return unless @operators.include?(operator)
+        return if operator == "condition_negation" && equality_condition?(node)
 
         emit_variants(operator, Operators.fetch(operator).variants_for(node), ast_path, context)
+      end
+
+      def equality_condition?(node)
+        return false unless @operators.include?("comparison") && Operators.fetch("condition_negation").matcher.call(node, nil)
+
+        predicate = node.predicate
+        predicate.is_a?(Prism::CallNode) && %i[== !=].include?(predicate.name) &&
+          !Operators.fetch("comparison").variants_for(predicate).empty?
       end
 
       def emit_variants(operator, variants, ast_path, context)
