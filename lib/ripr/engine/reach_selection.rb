@@ -63,10 +63,10 @@ module Ripr
       end
 
       def required_inputs_match?
-        !@capture.untracked_external_feature? && @capture.required_inputs <= @required_inputs &&
-          @capture.matching_required_inputs?(@required_inputs) &&
+        @external_features.is_a?(Hash) &&
+          @capture.matching_required_inputs?(@required_inputs, observed: @capture.required_inputs) &&
           @capture.matching_gem_templates?(@gem_templates) &&
-          @external_features.is_a?(Hash) && @capture.external_required_inputs == @external_features
+          @capture.external_required_inputs == @external_features
       end
 
       def load_files(paths, framework, allowed:)

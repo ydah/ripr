@@ -805,7 +805,7 @@ RSpec.describe "ripr reach-map selection" do
         base = capture(directory, environment:)
         raw = File.read(File.join(directory, ".ripr/reach-map.json"))
         expect(raw).not_to include(external)
-        expect(JSON.parse(raw)).to include("opaque_load" => true)
+        expect(JSON.parse(raw)).to include("opaque_load" => true, "external_features" => nil)
 
         write(directory, "lib/sample.rb", application.sub(">= 2", ">= 3"))
         write(directory, helper, "EXPECTATION = -> { Sample.calculate(3) }\n")
@@ -1100,6 +1100,28 @@ RSpec.describe "ripr reach-map selection" do
         expect(status.exitstatus).to eq(4), error
         expect(error).to include("external helper changed the test")
       end
+    end
+  end
+
+  it "runs the full baseline when the selected baseline changes an already loaded Ruby dependency" do
+    calculate = <<~RUBY.chomp
+      def self.calculate
+        File.write("support/helper.rb", "# changed") if 3 < 2
+        3 + 2
+      end
+    RUBY
+    original = source.sub("def self.calculate = 3 + 2", calculate)
+    files = { ".gitignore" => "/.ripr/\n/support/\n", "lib/sample.rb" => original,
+              "support/helper.rb" => "# original",
+              "test/sample_test.rb" => "require_relative '../support/helper'\n#{minitest}" }
+    with_project(files) do |directory|
+      base = capture(directory)
+      write(directory, "lib/sample.rb", original.sub("3 < 2", "1 < 2"))
+
+      result = select_report(directory, base) do |diagnostic|
+        expect(diagnostic).to include("required input files changed during the selected baseline")
+      end
+      expect(baseline_count(result)).to eq(2)
     end
   end
 
