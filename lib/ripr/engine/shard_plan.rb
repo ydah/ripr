@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest"
+require_relative "../reporters"
 require_relative "../snapshot"
 require_relative "reach_map"
 require_relative "result_cache"
@@ -112,11 +113,23 @@ module Ripr
         buckets
       end
 
+      def self.output_conflict?(outputs, identity, inputs: [])
+        project_inputs = identity.values_at("sources", "test_inputs", "loaded_features", "test_load_inputs").grep(Hash).flat_map(&:keys)
+        project_inputs.concat(identity.dig("inputs", "boot_inputs")&.keys || [])
+        protected_paths = (inputs + project_inputs).map { |path| File.expand_path(path) }.uniq
+        outputs.any? do |output|
+          path = File.expand_path(output)
+          protected_paths.include?(path) || (File.exist?(path) && protected_paths.any? { |input| File.identical?(input, path) })
+        end
+      end
+
       def initialize(config, sources, probe_table, index:, total:)
         @index = index
         @total = total
         @path = File.expand_path(config[:shard_plan] || PATH)
         validate_output_path!(config[:report_dir])
+        @report_paths = Reporters.output_paths(config)
+        @report_paths << File.join(config[:report_dir], "profile.json") if config[:profile]
         @git = Git.new
         @since = config[:since]
         if probe_table.values.flatten.tally.any? { |_, count| count > 1 }
@@ -208,8 +221,10 @@ module Ripr
         unless ResultCache.current_load_inputs?(worker_load_inputs)
           raise ArgumentError, "shard worker Ruby inputs have changed or cannot be verified"
         end
-        if worker_load_inputs.keys.any? { |input| input == path || File.identical?(input, path) }
-          raise ArgumentError, "shard report cannot replace a worker input"
+
+        identity = @document.data.fetch("identity")
+        if self.class.output_conflict?([path, *@report_paths], identity, inputs: worker_load_inputs.keys)
+          raise ArgumentError, "shard report cannot replace a project input"
         end
 
         validate_stable_inputs!
