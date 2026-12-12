@@ -441,6 +441,14 @@ RSpec.describe "Core source analysis" do
     end
   end
 
+  it "does not replace the discarded return value of initialize" do
+    skipped = []
+    source = "class Account\n  def initialize(balance) = @balance = balance\n  def balance = @balance\nend\n"
+    result = analyze(source, operators: ["return_nil"], skipped: skipped)
+    expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:subject) }).to eq(["Account#balance"])
+    expect(skipped).to eq([["lib/example.rb", 2, 29, "initialize return value is discarded"]])
+  end
+
   it "keeps ids stable across prefix lines while source hashes detect method edits" do
     source = "def value(x); x >= 18; end\n"
     before = analyze(source).fetch(:mutants)

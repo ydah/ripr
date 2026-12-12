@@ -105,7 +105,10 @@ module Ripr
                     method_start: node.location.start_line, method_end: node.location.end_line }
         walk(body, "body", context, 0)
         last = body.body.last if body.is_a?(Prism::StatementsNode)
-        contextual_variants("return_nil", last, "body.return", context) if last
+        return unless last
+        return contextual_variants("return_nil", last, "body.return", context) if singleton || name != :initialize
+
+        skip(last.location, "initialize return value is discarded") if @operators.include?("return_nil")
       end
 
       def define_method_block?(node)
