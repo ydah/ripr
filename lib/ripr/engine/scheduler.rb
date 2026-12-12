@@ -76,7 +76,7 @@ module Ripr
                                         "covering_tests" => reach.filter_map { |id| tests[id]&.merge("id" => id) })
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
-          cached = @cache.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
+          cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
           if cached
             @metrics["reused"] += 1
             cached
@@ -91,7 +91,7 @@ module Ripr
                   end
             ids = reach if ids.empty?
             ids = @baseline.fetch("tests").keys if ids.empty?
-            killer = @cache.previous_killer(data, ids, tests)
+            killer = @cache&.previous_killer(data, ids, tests)
             ids = ids.sort_by { |id| test_order[id] }
             if killer
               ids.unshift(ids.delete(killer)) unless killer == ids.first
@@ -214,7 +214,7 @@ module Ripr
                   MethodExits.observe(targets) { adapter.run(tests, fail_fast: true) }
                 end
                 result.merge("exits" => exits, "implicit_returns" => returns)
-              elsif @cache.graph && !original
+              elsif @cache&.graph && !original
                 result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true, record_outcomes:) }
                 result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
               else

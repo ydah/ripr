@@ -330,29 +330,31 @@ module Ripr
           boot_digest = @boot_context&.fingerprint(sqlite_snapshots: @rails&.cache_snapshot_paths)
           @profile&.phase("boot", started)
           baseline_started = @profile&.now
-          method_hashes = @mutants.to_h { |mutant| [mutant.full_id, mutant.method_hash] }
-          test_ids = adapter.tests.map { |test| test.fetch("id") }
-          @cache = ResultCache.new(
-            @config,
-            sources: @sources,
-            test_files: @test_files,
-            framework: @framework,
-            method_hashes:,
-            test_ids:,
-            probe_sites: probe_table.keys,
-            graph: @call_graph,
-            load_dependencies: @load_dependencies,
-            shared_baseline: !@sharding.nil?,
-            environment_hash:,
-            boot_digest: boot_digest,
-            setup_inputs: inputs
-          )
+          build_cache = lambda do
+            ResultCache.new(
+              @config,
+              sources: @sources,
+              test_files: @test_files,
+              framework: @framework,
+              method_hashes: @mutants.to_h { |mutant| [mutant.full_id, mutant.method_hash] },
+              test_ids: adapter.tests.map { |test| test.fetch("id") },
+              probe_sites: probe_table.keys,
+              graph: @call_graph,
+              load_dependencies: @load_dependencies,
+              shared_baseline: !@sharding.nil?,
+              environment_hash:,
+              boot_digest:,
+              setup_inputs: inputs
+            )
+          end
+          deferred_cache = build_cache if @reach_selection && @rails && !boot_digest
+          @cache = deferred_cache ? nil : build_cache.call
           Process.warmup
           if @sharding
             @shard_boot = @sharding.boot_identity(@framework, @test_files, discovered_tests(adapter), @rails, load_reached)
             @sharding.validate_boot!(@shard_boot) if @sharding.document
           end
-          prepare_baseline(adapter, probe_table, load_reached)
+          prepare_baseline(adapter, probe_table, load_reached, deferred_cache:)
           @profile&.phase("baseline", baseline_started)
           execute_selection(selection, adapter, worker_config, boot_ms, &)
         end
@@ -617,7 +619,14 @@ module Ripr
         end
       end
 
-      def prepare_baseline(adapter, probe_table, load_reached)
+      def prepare_baseline(adapter, probe_table, load_reached, deferred_cache: nil)
+        if deferred_cache
+          selected = reach_baseline(adapter, probe_table, load_reached)
+          return use_reach_baseline(selected, load_reached) if selected
+
+          @cache = deferred_cache.call
+        end
+
         tests = discovered_tests(adapter)
         context = { env_hash: @cache.baseline_env_hash, source_hash: @cache.source_hash, test_hashes: @cache.test_hashes, tests: tests }
         cache = BaselineCache.new(@cache.previous["baseline"], **context, full: @config[:full] || @config[:reach_map])
@@ -630,7 +639,7 @@ module Ripr
           fresh = stability.call { |ids| probe_baseline(adapter, probe_table, ids, allow_failure: true, record_outcomes: true) }
           @metrics["baseline_tests_run"] = stability.attempted_tests
         else
-          fresh = reach_baseline(adapter, probe_table, load_reached)
+          fresh = reach_baseline(adapter, probe_table, load_reached) unless deferred_cache
           fresh ||= probe_baseline(adapter, probe_table, cache.test_ids) unless cache.test_ids == []
           @metrics["baseline_tests_run"] = fresh ? fresh.fetch("tests").length : 0
           if fresh && cache.reused_count.positive? && @cache.test_load_inputs_changed?(fresh.fetch("test_load_inputs"))
@@ -641,7 +650,7 @@ module Ripr
           end
         end
         @cache.discard_stale_worker_results if fresh
-        fresh&.fetch("tests")&.each_value { |test| test["file"] = relative(test.fetch("file")) }
+        normalize_baseline_paths(fresh) if fresh
         @baseline = cache.combine(fresh, load_reached: load_reached)
         @metrics["baseline_reused"] = cache.reused_count.positive?
         @profile&.baseline_tests_reused = cache.reused_count
@@ -659,6 +668,19 @@ module Ripr
 
       def discovered_tests(adapter)
         adapter.tests.map { |test| test.merge("file" => relative(test.fetch("file"))) }
+      end
+
+      def use_reach_baseline(baseline, load_reached)
+        normalize_baseline_paths(baseline)
+        baseline.fetch("probe")["load_reached"] |= load_reached
+        @baseline = baseline
+        @metrics["baseline_tests_run"] = baseline.fetch("tests").length
+        @metrics["baseline_reused"] = false
+        @profile&.baseline_tests_reused = 0
+      end
+
+      def normalize_baseline_paths(baseline)
+        baseline.fetch("tests").each_value { |test| test["file"] = relative(test.fetch("file")) }
       end
 
       def use_shard_baseline(cache, tests, probe_table)
