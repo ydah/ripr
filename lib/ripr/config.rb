@@ -33,7 +33,8 @@ module Ripr
       values[:rails] = true if rails_boot && !file_values.key?(:rails) && !overrides.key?(:rails)
       values[:include] += ["app/**/*.rb"] if values[:rails] && !file_values.key?(:include) && !overrides.key?(:include)
       %i[timeout thresholds].each do |key|
-        next unless file_values.fetch(key, {}).is_a?(Hash) && overrides.fetch(key, {}).is_a?(Hash)
+        raise ArgumentError, "#{key} must be a mapping" unless file_values.fetch(key, {}).is_a?(Hash)
+        next unless overrides.fetch(key, {}).is_a?(Hash)
 
         values[key] = DEFAULTS.fetch(key).merge(file_values.fetch(key, {})).merge(overrides.fetch(key, {}))
       end

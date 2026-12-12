@@ -14,6 +14,17 @@ RSpec.describe Ripr::Config do
     end
   end
 
+  it "rejects a scalar nested file setting even when the CLI sets that mapping" do
+    Dir.mktmpdir("ripr-config") do |dir|
+      path = File.join(dir, ".ripr.yml")
+      { "timeout: fast\n" => "timeout", "thresholds: 5\n" => "thresholds" }.each do |yaml, key|
+        File.write(path, yaml)
+        overrides = { thresholds: { "break" => 50.0 }, timeout: { "factor" => 3.0 } }
+        expect { described_class.load(overrides, path: path) }.to raise_error(ArgumentError, "#{key} must be a mapping")
+      end
+    end
+  end
+
   it "rejects invalid nested settings and non-finite deadlines" do
     expect { described_class.load({ timeout: { "factor" => Float::INFINITY } }) }.to raise_error(ArgumentError)
     expect { described_class.load({ timeout: { "other" => 2 } }) }.to raise_error(ArgumentError)
