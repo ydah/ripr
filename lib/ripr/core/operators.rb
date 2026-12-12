@@ -98,8 +98,15 @@ module Ripr
       end
 
       def self.execution_expression?(node, _parent)
-        !%i[return_node break_node next_node redo_node retry_node def_node class_node module_node].include?(node.type) &&
+        !%i[return_node break_node next_node redo_node retry_node def_node class_node module_node nil_node].include?(node.type) &&
           !(node.is_a?(Prism::CallNode) && %i[raise fail].include?(node.name))
+      end
+
+      def self.value_expression?(node, parent)
+        return false unless execution_expression?(node, parent)
+        return true unless node.is_a?(Prism::WhileNode) || node.is_a?(Prism::UntilNode)
+
+        !node.breadth_first_search { |child| child.is_a?(Prism::BreakNode) && child.arguments }.nil?
       end
 
       def self.nil_variants(node)
@@ -226,7 +233,7 @@ module Ripr
         "boolean_connector" => definition(
           method(:connector_variants), nodes: %i[and_node or_node], matcher: method(:connector?), template: :connector
         ),
-        "return_nil" => definition(method(:nil_variants), matcher: method(:execution_expression?), mode: "value", template: :return),
+        "return_nil" => definition(method(:nil_variants), matcher: method(:value_expression?), mode: "value", template: :return),
         "statement_removal" => definition(method(:nil_variants), matcher: method(:execution_expression?), template: :removal)
       }.freeze
       EXTENDED = {
@@ -287,7 +294,7 @@ module Ripr
 
       private_class_method :definition, :binary_definition, :native_infection, :by_node_type,
                            :binary_call?, :integer_variants, :boolean_variants, :connector_variants,
-                           :connector?, :conditional?,
+                           :connector?, :conditional?, :value_expression?,
                            :condition_variants, :execution_expression?, :nil_variants, :single_line?, :string_literal?, :string_variants,
                            :regexp_literal?, :regexp_variants, :collection_literal?, :collection_variants, :collection_call?,
                            :range_expression?, :range_variants, :plain_call?, :collection_query?, :predicate_call?, :predicate_variants,
