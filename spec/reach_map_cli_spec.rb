@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 5
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 8
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -114,7 +114,7 @@ RSpec.describe "ripr reach-map" do
       Process.singleton_class.prepend(Module.new do
         def clock_gettime(clock, *)
           value = super
-          clock == Process::CLOCK_MONOTONIC ? value * 1000 : value
+          clock == Process::CLOCK_MONOTONIC ? value * Integer(ENV.fetch("RIPR_TEST_CLOCK_SCALE", "1000"), 10) : value
         end
       end)
     RUBY
@@ -125,6 +125,12 @@ RSpec.describe "ripr reach-map" do
       expect(status.exitstatus).to eq(4)
       expect(error).to include("baseline failed: timeout")
       expect(File).not_to exist(artifact(directory))
+
+      environment = { "RIPR_TEST_CLOCK_SCALE" => "10" }
+      _, error, status = capture(directory, "--timeout-base", "50", ruby_args: ruby_args, environment: environment)
+      expect(status.exitstatus).to eq(0), error
+      expect(JSON.parse(File.read(artifact(directory))).fetch("tests").keys).to eq(%w[SampleTest#test_calculate SampleTest#test_positive])
+      File.unlink(artifact(directory))
 
       _, error, status = capture(directory, "--timeout-base", "5000000", ruby_args: ruby_args)
       expect(status.exitstatus).to eq(0), error
@@ -251,7 +257,7 @@ RSpec.describe "ripr reach-map" do
       RUBY
       link = File.join(directory, "linked-reader.rb")
       File.symlink(helper, link)
-      tests = "require #{link.dump}\nFLAG = ExternalReader.read('flag.txt', 9)\n#{test_code}"
+      tests = "require #{link.dump}\nFLAG = ExternalReader.read('flag.txt', 20)\n#{test_code}"
       files = { ".gitignore" => "/.ripr/\n/flag.txt\n", "flag.txt" => "first", "lib/sample.rb" => source,
                 "test/sample_test.rb" => tests }
       with_project(files) do |project|
@@ -279,7 +285,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 4
+      map.fetch("runtime")["reach_observer"] = 7
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 

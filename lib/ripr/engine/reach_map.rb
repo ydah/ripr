@@ -23,11 +23,13 @@ module Ripr
                         file? directory? symlink? readable? writable? executable? empty? readlink glob [] entries children each_child
                         write binwrite syswrite pwrite copy_stream].freeze
       FILE_CALLS = FILE_METHODS.to_h { |name| [name, true] }.freeze
+      CONTENT_READS = %i[read binread readlines].freeze
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
       end.freeze
       FILE_PATH = File.instance_method(:path)
       INSTANCE_OF = Object.instance_method(:instance_of?)
+      INSTANCE_VARIABLE_GET = Object.instance_method(:instance_variable_get)
       DIRECTORY_QUERIES = %i[[] glob].freeze
       NON_SCALAR_FILE_METHODS = %i[open new write binwrite syswrite pwrite copy_stream foreach
                                    each each_line each_byte each_char each_child].freeze
@@ -69,13 +71,14 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 5, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
+                     "ripr" => Ripr::VERSION, "reach_observer" => 8, "environment_hash" => digest(Marshal.dump(ENV.to_a.sort)),
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
         @reach = Hash.new { |hash, id| hash[id] = {} }
         @unattributed = {}
         @opaque_tests = {}
+        @template_inputs = {}
         @opaque_load = false
         @load_reads = Digest::SHA256.new
         @load_read_count = 0
@@ -85,15 +88,25 @@ module Ripr
 
       def capture(loading: true, methods: true, &)
         directory_returns = start_directory_return_traces(loading)
+        template_trace = start_template_trace unless loading
         events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
         events.unshift(:call) if methods
         trace = TracePoint.new(*events) do |event|
           observe_effect(event, loading)
           record(event) if methods && event.event == :call
         end
-        methods ? trace.enable(&) : capture_tracepoint_calls(trace, loading, &)
+        if methods
+          trace.enable(target_thread: (Thread.current if loading), &)
+        else
+          capture_tracepoint_calls(trace, loading, &)
+        end
       ensure
         directory_returns&.reverse_each(&:disable)
+        if template_trace
+          template_trace.disable
+          @opaque_load = true unless @template_readers.empty?
+          @template_readers = nil
+        end
       end
 
       def observations
@@ -124,7 +137,7 @@ module Ripr
       def required_inputs
         prefix = "#{@root}/"
         paths = $LOADED_FEATURES.filter_map { |path| path.delete_prefix(prefix) if path.start_with?(prefix) }
-        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true)
+        fingerprints(paths - @sources.keys - @test_inputs.keys - @boot_inputs.keys, track_resolution: true).merge(@template_inputs)
       end
 
       def untracked_external_feature?
@@ -265,7 +278,7 @@ module Ripr
           traces << trace
           trace.enable(target:)
         end
-        primary_trace.enable do
+        primary_trace.enable(target_thread: (Thread.current if loading)) do
           observing = true
           yield
         ensure
@@ -275,12 +288,59 @@ module Ripr
         traces&.reverse_each(&:disable)
       end
 
+      def start_template_trace
+        return unless @settings["rails"] && defined?(::ActionView::Template::Sources::File)
+
+        reader = ::ActionView::Template::Sources::File.instance_method(:to_s)
+        gem = Gem.loaded_specs["actionview"] if defined?(Gem)
+        path = File.join(gem.full_gem_path, "lib/action_view/template/sources/file.rb") if gem
+        return unless path && reader.source_location&.first == path
+
+        @template_reader_path = path
+        @template_readers = Hash.new(0)
+        trace = TracePoint.new(:call, :return) do |event|
+          thread = Thread.current
+          if event.event == :call
+            @template_readers[thread] += 1
+          else
+            @template_readers[thread] -= 1
+            @template_readers.delete(thread) if @template_readers[thread].zero?
+            record_template(event.self, event.return_value)
+          end
+        end
+        trace.enable(target: reader)
+        trace
+      rescue ArgumentError
+        @template_readers = nil
+        nil
+      end
+
+      def record_template(reader, contents)
+        path = INSTANCE_VARIABLE_GET.bind_call(reader, :@filename)
+        return record_opaque unless INSTANCE_OF.bind_call(path, String) && INSTANCE_OF.bind_call(contents, String)
+
+        absolute = File.expand_path(path)
+        resolved = File.realpath(absolute)
+        return record_opaque unless absolute == resolved
+
+        relative = relative_input(absolute, resolved:)
+        fingerprint = Snapshot.feature_fingerprint(relative, root: @root, resolved:, content_digest: digest(contents))
+        record_opaque unless (@template_inputs[relative] ||= fingerprint) == fingerprint
+      rescue IOError, SystemCallError, ArgumentError
+        record_opaque
+      end
+
       def observe_effect(event, loading)
         name = event.method_id
         return unless EFFECT_NAMES[name]
+        # The targeted Rails trace verifies the actual contents returned by this read.
+        if name == :binread && event.path == @template_reader_path && event.self.equal?(File) && @template_readers&.key?(Thread.current)
+          return
+        end
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
-          return if event.path == LOADER_PATH || !project_invocation?(event.path)
+          indirect_read = CONTENT_READS.include?(name)
+          return if event.path == LOADER_PATH || !project_invocation?(event.path, indirect_read:)
 
           if %i[call return].include?(event.event) && builtin_directory_query?(event)
             if event.event == :return
@@ -289,7 +349,7 @@ module Ripr
           elsif event.event != :return
             observe_file(event, loading)
           end
-        elsif %i[call c_call].include?(event.event) && opaque_call?(event)
+        elsif %i[call c_call].include?(event.event) && opaque_call?(event, loading:)
           record_opaque
         end
       end
@@ -350,10 +410,11 @@ module Ripr
         false
       end
 
-      def opaque_call?(event)
+      def opaque_call?(event, loading:)
         name = event.method_id
         owner = event.defined_class
         return true if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
+        return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && !loading
         return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
         return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
 
@@ -366,14 +427,29 @@ module Ripr
         FILE_OWNERS[owner] || (defined?(::Pathname) && owner == ::Pathname)
       end
 
-      def project_invocation?(path)
+      def project_invocation?(path, indirect_read: false)
         return true if project_path?(path)
 
-        caller = caller_locations(2, 12).find do |frame|
+        first_caller = true
+        depth = -1
+        Thread.each_caller_location do |frame|
+          depth += 1
+          next if depth.zero? # Skip the observer frame, as with caller_locations(2).
+          break if depth > 12 && !indirect_read
+
           location = frame.absolute_path || frame.path
-          location != __FILE__ && location != path && frame.path != path && !location.start_with?("<internal:")
+          next if location == __FILE__ || location == path || frame.path == path || location.start_with?("<internal:")
+
+          # Deeper eval labels can belong to the CLI launcher.
+          candidate = first_caller ? location : frame.absolute_path
+          return true if project_path?(candidate)
+
+          # Loading Ruby libraries has its own dependency checks.
+          return false if !indirect_read || %w[require require_relative].include?(frame.base_label)
+
+          first_caller = false
         end
-        caller && project_path?(caller.absolute_path || caller.path)
+        false
       end
 
       def project_path?(path)

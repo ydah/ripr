@@ -77,7 +77,7 @@ RSpec.describe "method-exit mutation diagnosis" do
     end
   end
 
-  it "retains a stable changed exit when another covering test returns an opaque or unstable value" do
+  it "retains a stable changed exit alongside opaque and unstable returns" do
     Dir.mktmpdir("ripr-partial-propagation") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
       File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
@@ -105,11 +105,18 @@ RSpec.describe "method-exit mutation diagnosis" do
         require_relative "../lib/sample"
 
         class SampleTest < Minitest::Test
-          def test_mixed_stable = refute_nil(Sample.mixed(18, :stable))
+          def test_mixed_stable
+            assert_instance_of(Object, Sample.mixed(18, :opaque))
+            refute_nil Sample.mixed(18, :stable)
+          end
+
           def test_mixed_opaque = assert_instance_of(Object, Sample.mixed(18, :opaque))
           def test_mixed_unstable = assert_operator(Sample.mixed(18, :unstable), :>, 0)
-          def test_hidden_stable = assert(Sample.hidden(18, :stable))
-          def test_hidden_opaque = assert_instance_of(Object, Sample.hidden(18, :opaque))
+
+          def test_hidden_stable
+            assert_instance_of(Object, Sample.hidden(18, :opaque))
+            assert Sample.hidden(18, :stable)
+          end
         end
       RUBY
 
@@ -124,7 +131,7 @@ RSpec.describe "method-exit mutation diagnosis" do
         "Sample.mixed" => "not_revealed", "Sample.hidden" => "not_detected"
       )
       expect(gaps.fetch("Sample.mixed").fetch("propagation")).to eq(
-        "test_id" => "SampleTest#test_mixed_stable", "call" => 1,
+        "test_id" => "SampleTest#test_mixed_stable", "call" => 2,
         "original" => ["return", ["TrueClass", true]], "mutant" => ["return", ["FalseClass", false]]
       )
       expect(report.fetch("summary")).to include("killed" => 0, "not_revealed" => 1, "not_detected" => 1)
@@ -215,6 +222,38 @@ RSpec.describe "method-exit mutation diagnosis" do
       expect(repaired.dig("run", "metrics", "reused")).to eq(3)
       gap = repaired.fetch("gaps").find { |item| item.fetch("full_id") == visible.fetch("full_id") }
       expect(gap).to include("stage" => "not_revealed", "propagation" => proof)
+    end
+  end
+
+  it "leaves method exits undiagnosed when the mutated site also ran during load" do
+    Dir.mktmpdir("ripr-load-propagation") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.eligible?(value) = value >= 18
+          ELIGIBLE_AT_BOOT = eligible?(18)
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_eligible
+            assert Sample::ELIGIBLE_AT_BOOT
+            refute_nil Sample.eligible?(18)
+          end
+        end
+      RUBY
+
+      executable = File.expand_path("../exe/ripr", __dir__)
+      arguments = %w[--full --jobs 1 --operators comparison --reporter agent-v2]
+      output, error, status = Open3.capture3(RbConfig.ruby, executable, *arguments, chdir: directory)
+
+      expect(status).to be_success, error
+      gaps = JSON.parse(output).fetch("gaps")
+      expect(gaps).to contain_exactly(include("subject" => "Sample.eligible?", "stage" => "not_detected", "load_reached" => true))
+      expect(gaps.first).not_to have_key("propagation")
     end
   end
 

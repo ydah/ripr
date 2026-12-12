@@ -30,7 +30,10 @@ module Ripr
     def repository_changes(base)
       changed = path_entries("diff", "--no-relative", "--name-only", "-z", "--no-renames", base, "--")
       untracked = path_entries("ls-files", "--full-name", "--others", "--exclude-standard", "-z", "--", ":/")
-      changed | untracked.reject { |path| path.start_with?("#{project_prefix}.ripr/") }
+      return changed.uniq if untracked.empty?
+
+      cache_prefix = "#{project_prefix}.ripr/"
+      changed | untracked.reject { |path| path.start_with?(cache_prefix) }
     end
 
     def content(base, path)

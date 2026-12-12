@@ -18,6 +18,8 @@ RSpec.describe Ripr::Config do
     expect { described_class.load({ timeout: { "factor" => Float::INFINITY } }) }.to raise_error(ArgumentError)
     expect { described_class.load({ timeout: { "other" => 2 } }) }.to raise_error(ArgumentError)
     expect { described_class.load({ thresholds: { "high" => 3.5 } }) }.to raise_error(ArgumentError)
+    expect { described_class.load({ thresholds: { "high" => 50, "low" => 70 } }) }.to raise_error(ArgumentError, /low threshold/)
+    expect(described_class.load({ thresholds: { "high" => 70, "low" => 70 } })[:thresholds]).to include("high" => 70, "low" => 70)
     expect { described_class.load({ seed: "bad" }) }.to raise_error(ArgumentError)
   end
 

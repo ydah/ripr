@@ -53,7 +53,7 @@ module Ripr
         end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
         context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
-                   settings, dependencies, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil)]
+                   settings, dependencies, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil), environment_hash]
         context << boot_digest if booted && !shared_baseline
         execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs],
                      config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
@@ -243,11 +243,10 @@ module Ripr
       private
 
       def matching_shard_inputs?(inputs)
-        return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash && inputs["files"].is_a?(Hash)
+        return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash
 
         require_relative "shard_plan"
-        files = inputs.fetch("files")
-        ShardPlan.feature_inputs(files.keys) == files
+        ShardPlan.matching_file_inputs?(files: inputs["files"], features: inputs["features"])
       rescue SystemCallError, IOError
         false
       end

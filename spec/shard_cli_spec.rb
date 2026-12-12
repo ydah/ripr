@@ -67,20 +67,27 @@ RSpec.describe "ripr shared shard plan" do
 
   it "plans one baseline and runs disjoint slices without replacing the ordinary snapshot" do
     with_project do |directory|
-      command(directory, "--full")
+      File.open(File.join(directory, "lib/subject.rb"), "a") { |file| file.puts("EXCLUDED = 4 > 3") }
+      commit(directory)
+      output, = command(directory, "--full", "--reporter", "agent")
+      excluded = JSON.parse(output).fetch("summary").fetch("static")
+      expect(excluded).to be_positive
       snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
       expected = JSON.parse(snapshot).fetch("mutants").transform_values { |result| result.fetch("status") }
 
       command(directory, "shard-plan", "2", "--profile")
       plan = json(directory, ".ripr/shard-plan.json")
       expect(plan.dig("report", "run", "metrics", "baseline_tests_run")).to eq(2)
+      expect(plan.dig("report", "static")).to eq(excluded)
       expect(plan.fetch("shards").flatten).to match_array(expected.keys)
       expect(plan.fetch("shards").map(&:size)).to all(be_positive)
       fragments = (1..2).flat_map do |index|
         report_dir = ".ripr/shard-#{index}"
         output, = command(directory, "--shard", "#{index}/2", "--report-dir", report_dir, "--reporter", "agent",
                           "--fail-on-survived", "--threshold", "100", "--profile")
-        expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(0)
+        report = JSON.parse(output)
+        expect(report.dig("run", "metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 0)
+        expect(report.fetch("summary").fetch("static")).to eq(0)
         expect(json(directory, "#{report_dir}/profile.json").fetch("baseline")).to eq(
           "tests_run" => 0, "tests_reused" => 2, "cache_hit_fraction" => 1.0
         )
@@ -91,6 +98,74 @@ RSpec.describe "ripr shared shard plan" do
       end
       expect(fragments.to_h { |result| result.values_at("full_id", "status") }).to eq(expected)
       expect(File.binread(File.join(directory, ".ripr/snapshot.json"))).to eq(snapshot)
+
+      merged, = command(directory, "merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json", "--reporter", "agent")
+      expect(JSON.parse(merged).fetch("summary").fetch("static")).to eq(excluded)
+    end
+  end
+
+  it "preserves an existing shard result when the plan has different cache inputs" do
+    with_project do |directory|
+      command(directory, "--full")
+      command(directory, "shard-plan", "2")
+      command(directory, "--shard", "1/2")
+      paths = %w[.ripr/snapshot.json .ripr/report/shard.json].map { |path| File.join(directory, path) }
+      before = paths.map { |path| File.binread(path) }
+      plan_path = File.join(directory, ".ripr/shard-plan.json")
+      plan = JSON.parse(File.read(plan_path))
+      plan.fetch("cache")["env_hash"] = "0" * 64
+      File.write(plan_path, JSON.generate(plan))
+
+      output, error = command(directory, "--shard", "1/2", "--reporter", "agent", exit_code: 1)
+      expect(error).to include("shard plan does not match the cache inputs")
+      expect(output).to be_empty
+      expect(paths.map { |path| File.binread(path) }).to eq(before)
+    end
+  end
+
+  {
+    worker: "shard worker Ruby inputs have changed or cannot be verified",
+    baseline: "project inputs changed while preparing the shard plan"
+  }.each do |input, diagnostic|
+    it "preserves the previous shard result when a mutation changes a #{input} input" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, ".ripr"))
+        support = File.join(directory, ".ripr/worker_support.rb")
+        trigger = File.join(directory, ".ripr/rewrite_input")
+        fixture = File.join(directory, "test/worker_fixture.txt")
+        File.write(support, "SHARD_WORKER_THRESHOLD = 5\n")
+        File.write(fixture, "original\n")
+        File.write(File.join(directory, ".git/info/exclude"), "/test/worker_fixture.txt\n")
+        changed_path, changed_contents = input == :worker ? [support, "SHARD_WORKER_THRESHOLD = 4\n"] : [fixture, "changed\n"]
+        File.write(File.join(directory, "test/subject_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/subject"
+
+          class SubjectTest < Minitest::Test
+            def test_low
+              return unless Subject.low?(5)
+
+              require_relative "../.ripr/worker_support"
+              File.binwrite(#{changed_path.dump}, #{changed_contents.dump}) if File.file?(#{trigger.dump})
+              assert_equal 4, SHARD_WORKER_THRESHOLD
+            end
+          end
+        RUBY
+        commit(directory)
+        command(directory, "shard-plan", "1", "--jobs", "1")
+        command(directory, "--shard", "1/1", "--jobs", "1", "--reporter", "agent")
+        fragment = File.join(directory, ".ripr/report/shard.json")
+        previous = File.binread(fragment)
+        expect(JSON.parse(previous).fetch("worker_load_inputs")).to have_key(File.realpath(support))
+
+        File.write(trigger, "rewrite\n")
+        output, error = command(directory, "--shard", "1/1", "--jobs", "1", "--reporter", "agent", exit_code: 1)
+
+        expect(error).to include(diagnostic)
+        expect(output).to be_empty
+        expect(File.binread(changed_path)).to eq(changed_contents)
+        expect(File.binread(fragment)).to eq(previous)
+      end
     end
   end
 
@@ -458,6 +533,41 @@ RSpec.describe "ripr shared shard plan" do
         _, error = command(directory, "--shard", "1/2", exit_code: 1)
         expect(error).to include(message)
       end
+    end
+  end
+
+  it "rejects a shard plan after a required symlink resolves to an identical file in a different directory" do
+    with_project do |directory|
+      support = File.join(directory, ".ripr")
+      { "original" => 6, "updated" => 5 }.each do |name, threshold|
+        folder = File.join(support, name)
+        FileUtils.mkdir_p(folder)
+        File.write(File.join(folder, "helper.rb"), "require_relative 'threshold'\n")
+        File.write(File.join(folder, "threshold.rb"), "SHARD_TEST_DEPENDENCY = #{threshold}\n")
+      end
+      link = File.join(support, "helper.rb")
+      File.symlink("original/helper.rb", link)
+      test = File.join(directory, "test/subject_test.rb")
+      replacement = "require_relative '../.ripr/helper'\n    assert_equal false, Subject.low?(SHARD_TEST_DEPENDENCY)"
+      File.write(test, File.read(test).sub("assert_equal false, Subject.low?(5)", replacement))
+      File.write(File.join(directory, ".rspec"), "# Project options\n")
+      git(directory, "add", ".rspec")
+      commit(directory)
+      command(directory, "shard-plan", "1")
+      command(directory, "--shard", "1/1", "--report-dir", ".ripr/before")
+      fragment = ".ripr/before/shard.json"
+      command(directory, "merge", fragment)
+      output, = command(directory, "--reporter", "agent")
+      expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 3)
+      snapshot = File.binread(File.join(directory, ".ripr/snapshot.json"))
+
+      FileUtils.ln_sf("updated/helper.rb", link)
+      _, error = command(directory, "--shard", "1/1", "--report-dir", ".ripr/after", exit_code: 1)
+      expect(error).to include("Ruby dependencies loaded by the baseline")
+      expect(File).not_to exist(File.join(directory, ".ripr/after/shard.json"))
+      _, error = command(directory, "merge", fragment, exit_code: 1)
+      expect(error).to include("shard plan test, Ruby, or boot inputs have changed")
+      expect(File.binread(File.join(directory, ".ripr/snapshot.json"))).to eq(snapshot)
     end
   end
 
