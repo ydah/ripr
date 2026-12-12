@@ -271,6 +271,7 @@ module SelfMutateEngine
     if file == "runner.rb" && %w[plan collect_skipped_mutants].include?(method)
       return [*SUITES.fetch(file), "spec/dynamic_body_cli_spec.rb"]
     end
+    return ["spec/static_run_spec.rb", *SUITES.fetch(file)] if file == "runner.rb" && method == "restore_static_plan"
     return %w[spec/result_cache_spec.rb spec/shard_merge_spec.rb] if PROPAGATION_PROOF_METHODS.include?(subject)
     return SUITES.fetch("reach_map.rb") if file == "runner.rb" && RUNNER_REACH_METHODS.include?(method)
     return SUITES.fetch("shard_plan.rb") if file == "runner.rb" && RUNNER_SHARD_METHODS.include?(method)
