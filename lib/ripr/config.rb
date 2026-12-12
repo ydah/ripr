@@ -97,6 +97,7 @@ module Ripr
       %w[high low].each do |key|
         raise ArgumentError, "#{key} threshold must be an integer" unless self[:thresholds][key].is_a?(Integer)
       end
+      raise ArgumentError, "low threshold must not exceed high threshold" if self[:thresholds]["low"] > self[:thresholds]["high"]
       raise ArgumentError, "tests must be a glob string or a list" unless self[:tests].nil? || self[:tests].is_a?(String) ||
                                                                           (self[:tests].is_a?(Array) && self[:tests].all?(String))
 

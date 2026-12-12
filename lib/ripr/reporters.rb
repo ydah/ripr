@@ -89,8 +89,9 @@ module Ripr
     end
 
     def self.mte(results, sources, thresholds)
+      by_file = results.group_by { |mutant| mutant.fetch("location").fetch("file") }
       files = sources.to_h do |path, source|
-        mutants = results.select { |m| m.fetch("location").fetch("file") == path }.map do |mutant|
+        mutants = by_file.fetch(path, []).map do |mutant|
           location = mutant.fetch("location")
           reason = mutant["accepted"] || mutant["invalid_reason"] || mutant["error"] || mutant.fetch("status")
           suggestion = input_suggestion(mutant)
@@ -111,6 +112,14 @@ module Ripr
         [path, { "language" => "ruby", "source" => source, "mutants" => mutants }]
       end
       { "schemaVersion" => "2", "thresholds" => thresholds.slice("high", "low"), "files" => files }
+    end
+
+    def self.output_paths(config)
+      reporters = config[:reporters]
+      paths = []
+      paths << File.join(config[:report_dir], "mutation.json") if reporters.intersect?(%w[json html])
+      paths << File.join(config[:report_dir], "index.html") if reporters.include?("html")
+      paths
     end
 
     def self.write(results, runner, config, stdout: $stdout, string_samples: {})
@@ -262,18 +271,44 @@ module Ripr
     def self.describe_exit(exit)
       kind, value = exit
       case kind
-      when "return"
-        value = value[1] if value.is_a?(Array) && %w[TrueClass FalseClass NilClass Integer].include?(value.first)
-        "returned #{JSON.generate(value)}"
+      when "return" then "returned #{display_value(value)}"
       when "return_type" then "returned an instance of #{value}"
       when "raise" then "raised #{value}"
       when "not_called" then "was not called"
+      when "ambiguous_exit" then "returned nil or raised an exception"
       else "had an unknown exit"
       end
     end
 
+    def self.display_value(token)
+      ruby_value(token).inspect
+    rescue ArgumentError, TypeError, NoMethodError, EncodingError
+      JSON.generate(token)
+    end
+
+    def self.ruby_value(token)
+      kind, *fields = token
+      case kind
+      when "TrueClass", "FalseClass", "NilClass", "Integer" then fields.first
+      when "Float" then token_bytes(fields.first).unpack1("G")
+      when "String" then token_bytes(fields.last)
+      when "Symbol" then token_bytes(fields.first).to_sym
+      when "Rational" then Rational(*fields)
+      when "Array" then fields.last.map { |item| ruby_value(item) }
+      when "Hash" then fields.last.drop(1).to_h { |key, item| [ruby_value(key), ruby_value(item)] }
+      when "Range"
+        exclude_end, first, last = fields.last
+        Range.new(ruby_value(first), ruby_value(last), exclude_end)
+      else raise ArgumentError, "unsupported value token"
+      end
+    end
+
+    def self.token_bytes((encoding, hex))
+      [hex].pack("H*").force_encoding(encoding)
+    end
+
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
-                         :describe_exit, :write_text, :write_gap
+                         :describe_exit, :display_value, :ruby_value, :token_bytes, :write_text, :write_gap
 
     def self.html(report)
       HTML.render(report)

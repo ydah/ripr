@@ -5,7 +5,6 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
-require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -508,6 +507,8 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   it "matches reflective lookups against the fully qualified omitted class name" do
+    require "ripr/engine/reach_selection"
+
     node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
     klass = Struct.new(:name).new("Acme::Billing::LastTest")
 
@@ -949,12 +950,16 @@ RSpec.describe "ripr reach-map selection" do
       base = capture(directory)
       write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
       expect(baseline_count(select_report(directory, base))).to eq(1)
+      full = report(directory, base)
+      expect(baseline_count(full)).to eq(2)
+      expect(baseline_count(report(directory, base))).to eq(0)
 
       File.unlink(File.join(directory, ".ripr/reach-map.json"))
       fallback = select_report(directory, base) do |diagnostic|
         expect(diagnostic).to include("reach-map fallback: artifact is missing or too large")
       end
       expect(baseline_count(fallback)).to eq(2)
+      expect(fallback.values_at("summary", "gaps")).to eq(full.values_at("summary", "gaps"))
     end
   end
 
@@ -1234,7 +1239,15 @@ RSpec.describe "ripr reach-map selection" do
     observer = 'assert_includes(Reader.source("lib/sample.rb"), "3 + 2")'
     tests = minitest.sub("assert(Sample.positive?)", observer)
     Dir.mktmpdir("ripr-external-reader") do |library|
-      write(library, "adapter.rb", "module Adapter; def self.read(path) = File.binread(path); end")
+      write(library, "adapter.rb", <<~RUBY)
+        module Adapter
+          def self.read(path, hops = 24)
+            return File.binread(path) if hops.zero?
+
+            read(path, hops - 1)
+          end
+        end
+      RUBY
       write(library, "reader.rb", "require_relative 'adapter'; module Reader; def self.source(path) = Adapter.read(path); end")
       options = [ENV.fetch("RUBYOPT", nil), "-r#{File.join(library, 'reader.rb')}"].compact
       environment = { "RUBYOPT" => options.join(" ") }

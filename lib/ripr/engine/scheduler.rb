@@ -284,18 +284,9 @@ module Ripr
         trials = jobs.group_by { |mutant| mutant.fetch("test_ids") }.values.map do |group|
           ProductTrial.new(group.first, group.map { |mutant| products.fetch(mutant.fetch("full_id")) }.uniq(&:site))
         end
-        first = observe_trials(trials, adapter, original: true, products: true).to_h
-        repeated = trials.select do |trial|
-          outcome = first.fetch(trial)
-          outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
-        end
-        originals = observe_trials(repeated, adapter, original: true, products: true).each_with_object({}) do |(trial, outcome), stable|
-          before = first.fetch(trial)
-          order = before.fetch("tests").keys
-          next unless outcome["success"] && outcome.fetch("tests").keys == order
-
+        originals = stable_original_replays(trials, adapter, products: true) do |before, outcome, order|
           proofs = before.fetch("literal_products").select { |site, proof| outcome.fetch("literal_products")[site] == proof }
-          stable[trial.mutant.fetch("test_ids")] = { "proofs" => proofs, "order" => order }
+          { "proofs" => proofs, "order" => order }
         end
         active = jobs.filter_map do |mutant|
           target = products.fetch(mutant.fetch("full_id"))
@@ -331,19 +322,25 @@ module Ripr
           subjects = group.map { |mutant| mutant.fetch("subject") }
           Trial.new(group.first, targets.slice(*subjects), group.filter_map(&ImplicitReturns.method(:site)))
         end
-        first = observe_trials(trials, adapter, original: true).to_h
+        stable_original_replays(trials, adapter) do |before, outcome, order|
+          exits = MethodExits.stable(before.fetch("exits"), outcome.fetch("exits"))
+          returns = ImplicitReturns.stable(before.fetch("implicit_returns"), outcome.fetch("implicit_returns"))
+          { "exits" => exits, "implicit_returns" => returns, "order" => order }
+        end
+      end
+
+      def stable_original_replays(trials, adapter, products: false)
+        first = observe_trials(trials, adapter, original: true, products:).to_h
         repeated = trials.select do |trial|
           outcome = first.fetch(trial)
           outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
         end
-        observe_trials(repeated, adapter, original: true).each_with_object({}) do |(trial, outcome), stable|
+        observe_trials(repeated, adapter, original: true, products:).each_with_object({}) do |(trial, outcome), stable|
           before = first.fetch(trial)
           order = before.fetch("tests").keys
           next unless outcome["success"] && outcome.fetch("tests").keys == order
 
-          exits = MethodExits.stable(before.fetch("exits"), outcome.fetch("exits"))
-          returns = ImplicitReturns.stable(before.fetch("implicit_returns"), outcome.fetch("implicit_returns"))
-          stable[trial.mutant.fetch("test_ids")] = { "exits" => exits, "implicit_returns" => returns, "order" => order }
+          stable[trial.mutant.fetch("test_ids")] = yield(before, outcome, order)
         end
       end
 
