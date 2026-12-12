@@ -50,6 +50,8 @@ Tracking gem templates cut the median diff run by 23%. The updated diff run fini
 
 With library file-read checks and Rails template fingerprints, the same replay ran 100 of 831 baseline tests. Its mutation report matched the report from the full baseline byte-for-byte. [Measured ripr revision](https://github.com/ydah/ripr/commit/f93f90c9c83535d34c90ac2b410dc34c5c24bcc3)
 
+In six more rounds on the same workload, skipping result-cache dependency tracking in selected runs lowered median wall time from 6.98 seconds (6.34–7.66) to 6.72 seconds (6.31–7.53). The ordinary test suite took 6.96 seconds at the median (6.16–8.30). The updated diff run finished ahead of the ordinary suite in three of six rounds. Both diff revisions ran 84 baseline tests, and all twelve diff reports matched the full baseline report byte for byte. [Previous ripr revision](https://github.com/ydah/ripr/commit/2d10e5232e3f41db1ac50b361fb3471d0c5db33e) · [Updated ripr revision](https://github.com/ydah/ripr/commit/8c69b7b8ac1c1cc6e9d386f70e2a42beaeaab37b)
+
 To reproduce, check out the base below in a clean Fizzy clone before installing dependencies. Use the locked Fizzy bundle for Rails. Copy its Gemfile and lockfile outside the clone and add `gem "ripr", path: "/path/to/ripr", require: false` for ripr. Install that bundle and set `BUNDLE_GEMFILE` to its absolute Gemfile path. Use the same environment to record and replay the map.
 
 ```bash
@@ -75,7 +77,7 @@ cp .ripr/reach-map.json "$map"
 git switch --detach "$head"
 ```
 
-Keep Rails parallelism at its upstream default. Record a separate map with each ripr revision. Run the ordinary Rails command once and the diff command once for each revision in each round. Use each of the six possible command orders once.
+Keep Rails parallelism at its upstream default. Record a separate map with each ripr revision. Run the ordinary Rails command once and the diff command once for each revision in each round. Use each of the six possible command orders once. Check the baseline test count and fallback warnings before comparing times.
 
 ```bash
 BUNDLE_GEMFILE="$app_gemfile" bin/rails test
