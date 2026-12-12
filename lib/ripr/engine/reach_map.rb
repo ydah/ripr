@@ -100,7 +100,7 @@ module Ripr
           record(event) if methods && event.event == :call
         end
         if methods
-          result, compiled = ResultCache.capture_compiled_inputs(root: @root, fingerprint: method(:ruby_input)) do
+          result, compiled = capture_ruby_inputs do
             trace.enable(target_thread: (Thread.current if loading), &)
           end
           ResultCache.merge_load_inputs!(@compiled_ruby_inputs, compiled)
@@ -215,14 +215,23 @@ module Ripr
       def recorded_inputs
         required = required_inputs
         external = external_required_inputs
-        prefix = "#{@root}/"
-        matching = @compiled_ruby_inputs.all? do |path, checksum|
-          fingerprint = path.start_with?(prefix) ? required[path.delete_prefix(prefix)] : external&.[](digest(path))
-          fingerprint ||= ruby_input(path)[path]
-          checksum && checksum == fingerprint
-        end
         { "required_inputs" => required, "gem_templates" => gem_templates, "external_features" => external,
-          "ruby_inputs_match" => matching }
+          "ruby_inputs_match" => matching_ruby_inputs?(@compiled_ruby_inputs, required:, external:) }
+      end
+
+      def capture_ruby_inputs(&)
+        ResultCache.capture_compiled_inputs(root: @root, fingerprint: method(:ruby_input), &)
+      end
+
+      def matching_ruby_inputs?(inputs, required: {}, external: {})
+        prefix = "#{@root}/"
+        outside = external.is_a?(Hash) ? external : {}
+        inputs.all? do |path, checksum|
+          next false unless checksum
+
+          fingerprint = path.start_with?(prefix) ? required[path.delete_prefix(prefix)] : outside[digest(path)]
+          checksum == (fingerprint || ruby_input(path)[path])
+        end
       end
 
       def test_metadata(test)
