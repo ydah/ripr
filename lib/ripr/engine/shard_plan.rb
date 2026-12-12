@@ -140,6 +140,7 @@ module Ripr
         end
 
         @capture = ReachMap.new(sources, config) unless sources.empty?
+        @compiled_inputs = {}
         @project = project_identity(config, sources, probe_table)
         return unless @index
 
@@ -150,18 +151,29 @@ module Ripr
       end
 
       def capture(&)
-        @capture ? @capture.capture(methods: false, &) : yield
+        return yield unless @capture
+
+        result, compiled = capture_compiled_features do
+          @capture.capture(methods: false, &)
+        end
+        ResultCache.merge_load_inputs!(@compiled_inputs, compiled)
+        result
       end
 
       def capture_baseline(&)
         existing = $LOADED_FEATURES.dup
-        result = @capture.capture(loading: false, methods: false, &)
+        result, compiled = capture_compiled_features do
+          @capture.capture(loading: false, methods: false, &)
+        end
         observations = @capture.observations
         if observations.fetch("opaque_load") || !observations.fetch("opaque_tests").empty?
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
         end
 
-        inputs = self.class.feature_inputs($LOADED_FEATURES - existing, observed: @capture.template_inputs)
+        features = ($LOADED_FEATURES - existing) | compiled.keys
+        inputs = self.class.feature_inputs(features, observed: @capture.template_inputs)
+        raise ArgumentError, "shard plan Ruby dependencies changed during baseline" unless compiled <= inputs
+
         result.merge("test_load_inputs" => inputs)
       end
 
@@ -173,7 +185,9 @@ module Ripr
 
         @loaded_paths = paths + tests.map { |test| test.fetch("file") }
         @loaded_inputs = @capture.test_inputs(@loaded_paths)
-        @loaded_features = self.class.feature_inputs($LOADED_FEATURES)
+        @loaded_features = self.class.feature_inputs($LOADED_FEATURES | @compiled_inputs.keys)
+        raise ArgumentError, "shard plan Ruby dependencies changed during setup" unless @compiled_inputs <= @loaded_features
+
         { "framework" => framework, "test_load_order" => paths, "discovered" => tests,
           "test_inputs" => @loaded_inputs, "database_inputs" => database,
           "load_reads" => observations.fetch("load_reads"), "load_reached" => load_reached.sort,
@@ -237,6 +251,15 @@ module Ripr
       end
 
       private
+
+      def capture_compiled_features(&)
+        fingerprint = lambda do |path|
+          { path => self.class.feature_inputs([path])[path] }
+        rescue SystemCallError, IOError, ArgumentError
+          { path => nil }
+        end
+        ResultCache.capture_compiled_inputs(fingerprint:, &)
+      end
 
       def validate_output_path!(report_dir)
         snapshot = File.expand_path(".ripr/snapshot.json")
