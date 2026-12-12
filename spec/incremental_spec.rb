@@ -142,6 +142,26 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
+  it "excludes only untracked cache files inside the current project" do
+    with_repository do |directory|
+      project = File.join(directory, "project")
+      cache = File.join(project, ".ripr")
+      FileUtils.mkdir_p(cache)
+      File.write(File.join(cache, "tracked.json"), "before\n")
+      commit(directory)
+      File.write(File.join(cache, "tracked.json"), "after\n")
+
+      git = Ripr::Git.new(project)
+      expect(git.repository_changes("HEAD")).to eq(["project/.ripr/tracked.json"])
+
+      File.write(File.join(cache, "report.json"), "{}\n")
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, ".ripr/external.json"), "{}\n")
+      File.write(File.join(project, "new.rb"), "true\n")
+      expect(git.repository_changes("HEAD")).to contain_exactly("project/.ripr/tracked.json", ".ripr/external.json", "project/new.rb")
+    end
+  end
+
   it "round trips versioned snapshots atomically and ignores damaged cache files" do
     Dir.mktmpdir("ripr-snapshot") do |directory|
       path = File.join(directory, ".ripr", "snapshot.json")
