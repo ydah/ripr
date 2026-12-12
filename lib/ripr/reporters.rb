@@ -275,6 +275,7 @@ module Ripr
       when "return_type" then "returned an instance of #{value}"
       when "raise" then "raised #{value}"
       when "not_called" then "was not called"
+      when "ambiguous_exit" then "returned nil or raised an exception"
       else "had an unknown exit"
       end
     end
