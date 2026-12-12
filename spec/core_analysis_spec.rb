@@ -157,6 +157,7 @@ RSpec.describe "Core source analysis" do
 
     expect(comparison.call(20, 18, ">=")).to be(false)
     expect(comparison.call(18, 18, ">=")).to be(true)
+    expect(comparison.call("b", "b", ">=")).to be_nil
     expect(arithmetic.call(1e20, 1.0, "+")).to be(false)
     expect(arithmetic.call(8, 1, "+")).to be(true)
     expect(arithmetic.call(8, 0, "/")).to be_nil

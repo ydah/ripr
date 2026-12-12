@@ -211,6 +211,7 @@ RSpec.describe "mutation execution" do
     summary = Ripr::Core::Classifier.summary(results)
     expect(summary.fetch("score")).to eq(25.0)
     expect(summary.fetch("survived")).to eq(5)
+    expect(Ripr::Core::Classifier.summary(%w[killed error error].map { |status| { "status" => status } }).fetch("score")).to eq(33.3)
   end
 
   it "collects a completed worker and stops its grandchild even when it holds the pipe open" do
