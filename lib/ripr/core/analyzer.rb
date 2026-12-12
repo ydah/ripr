@@ -25,13 +25,14 @@ module Ripr
         @include_static = static
         @file_hash = Digest::SHA256.hexdigest(source) if static
         @arid_callees = arid_callees
-        @sites = []
+        @sites = {}
         @mutants = []
         @warnings = []
         @skipped = skipped
         @subjects = Hash.new(0)
         @static = 0
         @disabled = {}
+        @rewrites = {}
       end
 
       def call
@@ -50,7 +51,7 @@ module Ripr
           @pure = !code.force_encoding(@source.encoding).match?(/\b(using|refine)\b/)
           discover(parsed.value, [], false, @include_static ? "root" : nil)
         end
-        { source: @source, sites: @sites, mutants: @mutants, warnings: @warnings, static: @static }
+        { source: @source, sites: @sites.values, mutants: @mutants, warnings: @warnings, static: @static }
       end
 
       private
@@ -105,7 +106,18 @@ module Ripr
                     method_start: node.location.start_line, method_end: node.location.end_line }
         walk(body, "body", context, 0)
         last = body.body.last if body.is_a?(Prism::StatementsNode)
-        contextual_variants("return_nil", last, "body.return", context) if last
+        return unless last
+
+        discarded = discarded_return(name, singleton)
+        return contextual_variants("return_nil", last, "body.return", context) unless discarded
+
+        skip(last.location, "#{discarded} return value is discarded") if @operators.include?("return_nil")
+      end
+
+      def discarded_return(name, singleton)
+        return "initialize" if name == :initialize && !singleton
+
+        "assignment method" if name.is_a?(Symbol) && name.end_with?("=") && !%i[== != <= >= ===].include?(name)
       end
 
       def define_method_block?(node)
@@ -229,8 +241,17 @@ module Ripr
 
       def contextual_variants(operator, node, ast_path, context)
         return unless @operators.include?(operator)
+        return if operator == "condition_negation" && equality_condition?(node)
 
         emit_variants(operator, Operators.fetch(operator).variants_for(node), ast_path, context)
+      end
+
+      def equality_condition?(node)
+        return false unless @operators.include?("comparison") && Operators.fetch("condition_negation").matcher.call(node, nil)
+
+        predicate = node.predicate
+        predicate.is_a?(Prism::CallNode) && %i[== !=].include?(predicate.name) &&
+          !Operators.fetch("comparison").variants_for(predicate).empty?
       end
 
       def emit_variants(operator, variants, ast_path, context)
@@ -272,9 +293,10 @@ module Ripr
       end
 
       def arid?(node)
-        return true if node.is_a?(Prism::CallNode) && @arid_callees.any? do |pattern|
-          callee = node.receiver ? "#{node.receiver.location.slice}.#{node.name}" : node.name.to_s
-          File.fnmatch?(pattern, callee)
+        if node.is_a?(Prism::CallNode)
+          receiver = node.receiver&.location&.slice
+          callees = receiver ? ["#{receiver}.#{node.name}", "#{receiver[/[^.:@$]+\z/]}.#{node.name}"] : [node.name.to_s]
+          return true if @arid_callees.any? { |pattern| callees.any? { |callee| File.fnmatch?(pattern, callee) } }
         end
 
         node.compact_child_nodes.any? { |child| arid?(child) }
@@ -297,6 +319,10 @@ module Ripr
         original = node.location.slice
         offset = location.start_offset - node.location.start_offset
         mutated = definition.rewrite(original, replacement, offset, location.length)
+        rewrite = [node.location.start_offset, node.location.end_offset, mutated]
+        return if @rewrites.key?(rewrite)
+
+        @rewrites[rewrite] = true
         reason = @disabled[node.location.start_line]
         accepted = reason && (reason[0].empty? || reason[0].include?(operator)) ? reason[1] : nil
         mutant = context.merge(id: Digest::SHA256.hexdigest(full_id)[0, 10], full_id: full_id, site: key,
@@ -310,17 +336,13 @@ module Ripr
           mutant[:original_operator] = node.name.to_s
           mutant[:fixed_operands] = [node.receiver, node.arguments.arguments.first].map { |operand| fixed_operand?(operand) }
         end
-        if Prism.parse(Instrumenter.mutate(@source, mutant)).failure?
+        if Prism.parse_failure?(Instrumenter.mutate(@source, mutant))
           return if definition.instrument_template == :pattern
 
           mutant[:invalid] = true
         end
         @mutants << mutant
-        site = @sites.find { |entry| entry[:key] == key }
-        unless site
-          site = { key: key, node: node, operator: operator, variants: [], pure: @pure }
-          @sites << site
-        end
+        site = @sites[key] ||= { key: key, node: node, operator: operator, variants: [], pure: @pure }
         site[:variants] << mutant
       end
 

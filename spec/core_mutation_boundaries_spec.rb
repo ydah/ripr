@@ -155,6 +155,7 @@ RSpec.describe "Core mutation boundaries" do
       [
         ["+", "-", [[4, 0], [10, 0]], "right operand was zero"],
         ["%", "*", [[0, 2], [0, 3]], "left operand was zero"],
+        ["*", "/", [[0, 2], [0, 3]], "a zero left operand or a right operand of 1 or -1"],
         ["/", "*", [[0, 2], [8, 1], [8, -1]], "a zero left operand or a right operand of 1 or -1"]
       ].each do |original, replacement, observed, reason|
         suggestion = suggest("arithmetic", original, replacement, observed)
