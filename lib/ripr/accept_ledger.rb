@@ -40,6 +40,7 @@ module Ripr
         file.flush
         file.fsync
         file.close
+        File.chmod(File.file?(@path) ? File.stat(@path).mode & 0o7777 : 0o666 & ~File.umask, file.path)
         File.rename(file.path, @path)
       end
       entry

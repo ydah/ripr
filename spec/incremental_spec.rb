@@ -240,6 +240,23 @@ RSpec.describe "incremental mutation results" do
     end
   end
 
+  it "creates the acceptance ledger with the umask and keeps an existing ledger's mode" do
+    Dir.mktmpdir("ripr-ledger") do |directory|
+      path = File.join(directory, "ripr.accepted.yml")
+      ledger = Ripr::AcceptLedger.new(path)
+      previous = File.umask(0o022)
+      begin
+        ledger.accept(mutant, reason: "Equivalent")
+        expect(File.stat(path).mode & 0o777).to eq(0o644)
+        File.chmod(0o664, path)
+        ledger.accept(mutant, reason: "Reviewed again")
+        expect(File.stat(path).mode & 0o777).to eq(0o664)
+      ensure
+        File.umask(previous)
+      end
+    end
+  end
+
   it "rejects corrupt or unsafe acceptance ledgers without overwriting them" do
     Dir.mktmpdir("ripr-ledger") do |directory|
       path = File.join(directory, "ripr.accepted.yml")
