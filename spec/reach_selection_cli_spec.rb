@@ -5,7 +5,6 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
-require "ripr/engine/reach_selection"
 
 RSpec.describe "ripr reach-map selection" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -508,6 +507,8 @@ RSpec.describe "ripr reach-map selection" do
   end
 
   it "matches reflective lookups against the fully qualified omitted class name" do
+    require "ripr/engine/reach_selection"
+
     node = Prism.parse('Object.const_defined?("::Acme::Billing::LastTest")').value.statements.body.first
     klass = Struct.new(:name).new("Acme::Billing::LastTest")
 
