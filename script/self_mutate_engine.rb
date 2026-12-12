@@ -47,7 +47,12 @@ module SelfMutateEngine
   RAILS_GEMFILE = "gemfiles/rails.gemfile"
   rails_baseline = "restores the same Rails test database and worker identity on repeated baselines"
   RAILS_BASELINE_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_baseline)
-  RAILS_BASELINE_EXAMPLE = "Rails integration #{rails_baseline}".freeze
+  rails_product = "diagnoses zero products using the booted Rails worker database"
+  RAILS_PRODUCT_SPEC = focused_spec("spec/rails_integration_spec.rb", rails_product)
+  RAILS_EXAMPLES = {
+    RAILS_BASELINE_SPEC => "Rails integration #{rails_baseline}",
+    RAILS_PRODUCT_SPEC => "Rails integration #{rails_product}"
+  }.freeze
   SHARD_EXTERNAL_OPTIONS_SPEC = focused_spec("spec/shard_cli_spec.rb",
                                              "preserves the existing merge when external RSpec options change after sharding")
   SHARD_BASELINE_SPEC = focused_spec("spec/shard_cli_spec.rb",
@@ -280,7 +285,13 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), VERIFY_REPLAY_SPEC] if subject == "Ripr::Engine::Scheduler#verify_kills"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
     return [*SUITES.fetch(file), SHARD_CACHE_REFRESH_SPEC] if subject == "Ripr::Engine::ResultCache#test_load_inputs_changed?"
-    return [*SUITES.fetch(file), "spec/literal_products_spec.rb"] if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
+
+    if PRODUCT_DIAGNOSIS_SUBJECTS.include?(subject)
+      tests = [*SUITES.fetch(file), "spec/literal_products_spec.rb"]
+      tests << RAILS_PRODUCT_SPEC if gemfile == RAILS_GEMFILE && subject == "Ripr::Engine::Scheduler#execute_product"
+      return tests
+    end
+
     return [*SUITES.fetch(file), WORKER_LOAD_CACHE_SPEC, WORKER_LOAD_SHARD_SPEC] if subject == "Ripr::Engine::Scheduler#run_workers"
 
     if file == "result_cache.rb" && (evidence_specs = RESULT_CACHE_EVIDENCE_SPECS[subject])
@@ -378,8 +389,8 @@ module SelfMutateEngine
   end
 
   def run_specs(directory, tests, timeout_seconds:, bundle_path:, gemfile: "Gemfile")
-    rails = tests.include?(RAILS_BASELINE_SPEC)
-    gemfile = "Gemfile" unless rails
+    rails_examples = RAILS_EXAMPLES.values_at(*tests).compact
+    gemfile = "Gemfile" if rails_examples.empty?
     report = File.join(directory, "rspec-report.json")
     log = File.join(directory, "rspec-output.log")
     tmp = File.join(directory, "tmp")
@@ -394,7 +405,7 @@ module SelfMutateEngine
     pid = Process.spawn(environment, *command, chdir: directory, pgroup: true, out: log, err: %i[child out])
     result = begin
       _, status = Timeout.timeout(timeout_seconds) { Process.wait2(pid) }
-      classify(status, report, log, rails: rails)
+      classify(status, report, log, rails_examples:)
     rescue Timeout::Error
       cleanup_error = stop_processes(pid)
       Process.wait(pid)
@@ -403,13 +414,14 @@ module SelfMutateEngine
     result.merge("seconds" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3))
   end
 
-  def classify(status, report, log, rails:)
+  def classify(status, report, log, rails_examples:)
     return { "status" => "error", "error" => "RSpec terminated by signal #{status.termsig}" } if status.signaled?
 
     data = JSON.parse(File.read(report))
-    if status.success? && rails
-      example = data.fetch("examples").find { |entry| entry.fetch("full_description") == RAILS_BASELINE_EXAMPLE }
-      return { "status" => "error", "error" => "RSpec did not pass the Rails baseline example" } unless example&.fetch("status") == "passed"
+    if status.success? && !rails_examples.empty?
+      passed = data.fetch("examples").filter_map { |entry| entry.fetch("full_description") if entry.fetch("status") == "passed" }
+      missing = rails_examples - passed
+      return { "status" => "error", "error" => "RSpec did not pass selected Rails examples: #{missing.join(', ')}" } unless missing.empty?
     end
 
     summary = data.fetch("summary")
