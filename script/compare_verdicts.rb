@@ -52,7 +52,8 @@ module CompareVerdicts
       contents = data.fetch("source")
       data.fetch("mutants").map do |mutant|
         offsets = mutant.fetch("location").values_at("start", "end").map do |point|
-          contents.lines.first(point.fetch("line") - 1).sum(&:bytesize) + point.fetch("column") - 1
+          lines = contents.lines
+          lines.first(point.fetch("line") - 1).sum(&:bytesize) + lines.fetch(point.fetch("line") - 1)[0, point.fetch("column") - 1].bytesize
         end
         id = mutant.fetch("id")
         status = mutant.fetch("status")
