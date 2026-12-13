@@ -44,6 +44,25 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "selects existing source paths literally and still expands glob arguments" do
+    Dir.mktmpdir("ripr-literal-paths") do |directory|
+      { "lib/a[1]/first.rb" => "def first(age) = age >= 18\n", "lib/b/g[1].rb" => "def second(age) = age >= 21\n" }.each do |path, source|
+        FileUtils.mkdir_p(File.join(directory, File.dirname(path)))
+        File.write(File.join(directory, path), source)
+      end
+      files = lambda do |*paths|
+        _, error, status = command("list", "mutants", "--operators", "comparison", "--reporter", "json", "--report-dir", "out", *paths,
+                                   directory:)
+        expect(status).to be_success, error
+        JSON.parse(File.read(File.join(directory, "out/mutation.json"))).fetch("files").keys
+      end
+
+      expect(files.call("lib/a[1]")).to eq(["lib/a[1]/first.rb"])
+      expect(files.call("lib/b/g[1].rb")).to eq(["lib/b/g[1].rb"])
+      expect(files.call("lib/*/*.rb")).to contain_exactly("lib/a[1]/first.rb", "lib/b/g[1].rb")
+    end
+  end
+
   it "restores runtime state, loaders, output, and the caller's environment after a boot failure" do
     Dir.mktmpdir("ripr-boot-cleanup") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))
