@@ -25,7 +25,9 @@ module Ripr
           when :condition then "!(#{original})"
           when :return then "(#{original}; nil)"
           when :pattern then "#{original} if #{replacement}"
-          else original.byteslice(0, offset) + replacement + original.byteslice((offset + length)..)
+          else
+            mutated = original.byteslice(0, offset) + replacement + original.byteslice((offset + length)..)
+            instrument_template == :connector && replacement == "||" ? "(#{mutated})" : mutated
           end
         end
       end
