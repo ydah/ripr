@@ -299,6 +299,21 @@ RSpec.describe "source instrumentation" do
     expect(scope.run(false, events)).to eq([:right])
   end
 
+  it "reports connector mutations that evaluate like their activated instrumentation" do
+    ["a && b && c", "a || b && c && d", "a and b and c"].each do |expression|
+      source = "def self.run(a, b, c, d = nil); #{expression}; end"
+      scope, analysis, = evaluate(source, operators: ["boolean_connector"])
+      analysis.fetch(:mutants).each do |mutant|
+        textual = Module.new
+        textual.module_eval(Ripr::Core::Instrumenter.mutate(source, mutant))
+        Ripr::R.activate(mutant.fetch(:site), 1)
+        [true, false].repeated_permutation(4).each do |inputs|
+          expect(scope.run(*inputs)).to eq(textual.run(*inputs)), "#{mutant.fetch(:mutated)} with #{inputs}"
+        end
+      end
+    end
+  end
+
   it "drops only the returned value while retaining effects for return_nil" do
     scope, analysis, = evaluate("def self.run(events); events << :called; end", operators: ["return_nil"])
     Ripr::R.activate(analysis.fetch(:sites).first.fetch(:key), 1)
