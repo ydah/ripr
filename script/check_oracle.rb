@@ -36,7 +36,7 @@ module Oracle
       data.fetch("mutants").map do |mutant|
         start, finish = mutant.fetch("location").values_at("start", "end")
         line = lines.fetch(start.fetch("line") - 1)
-        original = line.byteslice(start.fetch("column") - 1, finish.fetch("column") - start.fetch("column"))
+        original = line[(start.fetch("column") - 1)...(finish.fetch("column") - 1)]
         id = mutant.fetch("id")
         { "key" => [path, original, mutant.fetch("replacement")], "id" => id, "status" => gaps.fetch(id, mutant.fetch("status").downcase) }
       end

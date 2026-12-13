@@ -313,7 +313,7 @@ module Ripr
       end
 
       def skip(location, reason)
-        @skipped&.push([@path, location.start_line, location.start_column + 1, reason])
+        @skipped&.push([@path, location.start_line, location.start_character_column + 1, reason])
       end
 
       def arid?(node)
@@ -354,8 +354,8 @@ module Ripr
                                original: original, mutated: mutated,
                                accepted: accepted, start_offset: node.location.start_offset, end_offset: node.location.end_offset,
                                location: { file: @path, line: node.location.start_line,
-                                           column: node.location.start_column + 1, end_line: node.location.end_line,
-                                           end_column: node.location.end_column + 1 })
+                                           column: node.location.start_character_column + 1, end_line: node.location.end_line,
+                                           end_column: node.location.end_character_column + 1 })
         if definition.instrument_template == :binary
           mutant[:original_operator] = node.name.to_s
           mutant[:fixed_operands] = [node.receiver, node.arguments.arguments.first].map { |operand| fixed_operand?(operand) }
