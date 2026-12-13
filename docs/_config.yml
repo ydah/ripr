@@ -1,0 +1,22 @@
+title: ripr
+description: Diff-driven mutation testing for Ruby that highlights untested code, missing test inputs, and gaps in assertions.
+url: https://ydah.github.io
+baseurl: /ripr
+repository: ydah/ripr
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-seo-tag
+relative_links:
+  enabled: true
+exclude:
+  - README.md
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default

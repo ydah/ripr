@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% seo %}
+  <link rel="icon" href="{{ '/assets/logo-mark.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}">
+</head>
+<body{% if page.home %} class="home"{% endif %}>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="{{ '/' | relative_url }}"><img src="{{ '/assets/logo-light.svg' | relative_url }}" alt="ripr" width="92" height="32"></a>
+      <nav class="site-nav">
+        <a href="{{ '/getting-started.html' | relative_url }}">Guide</a>
+        <a href="{{ '/cli.html' | relative_url }}">Reference</a>
+        <a href="https://github.com/{{ site.repository }}/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/{{ site.repository }}">GitHub</a>
+      </nav>
+    </div>
+  </header>
+{% if page.home %}
+  <main>
+    {{ content }}
+  </main>
+{% else %}
+  <div class="container docs">
+    <nav class="sidebar" aria-label="Documentation">
+      {% for section in site.data.nav %}
+      <h2>{{ section.title }}</h2>
+      <ul>
+        {% for item in section.pages %}
+        <li><a href="{{ item.url | relative_url }}"{% if page.url == item.url %} aria-current="page"{% endif %}>{{ item.title }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+    </nav>
+    <main class="content">
+      {{ content }}
+      <p class="edit"><a href="https://github.com/{{ site.repository }}/edit/main/docs/{{ page.path }}">Edit this page on GitHub</a></p>
+    </main>
+  </div>
+{% endif %}
+  <footer class="site-footer">
+    <div class="container">
+      <p>ripr is released under the <a href="https://github.com/{{ site.repository }}/blob/main/LICENSE.txt">MIT License</a> · <a href="https://rubygems.org/gems/ripr">RubyGems</a> · <a href="https://github.com/{{ site.repository }}">GitHub</a></p>
+    </div>
+  </footer>
+</body>
+</html>

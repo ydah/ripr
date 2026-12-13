@@ -1,0 +1,66 @@
+---
+title: Configuration
+---
+
+# Configuration
+
+ripr reads `.ripr.yml` from the project root. Every key is optional, and command-line flags override file settings. Run `bundle exec ripr init` to write a starter file.
+
+```yaml
+include: [lib/**/*.rb]
+exclude: [lib/**/version.rb]
+framework: auto
+tests: "spec/**/*_spec.rb"
+scope: node
+jobs: auto
+operators: default
+arid_callees: [logger.*, puts, pp, warn]
+thresholds:
+  high: 80
+  low: 60
+  break: 70
+timeout:
+  factor: 2.0
+  base_ms: 1000
+samples: true
+```
+
+## Keys
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `include` | `[lib/**/*.rb]` | Source globs to mutate. With `rails: true` and no `include`, `app/**/*.rb` is added. |
+| `exclude` | `[lib/**/version.rb]` | Source globs to skip. |
+| `framework` | `auto` | `auto`, `minitest`, or `rspec`. |
+| `tests` | detected | A test glob or a list of globs. |
+| `scope` | `node` | `node` mutates changed lines. `method` mutates every site in a touched method. |
+| `jobs` | `auto` | Worker count, or `auto` for the CPU count capped by available memory. |
+| `operators` | `default` | `default`, `full`, or a list of [operator names](operators.md). |
+| `arid_callees` | `[logger.*, puts, pp, warn]` | Call patterns whose statements are not removed by `statement_removal`. Patterns use `File.fnmatch` syntax. |
+| `thresholds.high` | `80` | Score at or above which the HTML report marks a file as good. |
+| `thresholds.low` | `60` | Score below which the HTML report marks a file as poor. |
+| `thresholds.break` | none | Fail with exit code 2 below this score. Same as `--threshold`. |
+| `timeout.factor` | `2.0` | Multiplier applied to the estimated test duration. |
+| `timeout.base_ms` | `1000` | Milliseconds added to each mutation's timeout. |
+| `samples` | `true` | Record sampled operand values for suggested inputs. Same as the inverse of `--no-samples`. |
+| `boot` | none | File to load before the tests. |
+| `rails` | `false` | Boot a Rails application with isolated test databases. Turned on automatically when `boot` is set in a conventional Rails application. |
+| `static` | `false` | Run supported load-time mutations. |
+| `typecheck` | none | `sorbet` or `rbs`. |
+
+Unknown keys are rejected so that typos fail fast.
+
+## Ignoring files
+
+Ignore `.ripr/` in Git. It holds the result cache, reports, reach maps, and shard plans. Track `ripr.accepted.yml`, which records [accepted equivalent mutations](results.md#equivalent-mutations).
+
+## Inline exclusions
+
+Accept mutations on one line with a comment. List operators separated by spaces or commas, or none to cover every operator. The text after `--` is recorded as the reason.
+
+```ruby
+value >= limit # ripr:disable-line comparison -- The specification excludes the boundary
+
+# ripr:disable-next-line return_nil -- Callers ignore the return value
+notify(user)
+```
