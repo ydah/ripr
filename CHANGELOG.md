@@ -17,7 +17,6 @@
 - Report span columns in characters, skip literals inside patterns, and name methods in `Class.new`, `Struct.new`, and `Data.define` blocks after their constant.
 - Keep worker results whose test output is not valid UTF-8, and select source paths containing glob characters literally.
 - Fail `--threshold` on the unrounded score and reject invalid threshold and timeout settings.
-- Publish a reference manual at https://ydah.github.io/ripr/.
 - Fix diff-driven mutation testing for non-ASCII paths and comments in the C locale.
 - Write phase timings, test counts, and cache hit rates with `--profile`.
 - Prioritize previously killing tests within the test framework's ordering rules.
