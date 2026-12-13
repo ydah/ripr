@@ -16,6 +16,7 @@ Gem::Specification.new do |spec|
   spec.metadata["allowed_push_host"] = "https://rubygems.org"
   spec.metadata["homepage_uri"] = spec.homepage
   spec.metadata["source_code_uri"] = "#{spec.homepage}/tree/main"
+  spec.metadata["documentation_uri"] = "https://ydah.github.io/ripr/"
 
   spec.metadata["rubygems_mfa_required"] = "true"
   spec.files = Dir["lib/**/*.rb", "lib/ripr/reporters/assets/*", "exe/*", "schema/*", "skills/**/*",

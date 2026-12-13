@@ -1,3 +1,7 @@
+---
+title: Benchmarks
+---
+
 # Benchmark corpus
 
 The timing benchmark covers one file per project with comparison mutations and one ripr worker. The Rails case boots Fizzy with its SQLite test databases and runs three upstream model test files.
@@ -128,7 +132,7 @@ On Ruby 4.0.10, the mean guidance rate across the four pinned projects was **71.
 
 ## Reproduce
 
-Use Ruby 4.0.10, Bundler, Git, curl, tar, and the Fizzy system libraries listed in the [benchmark workflow](../.github/workflows/benchmark.yml). The runner downloads the archived revisions into temporary directories, installs dependencies, and writes wall-time samples, mutation counts, and ripr profiles to JSON.
+Use Ruby 4.0.10, Bundler, Git, curl, tar, and the Fizzy system libraries listed in the [benchmark workflow](https://github.com/ydah/ripr/blob/main/.github/workflows/benchmark.yml). The runner downloads the archived revisions into temporary directories, installs dependencies, and writes wall-time samples, mutation counts, and ripr profiles to JSON.
 
 ```sh
 ruby script/benchmark_corpus.rb run /tmp/ripr-benchmarks.json

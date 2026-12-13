@@ -1,0 +1,26 @@
+- title: Guide
+  pages:
+    - title: Getting started
+      url: /getting-started.html
+    - title: Reading results
+      url: /results.html
+    - title: Rails
+      url: /rails.html
+    - title: Continuous integration
+      url: /ci.html
+    - title: Scope and limitations
+      url: /limitations.html
+- title: Reference
+  pages:
+    - title: Command line
+      url: /cli.html
+    - title: Configuration
+      url: /configuration.html
+    - title: Mutation operators
+      url: /operators.html
+    - title: Reports and integrations
+      url: /reports.html
+- title: Project
+  pages:
+    - title: Benchmarks
+      url: /benchmarks.html

@@ -1,0 +1,69 @@
+---
+title: Reading results
+---
+
+# Reading results
+
+ripr observes an unmodified test run, then runs the relevant tests against each mutation. A mutation is *killed* when a test fails. Every surviving mutation gets a verdict that tells you what to investigate next.
+
+## Verdicts for surviving mutations
+
+| Verdict | What happened | What to try |
+| --- | --- | --- |
+| `not_reached` | No test ran the expression. | Exercise the method and branch. |
+| `not_infected` | Tests ran the expression, and the mutation left its value unchanged for the observed inputs. | Add a boundary case or another input. |
+| `not_propagated` | The observed method exits stayed the same. | Try inputs that change the return value or exception. |
+| `not_revealed` | A method exit changed and the covering tests passed. | Assert the observed change in the test shown. |
+| `not_detected` | Tests passed and ripr could not reliably compare the method exits. | Check the return value and side effects for a missed assertion. |
+
+## Other verdicts
+
+| Verdict | Meaning | Score |
+| --- | --- | --- |
+| `killed` | A test failed with the mutation active. | Detected |
+| `timeout` | The tests exceeded the timeout with the mutation active. | Detected |
+| `error` | The run failed for a reason other than a test failure, such as a crash while loading. | Counted, not detected |
+| `accepted` | The mutation is recorded as equivalent in `ripr.accepted.yml`. | Excluded |
+| `static` | A load-time mutation that ripr did not run. Use `--static` to run supported ones. | Excluded |
+| `invalid` | The mutated source does not parse, or a type checker rejects it. | Excluded |
+
+The mutation score is the share of detected mutations among the counted ones.
+
+## Suggested inputs
+
+Ages 20 and 10 produce the same results for `age >= 18` and `age > 18`. The text report shows the observed operands and suggests a pair that changes the result.
+
+```text
+not infected lib/sample.rb:5:5 "age >= 18" → "age > 18" id=9c572228cf
+  observed: [[20,18],[10,18]]
+  suggested inputs: [[18,18]]
+  No sampled pair had equal operands.
+```
+
+Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec ripr --only 9c572228cf`.
+
+## Verifying verdicts
+
+When ripr cannot safely compare values during the baseline, it keeps the affected tests in the mutation run.
+
+- `--verify-not-infected` runs the relevant tests against mutations classified as `not_infected`.
+- `--verify-killed` replays the selected tests on the original code in a fresh worker. A failed replay is classified as an execution error.
+- `--baseline-runs 2` repeats the baseline to detect changes in test outcomes, mutation reach, or infection. See [Command line](cli.md#execution).
+
+## Equivalent mutations
+
+Some mutations cannot change behavior. Accept one with a reason:
+
+```sh
+bundle exec ripr accept MUTANT_ID --reason "Why the documented behavior makes this equivalent"
+```
+
+Track `ripr.accepted.yml` in your project. A change to the method invalidates its acceptance.
+
+For source-level exclusions, use `ripr:disable-line` or `ripr:disable-next-line` with an operator and a reason.
+
+```ruby
+value >= limit # ripr:disable-line comparison -- The specification excludes the boundary
+```
+
+Run `bundle exec ripr list mutants --skipped` to see excluded mutation sites and their reasons without running tests.
