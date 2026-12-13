@@ -68,7 +68,7 @@ module Ripr
           rescue Exception => e # rubocop:disable Lint/RescueException -- Test code may raise SystemExit or a framework Exception subclass.
             { "status" => "error", "error" => "#{e.class}: #{e.message}" }
           end
-          writer.write(JSON.generate(payload))
+          writer.write(encode(payload))
           writer.close
           exit! 0
         end
@@ -76,6 +76,23 @@ module Ripr
       ensure
         writer&.close
         reader&.close unless pid
+      end
+
+      def self.encode(payload)
+        JSON.generate(payload)
+      rescue JSON::GeneratorError
+        JSON.generate(utf8(payload))
+      end
+
+      def self.utf8(value)
+        case value
+        when Hash then value.to_h { |key, item| [utf8(key), utf8(item)] }
+        when Array then value.map { |item| utf8(item) }
+        when String
+          binary = value.encoding == Encoding::BINARY
+          (binary ? value.dup.force_encoding(Encoding::UTF_8) : value.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)).scrub
+        else value
+        end
       end
 
       def self.drain(state)
