@@ -1,7 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-13
 
+- Record reach maps on a base revision and select baseline tests from them with `--reach-map`, including from the GitHub Action.
+- Split a run across CI jobs with `shard-plan`, `--shard`, and `merge`.
+- Repeat the baseline with `--baseline-runs` to quarantine unstable tests.
+- Add `range_endpoint`, `collection_query`, `collection_none`, `predicate_method`, `fetch_index`, `logical_assignment`, and `case_in` to `--operators full`.
+- Mutate `define_method` blocks and class-body lambdas and procs, and list excluded sites with `ripr list mutants --skipped`.
+- Reuse cached results for Rails and custom boots when startup inputs match.
+- Suggest inputs for unreached integer comparisons, exact String comparisons, integer literal boundaries, and products that stay zero.
+- Flag possibly equivalent mutations whose method exits match, and show observed return values as Ruby literals.
+- Identify the tests that fail the baseline.
+- Invalidate cached results when required Ruby files, test setup, symlinked boot helpers, or the inherited environment change.
+- Count reclaimable macOS memory so `--jobs auto` is not capped at a few workers, and honor cgroup v2 memory limits.
+- Skip mutations that cannot change behavior, such as `return_nil` on `initialize` and setters, endless range endpoints, duplicate rewrites, and negated `==` conditions.
+- Report span columns in characters, skip literals inside patterns, and name methods in `Class.new`, `Struct.new`, and `Data.define` blocks after their constant.
+- Keep worker results whose test output is not valid UTF-8, and select source paths containing glob characters literally.
+- Fail `--threshold` on the unrounded score and reject invalid threshold and timeout settings.
+- Publish a reference manual at https://ydah.github.io/ripr/.
 - Fix diff-driven mutation testing for non-ASCII paths and comments in the C locale.
 - Write phase timings, test counts, and cache hit rates with `--profile`.
 - Prioritize previously killing tests within the test framework's ordering rules.
