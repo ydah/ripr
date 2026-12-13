@@ -726,6 +726,20 @@ RSpec.describe "Core source analysis" do
     expect(result.fetch(:warnings)).to eq(["lib/example.rb:1: skipped unsupported singleton receiver"])
   end
 
+  it "names methods in a block that defines a class assigned to a constant" do
+    source = <<~RUBY
+      module Shapes
+        Point = Data.define(:x) { def double = x * 2 }
+        ::Pair = Struct.new(:left) { def self.build = new(1) }
+        Box = ::Class.new(Object) { def size = 3 }
+        Mixin = Module.new { def mixed = 4 }
+        Other = build(:y) { def other = 5 }
+      end
+    RUBY
+    subjects = analyze(source, operators: ["integer_literal"]).fetch(:mutants).map { |mutant| mutant.fetch(:subject) }.uniq
+    expect(subjects).to eq(["Shapes::Point#double", "Pair.build", "Shapes::Box#size", "Shapes::Mixin#mixed", "Shapes#other"])
+  end
+
   it "gives a nested def its own instance subject" do
     source = "class Example; def outer; def inner; 1; end; end; end"
     expect(analyze(source).fetch(:mutants).map { |mutant| mutant.fetch(:subject) }.uniq).to eq(["Example#inner"])

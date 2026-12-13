@@ -11,7 +11,8 @@ module Ripr
       OPERATORS = Operators::NAMES
       CASE_LITERAL_NODES = [Prism::StringNode, Prism::SymbolNode, Prism::IntegerNode, Prism::TrueNode, Prism::FalseNode,
                             Prism::NilNode].freeze
-      private_constant :CASE_LITERAL_NODES
+      CLASS_CONSTRUCTORS = { "Class" => :new, "Module" => :new, "Struct" => :new, "Data" => :define }.freeze
+      private_constant :CASE_LITERAL_NODES, :CLASS_CONSTRUCTORS
 
       def self.call(source, path, operators: OPERATORS, arid_callees: %w[logger.* puts pp warn], static: false, skipped: nil)
         new(source, path, operators, arid_callees, static, skipped).call
@@ -86,9 +87,12 @@ module Ripr
         else
           discover_static(node, namespace, singleton, ast_path, parent)
           deferred = deferred_name(node)
+          block_namespace = constant_namespace(node, parent, namespace)
           children(node).each do |field, child|
             if deferred && field == "block"
               discover_body(node, child.body, namespace, singleton, deferred)
+            elsif block_namespace && field == "block"
+              discover(child, block_namespace, false, ast_path && "#{ast_path}.#{field}", node)
             else
               discover(child, namespace, singleton, ast_path && "#{ast_path}.#{field}", node)
             end
@@ -119,6 +123,15 @@ module Ripr
         return "initialize" if name == :initialize && !singleton
 
         "assignment method" if name.is_a?(Symbol) && name.end_with?("=") && !%i[== != <= >= ===].include?(name)
+      end
+
+      def constant_namespace(node, parent, namespace)
+        return unless node.is_a?(Prism::CallNode) && node.block.is_a?(Prism::BlockNode) && node.receiver &&
+                      CLASS_CONSTRUCTORS[node.receiver.location.slice.delete_prefix("::")] == node.name &&
+                      (parent.is_a?(Prism::ConstantWriteNode) || parent.is_a?(Prism::ConstantPathWriteNode))
+
+        name = parent.is_a?(Prism::ConstantWriteNode) ? parent.name.to_s : parent.target.location.slice
+        name.start_with?("::") ? [name.delete_prefix("::")] : [*namespace, name]
       end
 
       def define_method_block?(node)
