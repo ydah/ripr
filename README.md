@@ -1,5 +1,8 @@
 <h1 align="center">
-  <a href="https://ydah.github.io/ripr/"><img src="docs/assets/logo-mark.svg" width="80" alt=""></a><br>
+  <a href="https://ydah.github.io/ripr/"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img alt="ripr" src="docs/assets/logo-light.svg" width="276">
+  </picture></a><br>
   ripr
 </h1>
 
