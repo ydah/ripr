@@ -1,19 +1,19 @@
-<p align="center">
-  <picture>
+<h1 align="center">
+  <a href="https://ydah.github.io/ripr/"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
     <img alt="ripr" src="docs/assets/logo-light.svg" width="276">
-  </picture>
-</p>
+  </picture></a><br>
+  ripr
+</h1>
 
 <p align="center">
   Diff-driven mutation testing for Ruby that highlights untested code, missing test inputs, and gaps in assertions.
 </p>
 
 <p align="center">
-  <a href="https://rubygems.org/gems/ripr"><img alt="RubyGems version" src="https://img.shields.io/gem/v/ripr?label=RubyGems"></a>
-  <a href="https://github.com/ydah/ripr/actions/workflows/main.yml"><img alt="Ruby CI" src="https://github.com/ydah/ripr/actions/workflows/main.yml/badge.svg?branch=main"></a>
-  <a href="#installation"><img alt="CRuby 3.3 and later" src="https://img.shields.io/badge/CRuby-3.3%2B-CC342D"></a>
-  <a href="LICENSE.txt"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://rubygems.org/gems/ripr"><img src="https://img.shields.io/gem/v/ripr?style=flat-square&amp;label=gem&amp;color=319e8c&amp;logo=rubygems&amp;logoColor=white" alt="RubyGems version"></a>
+  <a href="ripr.gemspec"><img src="https://img.shields.io/badge/CRuby-3.3%2B-cc342d?style=flat-square&amp;logo=ruby&amp;logoColor=white" alt="CRuby &gt;= 3.3"></a>
+  <a href="https://github.com/ydah/ripr/actions/workflows/main.yml"><img src="https://img.shields.io/github/actions/workflow/status/ydah/ripr/main.yml?style=flat-square&amp;branch=main&amp;label=CI" alt="CI status"></a>
 </p>
 
 <p align="center">
