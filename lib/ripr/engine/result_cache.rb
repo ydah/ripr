@@ -55,12 +55,12 @@ module Ripr
         end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
         context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
-                   settings, dependencies, @test_setup_inputs, probe_sites.sort, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil),
+                   settings, dependencies, @test_setup_inputs, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil),
                    environment_hash]
         context << boot_digest if booted && !shared_baseline
         execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs],
                      config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
-        @baseline_env_hash = digest([context, @source_hash])
+        @baseline_env_hash = digest([context, probe_sites.sort, @source_hash])
         @env_hash = digest([@baseline_env_hash, execution])
         if cacheable && graph&.structure_hash && (load_signature = graph.signature(load_dependencies))
           @graph = graph
@@ -323,7 +323,7 @@ module Ripr
       def reusable_graph?(record, mutant, probe)
         return false unless @graph && probe && record.is_a?(Hash) && record["graph_context"] == @graph_context
         return false unless record["status"] == "killed" || Core::Classifier::PROPAGATION.include?(record["status"]) ||
-                            record["status"] == "not_detected"
+                            record["status"] == "not_detected" || Core::ReusePlanner.endless_loop?(record)
         return false unless record["full_id"] == mutant["full_id"] && record["method_hash"] == mutant["method_hash"]
         return false if probe.fetch("load_reached").include?(mutant.fetch("site"))
 

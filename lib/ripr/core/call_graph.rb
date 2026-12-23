@@ -14,6 +14,10 @@ module Ripr
                          file? directory? symlink?].freeze
       REFLECTIVE_OWNERS = [Kernel, Kernel.singleton_class, BasicObject, Module, Binding].freeze
       INSTRUCTION_READS = %i[disasm disassemble to_binary to_a].freeze
+      # Every other call is opaque only when its receiver is one of these, or an open file.
+      SUSPECT_CALLS = [*PROCESS_CALLS, *REFLECTIVE_CALLS, *INSTRUCTION_READS, *Prism.methods.grep(/_file\z/),
+                       :set_trace_func, :add_trace_func, :enable, :disable, :of].to_h { |name| [name, true] }.freeze
+      FILE_RECEIVERS = [File, IO, File::Stat, FileTest].to_h { |receiver| [receiver, true] }.compare_by_identity.freeze
       STRUCTURAL_NODES = %i[def_node class_node module_node singleton_class_node pre_execution_node post_execution_node].freeze
       DEFERRED_NODES = %i[block_node lambda_node].freeze
       RAILS_GENERATORS = {
@@ -78,18 +82,27 @@ module Ripr
         frameworks << "#{File.dirname(rspec_options, 4)}/" if rspec_options
         rails_calls = @rails ? rails_trace_calls : {}
         dependencies = {}
+        unseen_lines = Hash.new { |lines, path| lines[path] = @lines.fetch(@files[path], {}).dup }.compare_by_identity
         uncertain = false
         tracer = TracePoint.new(:call, :c_call, :b_call) do |event|
           next if uncertain
 
-          if opaque_call?(event, rspec_options, erb, frameworks) && !rails_calls[[event.path, event.defined_class, event.method_id]]
+          if (SUSPECT_CALLS.key?(event.method_id) || file_receiver?(event.self)) &&
+             opaque_call?(event, rspec_options, erb, frameworks) &&
+             !rails_calls[[event.path, event.defined_class, event.method_id]]
             uncertain = true
-          elsif event.event != :c_call && (path = @files[event.path])
-            @lines[path].fetch(event.lineno, []).each { |key| dependencies[key] = true }
+          elsif event.event != :c_call
+            unseen_lines[event.path].delete(event.lineno)&.each { |key| dependencies[key] = true }
           end
         end
+        @traced = -> { uncertain ? nil : dependencies.keys.sort }
         result = tracer.enable(&)
-        [result, uncertain ? nil : dependencies.keys.sort]
+        [result, traced]
+      end
+
+      # Dependencies seen so far, for a run that ends inside the block of trace.
+      def traced
+        @traced&.call
       end
 
       private
@@ -173,6 +186,13 @@ module Ripr
         calls
       end
 
+      def file_receiver?(receiver)
+        case receiver
+        when IO, File::Stat then true
+        else FILE_RECEIVERS.key?(receiver)
+        end
+      end
+
       def opaque_call?(event, rspec_options, erb, frameworks)
         name = event.method_id
         owner = event.defined_class
@@ -202,10 +222,9 @@ module Ripr
         return false if SAFE_IO_CALLS.include?(name)
         return false if name == :read && rspec_options && event.path == rspec_options
 
-        case event.self
-        when IO, File::Stat then true
-        else [File, IO, File::Stat, FileTest].include?(event.self)
-        end
+        return false if %i[puts write].include?(name) && event.path && frameworks.any? { |path| event.path.start_with?(path) }
+
+        file_receiver?(event.self)
       end
     end
   end

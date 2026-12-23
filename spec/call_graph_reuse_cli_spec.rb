@@ -100,4 +100,55 @@ RSpec.describe "call-graph reuse" do
       expect(record.dig("location", "line")).to eq(8)
     end
   end
+
+  it "reuses RSpec kills and endless loops across an edit that adds an expression elsewhere" do
+    Dir.mktmpdir("ripr-rspec-reuse") do |directory|
+      FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, <<~RUBY)
+        module Sample
+          def self.edited(value)
+            value + 1
+          end
+
+          def self.names(count)
+            count > 1 ? %w[first second] : []
+          end
+
+          def self.countdown(value)
+            value = value - 1 while value > 0
+            value
+          end
+        end
+      RUBY
+      File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+        require_relative "../lib/sample"
+
+        describe Sample do
+          it("edits") { Sample.edited(1).should == 2 }
+          it("names") { [Sample.names(2), Sample.names(1)].should == [%w[first second], []] }
+          it("counts") { Sample.countdown(3).should == 0 }
+        end
+      RUBY
+      command = [RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison,arithmetic", "--timeout-base", "120000",
+                 "--reporter", "agent", "--call-graph-reuse"]
+      statuses = lambda do
+        JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.to_h do |record|
+          [record.values_at("subject", "original", "mutated"), record.values_at("status", "reused")]
+        end
+      end
+      _, error, status = Open3.capture3(*command, chdir: directory)
+      expect(status).to be_success, error
+      before = statuses.call.reject { |(subject, *), _| subject == "Sample.edited" }
+      expect(before.values.map(&:first)).to include("killed", "timeout")
+
+      File.write(source, File.read(source).sub("value + 1", "value + 3 - 2"))
+      _, error, status = Open3.capture3(*command, chdir: directory)
+      expect(status).to be_success, error
+      edited, others = statuses.call.partition { |(subject, *), _| subject == "Sample.edited" }
+      expect(edited.map(&:last)).to all(eq(["killed", nil]))
+      expect(others.to_h.transform_values(&:first)).to eq(before.transform_values(&:first))
+      expect(others.map { |_, (_, reused)| reused }).to all(be(true))
+    end
+  end
 end

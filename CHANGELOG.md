@@ -17,6 +17,8 @@
 - Split the baseline across workers outside Rails.
 - Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
 - Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
+- Reuse mutations that loop endlessly instead of running them again.
+- Reuse more results with `--call-graph-reuse` in RSpec suites and after edits that add or remove expressions, and track calls faster.
 - Keep running when a signal interrupts reading a worker's result.
 
 ## 0.3.0 — 2026-12-13

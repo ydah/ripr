@@ -52,7 +52,7 @@ module Ripr
         return unless defined?(::RSpec::Matchers::BuiltIn)
 
         %i[ContainExactly OperatorMatcher Eq].each { |name| ::RSpec::Matchers::BuiltIn.const_get(name) }
-        %w[pp rspec/support/differ rspec/support/hunk_generator].each { |feature| require feature }
+        %w[pp io/console rspec/support/differ rspec/support/hunk_generator].each { |feature| require feature }
       rescue LoadError, NameError
         nil
       end

@@ -228,6 +228,7 @@ module Ripr
                                                                           "error" => error)
           killers = outcome.fetch("failures", []).map { |entry| entry["id"] if entry.is_a?(Hash) } if @config[:kill_matrix]
           result["killers"] = killers if status == "killed" && killers&.all?
+          result["runaway"] = true if status == "timeout" && outcome["runaway"]
           result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
@@ -301,7 +302,8 @@ module Ripr
               site = mutant.fetch("site")
               limits = method(:evaluation_limit) unless targets
               R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:) do
-                Child.finish("status" => "timeout", "runaway" => true)
+                graph = @cache&.graph
+                Child.finish("status" => "timeout", "runaway" => true, "dependency_hashes" => graph&.signature(graph.traced))
               end
             end
             outcome =
