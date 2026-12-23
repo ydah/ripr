@@ -46,7 +46,7 @@ ripr [COMMAND] [options] [PATHS...]
 : Run supported load-time mutations in a fresh process each.
 
 `--full`
-: Bypass cached results and run every selected mutation.
+: Bypass cached results and run every mutation. Overrides `--since`.
 
 ## Tests
 

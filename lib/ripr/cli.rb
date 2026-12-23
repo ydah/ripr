@@ -138,6 +138,7 @@ module Ripr
       end
       raise ArgumentError, "#{command} is not available yet" unless %w[run list].include?(command)
 
+      @stderr.puts "ripr: --full ignores --since and selects every mutation" if config[:full] && config[:since]
       runner = Engine::Runner.new(config, @arguments, file_loading: @file_loading)
       return list_skipped(runner) if @list_skipped
 
