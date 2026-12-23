@@ -58,6 +58,24 @@ RSpec.describe "test framework adapters" do
     RUBY
   end
 
+  it "describes a failed Minitest comparison without running an external diff" do
+    source = <<~RUBY
+      require "minitest/autorun"
+      class AdapterTest < Minitest::Test
+        def test_long = assert_equal("a" * 40, "b" * 40)
+      end
+    RUBY
+    result = isolated_adapter("minitest", source, <<~RUBY)
+      commands = []
+      trace = TracePoint.new(:c_call) { |event| commands << event.method_id if %i[` system spawn].include?(event.method_id) }
+      outcome = Ripr::Integration::Minitest.new([file]).load.then { |adapter| trace.enable { adapter.run } }
+      puts JSON.generate(outcome.fetch("failures").first.merge("commands" => commands))
+    RUBY
+
+    expect(result.fetch("message")).to include("Expected: \"#{'a' * 40}\"", "Actual: \"#{'b' * 40}\"")
+    expect(result.fetch("commands")).to be_empty
+  end
+
   { "minitest" => "Minitest", "rspec" => "RSpec" }.each do |framework, klass|
     it "loads #{framework} definitions without running or autorun" do
       result = isolated_adapter(framework, public_send("#{framework}_source"), <<~RUBY)

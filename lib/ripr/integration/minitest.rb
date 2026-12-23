@@ -18,6 +18,8 @@ module Ripr
         ::Minitest.singleton_class.prepend(Module.new do
           def autorun; end
         end)
+        # Each worker would start external commands to find and run a diff tool when an assertion fails.
+        ::Minitest::Assertions.diff = nil
         existing = ::Minitest::Runnable.runnables.dup
         @test_files.each { |file| require file }
         ::Minitest.seed = @seed
