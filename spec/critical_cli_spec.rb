@@ -34,7 +34,7 @@ RSpec.describe "Critical files" do
     output, error, status = Open3.capture3({ "GITHUB_WORKSPACE" => nil }, RbConfig.ruby, executable, *arguments,
                                            "--operators", "comparison", chdir: directory)
     expect(status.exitstatus).to eq(exit_code), "#{output}#{error}"
-    [output, error]
+    [output.force_encoding(Encoding::UTF_8), error]
   end
 
   it "fails until every mutation in a critical file is detected" do
