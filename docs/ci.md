@@ -39,6 +39,7 @@ The repository's [composite action](https://github.com/ydah/ripr/blob/main/actio
 | `since` | `origin/main` | Git reference used to select changed source lines. Requires checkout `fetch-depth: 0`. |
 | `fail-on-survived` | `false` | Fail when selected mutants survive. |
 | `threshold` | | Optional minimum mutation score. |
+| `args` | | Additional ripr arguments separated by whitespace, such as `--time-budget 600 --mutants-per-line 2`. Quotes and wildcards are passed on unchanged. |
 | `reach-map` | | `record` or `use` to opt into reach maps. |
 | `reach-map-workflow` | | Filename of the workflow that records base reach maps. Required in `use` mode. |
 | `reach-map-env` | | Space-separated additional environment variable names available to the reach-map workload. |

@@ -79,6 +79,10 @@ case "$RIPR_ACTION_REACH_MAP" in
     args=(--reporter text --reporter github --since "$RIPR_ACTION_SINCE")
     if [[ "$RIPR_ACTION_FAIL" == true ]]; then args+=(--fail-on-survived); fi
     if [[ -n "$RIPR_ACTION_THRESHOLD" ]]; then args+=(--threshold "$RIPR_ACTION_THRESHOLD"); fi
+    if [[ "$RIPR_ACTION_ARGS" =~ [^[:space:]] ]]; then
+      read -r -d '' -a extra <<< "$RIPR_ACTION_ARGS" || true
+      args+=("${extra[@]}")
+    fi
     if map=$(find_map 2>/dev/null); then
       args+=(--reach-map "$map")
     else

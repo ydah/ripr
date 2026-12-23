@@ -5,6 +5,7 @@
 - Compare tests by the mutations they kill with `--kill-matrix`.
 - Print the test files that a change can affect with `ripr select-tests`.
 - Require every mutation in chosen files to be detected with `critical` or `--critical`.
+- Pass additional arguments from the GitHub Action with `args`.
 - Run again after each change with `--watch`.
 - Report mutations that a test detected before when the method has not changed.
 - Limit large diffs with `--mutants-per-line`.

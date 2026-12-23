@@ -14,6 +14,9 @@ inputs:
   threshold:
     description: Optional minimum mutation score.
     default: ''
+  args:
+    description: Additional ripr arguments separated by whitespace, such as --time-budget 600.
+    default: ''
   reach-map:
     description: Record a base reach map or use a trusted reach map. Set to record or use to opt in.
     default: ''
@@ -41,11 +44,16 @@ runs:
         RIPR_ACTION_SINCE: ${{ inputs.since }}
         RIPR_ACTION_FAIL: ${{ inputs.fail-on-survived }}
         RIPR_ACTION_THRESHOLD: ${{ inputs.threshold }}
+        RIPR_ACTION_ARGS: ${{ inputs.args }}
       run: |
         args=(--reporter text --reporter github)
         if [[ -n "$RIPR_ACTION_SINCE" ]]; then args+=(--since "$RIPR_ACTION_SINCE"); fi
         if [[ "$RIPR_ACTION_FAIL" == 'true' ]]; then args+=(--fail-on-survived); fi
         if [[ -n "$RIPR_ACTION_THRESHOLD" ]]; then args+=(--threshold "$RIPR_ACTION_THRESHOLD"); fi
+        if [[ "$RIPR_ACTION_ARGS" =~ [^[:space:]] ]]; then
+          read -r -d '' -a extra <<< "$RIPR_ACTION_ARGS" || true
+          args+=("${extra[@]}")
+        fi
         bundle exec ripr "${args[@]}"
     - id: reach-map
       if: inputs.reach-map != ''
@@ -61,6 +69,7 @@ runs:
         RIPR_ACTION_SINCE: ${{ inputs.since }}
         RIPR_ACTION_FAIL: ${{ inputs.fail-on-survived }}
         RIPR_ACTION_THRESHOLD: ${{ inputs.threshold }}
+        RIPR_ACTION_ARGS: ${{ inputs.args }}
       run: exec bash "$GITHUB_ACTION_PATH/script/reach_map_action.sh"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: inputs.reach-map == 'record' && steps.reach-map.outputs.artifact-path != ''

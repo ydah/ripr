@@ -4,6 +4,7 @@ require "fileutils"
 require "json"
 require "open3"
 require "tmpdir"
+require "yaml"
 
 RSpec.describe "GitHub Actions reach maps" do
   let(:action_script) { File.expand_path("../script/reach_map_action.sh", __dir__) }
@@ -53,7 +54,7 @@ RSpec.describe "GitHub Actions reach maps" do
               "GITHUB_REF" => "refs/heads/main", "GITHUB_EVENT_NAME" => "push", "GITHUB_RUN_ID" => "1234",
               "RIPR_ACTION_DEFAULT_BRANCH" => "main", "RIPR_ACTION_BASE_BRANCH" => "", "RIPR_ACTION_SINCE" => "main",
               "RIPR_ACTION_REACH_MAP_WORKFLOW" => "mutations.yml", "RIPR_ACTION_REACH_MAP_ENV" => "APP_MODE",
-              "RIPR_ACTION_FAIL" => "true", "RIPR_ACTION_THRESHOLD" => "80", "APP_MODE" => "fixtures",
+              "RIPR_ACTION_FAIL" => "true", "RIPR_ACTION_THRESHOLD" => "80", "RIPR_ACTION_ARGS" => "", "APP_MODE" => "fixtures",
               "RIPR_TEST_RUNS" => '{"workflow_runs":[]}' }
       yield project, env, base
     end
@@ -100,6 +101,26 @@ RSpec.describe "GitHub Actions reach maps" do
       expect(status.success?).to be(true), error
       expect(error).to include("No trusted reach map")
       expect(JSON.parse(stdout).fetch("args")).not_to include("--reach-map")
+    end
+  end
+
+  it "passes additional arguments without expanding wildcards or running commands" do
+    with_checkout do |project, env, _base|
+      File.write(File.join(project, "sample.rb"), "")
+      steps = YAML.safe_load_file(File.expand_path("../action.yml", __dir__)).dig("runs", "steps")
+      step = steps.find { |entry| entry["run"]&.include?("args=(") }
+      extra = "--time-budget 600\n--critical *.rb $(touch leaked)\n"
+      { extra => ["--time-budget", "600", "--critical", "*.rb", "$(touch", "leaked)"], " \n" => [] }.each do |value, expected|
+        settings = env.merge("RIPR_ACTION_ARGS" => value)
+        ordinary, error, status = Open3.capture3(settings, "bash", "-eo", "pipefail", "-c", step.fetch("run"), chdir: project)
+        expect(status.success?).to be(true), error
+        mapped, error, status = run_action(project, settings, "use")
+        expect(status.success?).to be(true), error
+        [ordinary, mapped].each do |output|
+          expect(JSON.parse(output).fetch("args").drop_while { |argument| argument != "80" }.drop(1)).to eq(expected)
+        end
+      end
+      expect(File.exist?(File.join(project, "leaked"))).to be(false)
     end
   end
 
