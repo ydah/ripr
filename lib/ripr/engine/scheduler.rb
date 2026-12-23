@@ -30,6 +30,7 @@ module Ripr
         @sources = sources
         @priority_test_ids = priority_test_ids
         @worker_load_inputs = {}
+        @diagnosis_slots = Hash.new { |slots, test_ids| slots[test_ids] = slots.size % @config[:jobs] }
       end
 
       def call(selected, adapter, &progress)
@@ -345,11 +346,13 @@ module Ripr
       end
 
       def observe_trials(trials, adapter, original:, products: false)
-        # Rails exposes the slot to tests through TEST_ENV_NUMBER.
-        jobs = @rails ? 1 : @config[:jobs]
+        # Rails exposes the slot to tests through TEST_ENV_NUMBER. Product proofs need the baseline's slot, and method exits
+        # are comparable only between trials that ran in the same slot.
+        jobs = @rails && products ? 1 : @config[:jobs]
+        slot_for = ->(trial) { @diagnosis_slots[trial.mutant.fetch("test_ids")] } if @rails && !products
         timeout = ->(trial) { deadline(trial.mutant) }
         on_result = ->(trial, outcome, elapsed) { @profile.record_diagnosis(trial.mutant, outcome, elapsed) } if @profile
-        run_workers(trials, jobs: jobs, timeout: timeout, on_result:) do |trial, slot|
+        run_workers(trials, jobs: jobs, timeout: timeout, slot_for:, on_result:) do |trial, slot|
           if products
             execute_product(trial, slot, adapter, original: original)
           else
