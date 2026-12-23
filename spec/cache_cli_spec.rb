@@ -796,6 +796,19 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "warns about acceptances whose mutation no longer exists" do
+    with_project do |directory|
+      command(directory)
+      accepted = snapshot(directory).fetch("mutants").values.first
+      entry = accepted.slice("id", "full_id", "operator", "method_hash").merge("reason" => "Equivalent for the specified domain")
+      gone = entry.merge("id" => "gone", "full_id" => entry.fetch("full_id").sub("adult?", "removed?"))
+      unselected = gone.merge("id" => "unselected", "full_id" => gone.fetch("full_id").sub("removed?", "other?"), "operator" => "case_in")
+      File.write(File.join(directory, "ripr.accepted.yml"), [entry, gone, unselected].to_yaml)
+      _, error = command(directory)
+      expect(error.lines.grep(/unused acceptance/)).to match([a_string_including("unused acceptance gone: no mutation in lib/sample.rb")])
+    end
+  end
+
   it "merges RSpec baseline results when a new example file reaches the boundary" do
     with_project do |directory|
       FileUtils.remove_entry(File.join(directory, "test"))

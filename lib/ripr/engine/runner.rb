@@ -92,6 +92,7 @@ module Ripr
           end
         end
         @mutants.freeze
+        warn_missing_acceptances(acceptances)
         collect_skipped_mutants(skipped) if skipped
         @planned = true
         @profile&.phase("plan", started)
@@ -181,6 +182,19 @@ module Ripr
       end
 
       private
+
+      def warn_missing_acceptances(acceptances)
+        known = @mutants.to_h { |mutant| [mutant.full_id, true] }
+        acceptances.each do |full_id, entry|
+          next if known.key?(full_id) || !@config[:operators].include?(entry["operator"])
+          next if !@config[:static] && full_id.match?(/::<(?:load|singleton-body)>::/)
+
+          file = full_id[/\A.+?\.rb(?=::)/]
+          next unless file && (@sources.key?(file) || !File.file?(file))
+
+          @warnings << "unused acceptance #{entry['id'] || full_id}: no mutation in #{file} matches it; remove it from ripr.accepted.yml"
+        end
+      end
 
       def source_paths
         files = (@paths.empty? ? @config[:include] : @paths).flat_map do |path|
