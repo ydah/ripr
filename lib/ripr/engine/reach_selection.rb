@@ -85,6 +85,9 @@ module Ripr
       def affected_files(paths, framework)
         recorded = @artifact.values_at("test_load_order", "framework")
         raise Unusable, "test files or framework changed" unless recorded == [paths, framework]
+        unless @artifact.values_at("load_reads", "database_inputs", "gem_templates") == [Digest::SHA256.hexdigest(""), [], {}]
+          raise Unusable, "the recorded tests read inputs that can only be checked by loading them"
+        end
 
         tests = @artifact.fetch("tests")
         select_ids(tests, paths, framework).map { |id| tests.fetch(id).fetch("file") }.uniq.sort

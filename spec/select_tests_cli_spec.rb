@@ -82,6 +82,17 @@ RSpec.describe "ripr select-tests" do
       expect(files).to eq(every)
       expect(error).to include("selecting every test file")
 
+      edit(directory, "LIMIT = 4", "LIMIT = 3")
+      git = ["git", "-C", directory, "-c", "user.name=Ripr Test", "-c", "user.email=test@example.test"]
+      write(directory, "settings.txt", "1")
+      write(directory, "test/sum_test.rb", "SETTING = File.read('settings.txt')\n#{File.read(File.join(directory, 'test/sum_test.rb'))}")
+      expect(system(*git, "add", ".") && system(*git, "commit", "-qm", "read a setting")).to be(true)
+      ripr(directory, "reach-map")
+      edit(directory, "3 + 2", "4 + 2")
+      files, error = ripr(directory, "select-tests", "--since", "HEAD")
+      expect(files).to eq(every)
+      expect(error).to include("can only be checked by loading them")
+
       _, error = ripr(directory, "select-tests", exit_code: 1)
       expect(error).to include("select-tests requires --since")
     end
