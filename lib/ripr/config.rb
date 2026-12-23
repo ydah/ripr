@@ -6,10 +6,10 @@ require_relative "core/operators"
 
 module Ripr
   class Config
-    YAML_KEYS = %w[include exclude framework tests scope jobs operators arid_callees thresholds timeout samples
+    YAML_KEYS = %w[include exclude critical framework tests scope jobs operators arid_callees thresholds timeout samples
                    boot rails static typecheck].freeze
     DEFAULTS = {
-      include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb"], framework: "auto", tests: nil,
+      include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb"], critical: [], framework: "auto", tests: nil,
       scope: "node", jobs: "auto", operators: Core::Operators::NAMES,
       arid_callees: %w[logger.* puts pp warn], thresholds: { "high" => 80, "low" => 60, "break" => nil },
       timeout: { "factor" => 2.0, "base_ms" => 1000 }, samples: true,
@@ -56,6 +56,11 @@ module Ripr
       @values.fetch(key)
     end
 
+    def critical?(mutant)
+      file = mutant.fetch("location").fetch("file")
+      self[:critical].any? { |pattern| File.fnmatch?(pattern, file, File::FNM_PATHNAME) }
+    end
+
     def to_h
       @values.dup
     end
@@ -78,9 +83,12 @@ module Ripr
         raise ArgumentError, "baseline-runs must be a positive integer"
       end
 
-      %i[include exclude arid_callees operators reporters only reach_map_files].each do |key|
+      %i[include exclude critical arid_callees operators reporters only reach_map_files].each do |key|
         raise ArgumentError, "#{key} must be a list of strings" unless self[key].is_a?(Array) && self[key].all?(String)
       end
+      unmatched = self[:critical].select { |pattern| Dir.glob(pattern).empty? }
+      raise ArgumentError, "critical matches no files: #{unmatched.join(', ')}" unless unmatched.empty?
+
       unknown = self[:operators] - Core::Operators::FULL_NAMES
       raise ArgumentError, "unknown operators: #{unknown.join(', ')}" unless unknown.empty?
 

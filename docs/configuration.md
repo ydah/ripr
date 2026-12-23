@@ -31,6 +31,7 @@ samples: true
 | --- | --- | --- |
 | `include` | `[lib/**/*.rb]` | Source globs to mutate. With `rails: true` and no `include`, `app/**/*.rb` is added. |
 | `exclude` | `[lib/**/version.rb]` | Source globs to skip. |
+| `critical` | none | Source globs where every mutation must be detected or accepted. Same as `--critical`. See [Critical files](ci.md#critical-files). |
 | `framework` | `auto` | `auto`, `minitest`, or `rspec`. |
 | `tests` | detected | A test glob or a list of globs. |
 | `scope` | `node` | `node` mutates changed lines. `method` mutates every site in a touched method. |

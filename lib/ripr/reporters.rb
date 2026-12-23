@@ -74,6 +74,7 @@ module Ripr
           gap["kind"] = kind
           gap["stage"] = status if diagnosed
         end
+        gap["critical"] = true if config&.critical?(mutant)
         gap["propagation"] = mutant.fetch("propagation") if mutant.key?("propagation")
         gap["suggested_inputs"] = suggestion.fetch(:inputs) if suggestion
         gap["branch_condition"] = condition if condition
@@ -131,6 +132,8 @@ module Ripr
       end
       summary = Core::Classifier.summary(results)
       summary["static"] += runner.static
+      critical = config[:dry_run] ? [] : results.select { |mutant| critical_gap?(mutant, config) }
+      summary["critical_undetected"] = critical.size unless config[:critical].empty?
       run = { "since" => config[:since], "scope" => config[:scope], "framework" => runner.framework, "metrics" => runner.metrics }
       if reporters.include?("agent-v2") || (reporters.include?("text") && !config[:dry_run])
         triage = Triage.build(results, changed: runner.changed_source_lines, public_subjects: runner.public_subjects)
@@ -139,7 +142,7 @@ module Ripr
       reporters.each do |name|
         case name
         when "text"
-          write_text(stdout, results, summary, runner.metrics, triage, matrix, dry_run: config[:dry_run])
+          write_text(stdout, results, summary, runner.metrics, triage, matrix, dry_run: config[:dry_run], critical: critical)
         when "agent"
           stdout.puts JSON.generate(agent(results, run, summary, config: config))
         when "agent-v2"
@@ -148,7 +151,8 @@ module Ripr
           stdout.puts JSON.generate(report)
         when "github"
           results.each do |mutant|
-            next unless HINTS.key?(mutant["status"])
+            critical_gap = critical.include?(mutant)
+            next unless critical_gap || HINTS.key?(mutant["status"])
 
             location = mutant.fetch("location")
             path = location.fetch("file")
@@ -159,8 +163,8 @@ module Ripr
             message = "#{mutant['original']} → #{mutant['mutated']}"
             message += ". #{load_note(mutant)}" if mutant["load_reached"]
             message = annotation(message)
-            stdout.puts "::warning file=#{file},line=#{location['line']},col=#{location['column']}," \
-                        "title=ripr #{mutant['status']}::#{message}"
+            stdout.puts "::#{critical_gap ? 'error' : 'warning'} file=#{file},line=#{location['line']},col=#{location['column']}," \
+                        "title=ripr #{'critical ' if critical_gap}#{mutant['status']}::#{message}"
           end
         when "json", "html"
           FileUtils.mkdir_p(config[:report_dir])
@@ -175,13 +179,21 @@ module Ripr
       summary
     end
 
-    def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:)
+    def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:, critical: [])
       stdout.puts "Killed #{summary['killed']} · Survived #{summary['survived']} " \
                   "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
       stdout.puts "Reused #{metrics['reused']} · Baseline #{metrics['baseline_tests_run']} tests · " \
                   "#{summary['static']} static variants excluded"
       stdout.puts "Not tested #{summary['pending']}" if summary["pending"].positive?
       return results.each { |mutant| write_gap(stdout, mutant) } if dry_run
+
+      unless critical.empty?
+        stdout.puts "Not detected in critical files: #{critical.size}"
+        critical.each do |mutant|
+          file, line = mutant.fetch("location").values_at("file", "line")
+          stdout.puts "  #{mutant['status'].tr('_', ' ')} #{file}:#{line} id=#{mutant['id']}"
+        end
+      end
 
       groups = triage.gaps.group_by { |mutant| [mutant.fetch("location").fetch("file"), mutant.fetch("subject")] }
       triage.method_cards.each do |method|
@@ -215,6 +227,10 @@ module Ripr
       end
       stdout.puts "  #{comparison_message(mutant)}" if mutant[:comparison_inputs]
       stdout.puts "  #{load_note(mutant)}" if mutant["load_reached"]
+    end
+
+    def self.critical_gap?(mutant, config)
+      !%w[killed timeout accepted static invalid].include?(mutant.fetch("status")) && config.critical?(mutant)
     end
 
     def self.annotation(value, property: false)
@@ -314,7 +330,7 @@ module Ripr
     end
 
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
-                         :describe_exit, :display_value, :ruby_value, :token_bytes, :write_text, :write_gap
+                         :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :write_text, :write_gap
 
     def self.html(report)
       HTML.render(report)

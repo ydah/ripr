@@ -62,6 +62,17 @@ With the composite action, set `reach-map: record` on default-branch pushes or a
 
 Both modes keep the Ruby, Bundler, locale, and workspace environment and drop other variables. Set the same space-separated `reach-map-env` list in both workflows for additional inputs such as `RAILS_ENV` or project-specific test settings. The CLI checks the full resulting environment before using the map.
 
+## Critical files
+
+A project-wide score hides where the gaps are. For code such as permission checks or money calculations, require that every mutation is detected or accepted with a reason:
+
+```yaml
+critical:
+  - app/policies/**/*.rb
+```
+
+ripr exits with code 2 when a mutation in these files survives, fails with an error, or is still `pending`. The `text` report lists them first, and the `github` reporter marks them as errors. Only selected mutations count, so `--since` checks the changed code. Patterns follow the same rules as `exclude`, and a pattern that matches no file is an error.
+
 ## Sharding
 
 Prepare a shard plan once, then pass `.ripr/shard-plan.json` to each shard job.
@@ -93,5 +104,6 @@ When `--include-tests-diff` finds changed tests, sharding selects all candidate 
 | 2 | A quality gate failed. |
 | 3 | Internal execution error. |
 | 4 | Baseline tests failed. |
+| 130 | Interrupted with Ctrl-C. The reports cover the finished mutations. |
 
-Timeouts count as detected mutations. Errors remain in the score denominator. Accepted, static, and invalid mutations are excluded.
+Timeouts count as detected mutations. Errors remain in the score denominator. Accepted, static, invalid, and pending mutations are excluded.

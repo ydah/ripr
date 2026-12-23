@@ -129,6 +129,9 @@ ripr [COMMAND] [options] [PATHS...]
 `--threshold N`
 : Exit with code 2 when the mutation score is below `N`.
 
+`--critical GLOB`
+: Exit with code 2 when a mutation in a matching file is neither detected nor accepted. Repeatable. See [Critical files](ci.md#critical-files).
+
 `--fail-on-survived`
 : Exit with code 2 when any selected mutation survives.
 

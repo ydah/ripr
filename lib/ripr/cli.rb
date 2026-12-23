@@ -76,6 +76,9 @@ module Ripr
         options.on("--reporter NAME") { |v| (@overrides[:reporters] ||= []) << v }
         options.on("--report-dir DIR") { |v| @overrides[:report_dir] = v }
         options.on("--only IDS") { |v| @overrides[:only] = v.split(",") }
+        options.on("--critical GLOB", "Require every mutation in matching files to be detected (repeatable)") do |pattern|
+          (@overrides[:critical] ||= []) << pattern
+        end
         options.on("--threshold N", Float) { |v| @overrides[:thresholds] = { "break" => v } }
         options.on("--timeout-factor F", Float) { |v| (@overrides[:timeout] ||= {})["factor"] = v }
         options.on("--timeout-base MS", Float, "Set the base timeout in milliseconds (at least 60000 for a baseline)") do |v|
@@ -162,6 +165,7 @@ module Ripr
     end
 
     def quality_exit(config, summary)
+      return 2 if summary.fetch("critical_undetected", 0).positive?
       return 2 if config[:fail_on_survived] && summary.fetch("survived").positive?
       return 2 if config[:thresholds]["break"] && Core::Classifier.score(summary) < config[:thresholds].fetch("break")
 
