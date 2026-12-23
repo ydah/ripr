@@ -26,7 +26,10 @@ RSpec.describe "ripr select-tests" do
       write(directory, "lib/sample.rb", <<~RUBY)
         module Sample
           LIMIT = 3
-          def self.sum = 3 + 2
+          def self.sum
+            3 + 2
+          end
+
           def self.positive? = 3 >= 2
         end
       RUBY
@@ -53,7 +56,7 @@ RSpec.describe "ripr select-tests" do
   it "prints the files whose tests reach a changed method" do
     with_project do |directory|
       ripr(directory, "reach-map")
-      edit(directory, "3 + 2", "4 + 2")
+      edit(directory, "3 + 2", "total = 4\n    total + 2")
       files, error = ripr(directory, "select-tests", "--since", "HEAD")
       expect(files).to eq(["test/sum_test.rb"])
       expect(error).to be_empty

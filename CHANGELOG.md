@@ -9,6 +9,7 @@
 - Keep finished results when a run is interrupted with Ctrl-C.
 - Add `call_removal` to `--operators full`.
 - Warn about acceptances that match no mutation.
+- Keep reach maps usable when an edit changes the number of lines in a method. `--call-graph-reuse` also tolerates moved methods when the edit leaves the mutation sites unchanged.
 - Split the baseline across workers outside Rails.
 - Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
 - Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.

@@ -278,7 +278,7 @@ module Ripr
         return if @config[:baseline_runs] > 1
 
         require_relative "../core/call_graph"
-        @call_graph = Core::CallGraph.new(@sources, rails: @config[:rails])
+        @call_graph = Core::CallGraph.new(@sources, rails: @config[:rails], tests: ["{test,spec}/**/*", *@config[:tests]])
       end
 
       def prepare_reach_selection(selection)

@@ -29,6 +29,9 @@ module Ripr
         }
       }.freeze
 
+      # Code that can observe its own line numbers, so that moving a method may change its behavior.
+      LINE_READS = /\b(?:__LINE__|caller|caller_locations|source_location|backtrace|backtrace_locations|lineno)\b/n
+
       attr_reader :structure_hash
 
       def initialize(sources, settings = {})
@@ -37,6 +40,8 @@ module Ripr
         @hashes = {}
         @lines = {}
         @deferred_methods = []
+        tests = Dir.glob(settings.fetch(:tests, [])).select { |path| path.end_with?(".rb") && File.file?(path) }
+        @line_sensitive = (sources.values + tests.map { |path| File.binread(path) }).any? { |source| source.b.match?(LINE_READS) }
         layouts = sources.sort.map { |path, source| inventory(path, source) }
         @structure_hash = Digest::SHA256.hexdigest(Marshal.dump(layouts)) unless layouts.include?(nil)
       end
@@ -99,13 +104,13 @@ module Ripr
         @lines[path] = {}
         sections = [path]
         cursor = 0
-        editable_methods(parsed.value).sort_by { |node, _| node.location.start_offset }.each do |node, kind|
+        editable_methods(parsed.value).sort_by { |node, _| node.location.start_offset }.each_with_index do |(node, kind), index|
           location = node.body.location
           definition = node.location
           sections << source.byteslice(cursor...location.start_offset)
-          sections << [definition.start_line, definition.start_column, location.start_line, location.end_line]
+          sections << [definition.start_line, location.start_line, location.end_line] if @line_sensitive
           cursor = location.end_offset
-          key = "#{path.bytesize}:#{path}:#{definition.start_line}:#{definition.start_column}:#{node.name}".freeze
+          key = "#{path.bytesize}:#{path}:#{index}:#{node.name}".freeze
           @hashes[key] = Digest::SHA256.hexdigest(location.slice).freeze
           @deferred_methods << key if kind == :deferred
           (definition.start_line..definition.end_line).each { |line| (@lines[path][line] ||= []) << key }

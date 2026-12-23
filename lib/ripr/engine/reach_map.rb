@@ -67,12 +67,12 @@ module Ripr
 
       def initialize(sources, config)
         @root = Dir.pwd
-        @graph = Core::CallGraph.new(sources)
+        @test_patterns = TEST_INPUTS + Array(config[:tests])
+        @graph = Core::CallGraph.new(sources, tests: @test_patterns)
         raise ArgumentError, "reach-map requires parseable project Ruby files" if sources.empty? || !@graph.structure_hash
 
         @sources = sources.to_h { |path, source| [relative_input(path), digest(source)] }
         @boot = config[:boot]
-        @test_patterns = TEST_INPUTS + Array(config[:tests])
         @test_inputs = glob_fingerprints(@test_patterns)
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints

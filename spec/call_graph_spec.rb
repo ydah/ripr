@@ -62,11 +62,45 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(invalid.trace { :original_result }).to eq([:original_result, nil])
   end
 
-  it "invalidates changes to the first byte or to a definition's column" do
+  it "keeps method identities when an edited body changes its line count" do
+    old_graph = graph(source)
+    longer = graph(source.sub("leaf(value * CONSTANT)", "value += 0\n  leaf(value * CONSTANT)"))
+    expect(longer.structure_hash).to eq(old_graph.structure_hash)
+    expect(longer.method_hashes.keys).to eq(old_graph.method_hashes.keys)
+    changed = longer.method_hashes.reject { |key, digest| old_graph.method_hashes[key] == digest }
+    expect(changed.keys).to eq(old_graph.methods_at(path, 2, :root))
+    expect(longer.methods_at(path, 6, :leaf)).to eq(old_graph.methods_at(path, 5, :leaf))
+  end
+
+  it "invalidates moved methods when the project reads line numbers" do
+    %w[__LINE__ caller(0) method(:root).source_location].each do |read|
+      code = source.sub("42", read)
+      expect(graph(code.sub("leaf(value *", "value += 0\n  leaf(value *")).structure_hash).not_to eq(graph(code).structure_hash)
+      expect(graph(code.sub("value + 2", "value + 5")).structure_hash).to eq(graph(code).structure_hash)
+    end
+  end
+
+  it "invalidates moved methods when a test reads line numbers" do
+    Dir.mktmpdir do |directory|
+      test = File.join(directory, "sample_test.rb")
+      moved = source.sub("leaf(value *", "value += 0\n  leaf(value *")
+      { "leaf(1)" => true, "method(:leaf).source_location" => false }.each do |code, same|
+        File.write(test, code)
+        hashes = [source, moved].map { |lib| described_class.new({ path => lib }, tests: [test]).structure_hash }
+        expect(hashes.uniq.one?).to be(same)
+      end
+    end
+  end
+
+  it "invalidates changes to the first byte and separates definitions on one line" do
     code = "1.to_s\ndef self.first = 2; def self.second = 3\n"
     current = graph(code)
     expect(graph(code.sub("1.to_s", "9.to_s")).structure_hash).not_to eq(current.structure_hash)
-    expect(graph(code.sub("first = 2", "first = 200")).structure_hash).not_to eq(current.structure_hash)
+
+    edited = graph(code.sub("first = 2", "first = 200"))
+    expect(edited.structure_hash).to eq(current.structure_hash)
+    changed = edited.method_hashes.reject { |key, digest| current.method_hashes[key] == digest }
+    expect(changed.keys).to eq(current.methods_at(path, 2, :first))
   end
 
   it "includes class-body closures in the structure hash" do
