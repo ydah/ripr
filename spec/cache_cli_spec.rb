@@ -377,10 +377,12 @@ RSpec.describe "incremental ripr commands" do
       report, = command(directory, "--since", "HEAD", "--scope", "node")
       expect(report.fetch("gaps")).to be_empty
       expect(report.fetch("summary").fetch("not_reached")).to eq(0)
-      report, = command(directory, "--since", "HEAD", "--scope", "method")
+      report, error = command(directory, "--since", "HEAD", "--scope", "method")
       expect(report.fetch("gaps").map { |gap| gap.fetch("subject") }).to eq(["Sample.adult?"])
-      report, = command(directory, "--full", "--since", "HEAD", "--scope", "node")
+      expect(error).not_to include("--full")
+      report, error = command(directory, "--full", "--since", "HEAD", "--scope", "node")
       expect(report.fetch("gaps").map { |gap| gap.fetch("subject") }).to include("Sample.adult?")
+      expect(error).to include("ripr: --full ignores --since and selects every mutation\n")
     end
   end
 
