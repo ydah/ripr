@@ -386,6 +386,26 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "lists only the mutations that --since or --only selects" do
+    with_project do |directory|
+      File.write(File.join(directory, "lib/extra.rb"), "module Extra; def self.adult?(age); age >= 18; end; end\n")
+      listed = lambda do |*arguments|
+        _, error, status = Open3.capture3(RbConfig.ruby, executable, "list", "mutants", "--operators", "comparison", *arguments,
+                                          "--reporter", "json", "--report-dir", "out", chdir: directory)
+        expect(status).to be_success, error
+        files = JSON.parse(File.read(File.join(directory, "out/mutation.json"))).fetch("files")
+        files.transform_values { |file| file.fetch("mutants").map { |mutant| mutant.fetch("id") } }.reject { |_, ids| ids.empty? }
+      end
+
+      all = listed.call
+      expect(all.keys).to include("lib/extra.rb", "lib/sample.rb")
+      expect(listed.call("--since", "HEAD")).to eq(all.slice("lib/extra.rb"))
+
+      id = all.fetch("lib/sample.rb").first
+      expect(listed.call("--only", id)).to eq("lib/sample.rb" => [id])
+    end
+  end
+
   it "selects new source files and validates --only ids" do
     with_project do |directory|
       File.write(File.join(directory, "lib/extra file.rb"), "module Extra; def self.adult?(age); age >= 18; end; end\n")

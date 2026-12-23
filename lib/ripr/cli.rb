@@ -143,13 +143,9 @@ module Ripr
       return list_skipped(runner) if @list_skipped
 
       runner.plan
-      results = if command == "list"
-                  runner.mutants.map { |mutant| mutant.to_record.merge("status" => "planned") }
-                else
-                  runner.call do |done, total|
-                    @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}" if @stderr.tty?
-                  end
-                end
+      results = runner.call do |done, total|
+        @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}" if @stderr.tty?
+      end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
       report_started = runner.profile&.now
       summary = Reporters.write(results, runner, config, stdout: @stdout,
