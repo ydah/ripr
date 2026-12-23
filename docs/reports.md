@@ -41,6 +41,18 @@ Rerun a single mutation by ID after changing a test:
 bundle exec ripr --only MUTANT_ID --reporter agent-v2
 ```
 
+## Comparing tests
+
+`--kill-matrix` runs every relevant test for each mutation and lists tests that:
+
+- kill no mutation
+- kill only mutations that one other test also kills
+- kill exactly the same mutations as another test
+
+The `text` reporter prints the lists, and `agent-v2` adds them as `kill_matrix`. ripr leaves out a test when a mutation it reaches timed out, failed with an error, or was not tested.
+
+Treat the lists as candidates for review. Mutations do not cover everything that a test checks, and two tests with the same kills can document different requirements.
+
 ## Agent skill
 
 ripr bundles a skill that teaches coding agents to work through gaps. Install it with:

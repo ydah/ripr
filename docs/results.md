@@ -21,13 +21,20 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 | Verdict | Meaning | Score |
 | --- | --- | --- |
 | `killed` | A test failed with the mutation active. | Detected |
-| `timeout` | The tests exceeded the timeout with the mutation active. | Detected |
+| `timeout` | The tests kept looping or exceeded the timeout with the mutation active. | Detected |
 | `error` | The run failed for a reason other than a test failure, such as a crash while loading. | Counted, not detected |
 | `accepted` | The mutation is recorded as equivalent in `ripr.accepted.yml`. | Excluded |
 | `static` | A load-time mutation that ripr did not run. Use `--static` to run supported ones. | Excluded |
 | `invalid` | The mutated source does not parse, or a type checker rejects it. | Excluded |
+| `pending` | The time budget ran out or the run was interrupted before the tests finished. | Excluded |
 
-The mutation score is the share of detected mutations among the counted ones.
+The mutation score is the share of detected mutations among the counted ones. With `pending` mutations, the score and `--threshold` cover only the mutations that were tested.
+
+ripr stops a test that evaluates at least 100,000 instrumented expressions and 100 times as many as in the baseline. It repeats any other timeout once with three times the time limit, so that a busy machine does not count as a detected mutation.
+
+## Interrupting a run
+
+Press Ctrl-C once while mutation tests run to stop starting new ones. ripr waits for the running tests, writes the reports, and exits with code 130. The next run reuses the finished results. Press Ctrl-C again to stop immediately.
 
 ## Suggested inputs
 
@@ -58,7 +65,7 @@ Some mutations cannot change behavior. Accept one with a reason:
 bundle exec ripr accept MUTANT_ID --reason "Why the documented behavior makes this equivalent"
 ```
 
-Track `ripr.accepted.yml` in your project. A change to the method invalidates its acceptance.
+Track `ripr.accepted.yml` in your project. A change to the method invalidates its acceptance. ripr warns about acceptances that match no mutation.
 
 For source-level exclusions, use `ripr:disable-line` or `ripr:disable-next-line` with an operator and a reason.
 

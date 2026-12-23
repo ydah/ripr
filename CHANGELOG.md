@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Compare tests by the mutations they kill with `--kill-matrix`.
+- Stop starting mutation tests after `--time-budget`, and finish the pending mutations in a later run.
+- Keep finished results when a run is interrupted with Ctrl-C.
+- Add `call_removal` to `--operators full`.
+- Warn about acceptances that match no mutation.
+- Split the baseline across workers outside Rails.
+- Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
+- Describe failed Minitest comparisons without starting an external diff command.
+- Keep running when a signal interrupts reading a worker's result.
+
 ## 0.3.0 — 2026-12-13
 
 - Record reach maps on a base revision and select baseline tests from them with `--reach-map`, including from the GitHub Action.

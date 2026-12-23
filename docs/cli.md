@@ -76,6 +76,9 @@ ripr [COMMAND] [options] [PATHS...]
 `--timeout-base MS`
 : Milliseconds added to every mutation's timeout. Defaults to `1000`. The baseline timeout is at least 60000.
 
+`--time-budget SECONDS`
+: Stop starting mutation tests this many seconds after the baseline. Tests that are already running finish. The remaining mutations are `pending`, and a later run tests them. Cannot be combined with `--shard`.
+
 `--baseline-runs N`
 : Repeat the baseline to detect changes in test outcomes, mutation reach, or infection. ripr warns about unstable tests and validates the remaining tests before running mutations. Warnings list observed clock or random calls as clues. This mode bypasses the cache and verifies kills on the original code.
 
@@ -84,6 +87,9 @@ ripr [COMMAND] [options] [PATHS...]
 
 `--verify-not-infected`
 : Run the relevant tests against mutations classified as `not_infected`.
+
+`--kill-matrix`
+: Run every relevant test for each mutation instead of stopping at the first failure, and compare the tests by the mutations they kill. See [Comparing tests](reports.md#comparing-tests).
 
 `--typecheck CHECKER`
 : `sorbet` or `rbs`. Check mutations in a temporary copy with `srb tc` or `steep check` and mark rejected ones as invalid. The original project must pass its check.

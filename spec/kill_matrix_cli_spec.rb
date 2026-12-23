@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "json"
+require "json_schemer"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -72,6 +73,8 @@ RSpec.describe "Kill matrix" do
         expect(run.call).not_to have_key("kill_matrix")
         report = run.call("--kill-matrix")
         expect(report.dig("run", "metrics", "reused")).to eq(0)
+        schema = JSONSchemer.schema(Pathname.new(File.expand_path("../schema/agent-v2.json", __dir__)))
+        expect(schema.validate(report).to_a).to be_empty
         matrix = report.fetch("kill_matrix")
         expect(matrix).to include("mutations" => 1, "excluded" => 0)
         expect(matrix.fetch("duplicates").map(&:size)).to eq([2])
