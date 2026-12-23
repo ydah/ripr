@@ -39,6 +39,7 @@ bundle exec ripr list operators --operators full        # print the names
 | `collection_query` | Swaps `select` ↔ `reject`, `min` ↔ `max`, and `any?` ↔ `all?`. | `list.any?` → `list.all?` |
 | `collection_none` | Swaps `any?` ↔ `none?`. | `list.any?` → `list.none?` |
 | `predicate_method` | Swaps `positive?` ↔ `negative?` and `present?` ↔ `blank?`, and negates `zero?`. | `n.zero?` → `!(n.zero?)` |
+| `call_removal` | Drops a call without arguments that tidies or orders its receiver: `strip`, `lstrip`, `rstrip`, `chomp`, `downcase`, `upcase`, `capitalize`, `sort`, `sort_by`, `uniq`, `compact`, `flatten`, `reverse`, `abs`, `round`, `floor`, or `ceil`. | `names.sort` → `names` |
 | `fetch_index` | Replaces `fetch` with `[]`, which returns `nil` instead of raising. | `h.fetch(:a)` → `h[:a]` |
 | `safe_navigation` | Replaces `&.` with `.`. | `user&.name` → `user.name` |
 | `compound_assignment` | Swaps the operator of a compound assignment. | `n += 1` → `n -= 1` |

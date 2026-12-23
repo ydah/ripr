@@ -10,6 +10,8 @@ module Ripr
       LOGICAL_ASSIGNMENTS = %i[local_variable instance_variable class_variable global_variable constant constant_path call index]
                             .product(%i[or and]).map { |target, operator| :"#{target}_#{operator}_write_node" }.freeze
       PREDICATES = { positive?: "negative?", negative?: "positive?", present?: "blank?", blank?: "present?" }.freeze
+      REMOVABLE_CALLS = %i[strip lstrip rstrip chomp downcase upcase capitalize sort sort_by uniq compact flatten reverse
+                           abs round floor ceil].freeze
 
       Definition = Data.define(:node_types, :matcher, :variants, :mode, :infection_condition, :comparator, :instrument_template) do
         def variants_for(node, parent = nil)
@@ -173,6 +175,14 @@ module Ripr
         replacement ? [[node, nil, replacement, node.message_loc]] : []
       end
 
+      def self.removable_call?(node, _parent)
+        REMOVABLE_CALLS.include?(node.name) && collection_query?(node, nil)
+      end
+
+      def self.call_removal_variants(node)
+        [[node, nil, node.receiver.location.slice, node.location]]
+      end
+
       def self.fetch_index?(node, _parent)
         return false unless node.name == :fetch && plain_call?(node) && node.opening_loc && !node.block
 
@@ -250,6 +260,7 @@ module Ripr
         ),
         "collection_none" => definition({ any?: "none?", none?: "any?" }.freeze, nodes: [:call_node], matcher: method(:collection_query?)),
         "predicate_method" => definition(method(:predicate_variants), nodes: [:call_node], matcher: method(:predicate_call?)),
+        "call_removal" => definition(method(:call_removal_variants), nodes: [:call_node], matcher: method(:removable_call?)),
         "fetch_index" => definition(method(:fetch_index_variants), nodes: [:call_node], matcher: method(:fetch_index?)),
         "safe_navigation" => definition(method(:safe_navigation_variants), nodes: [:call_node], matcher: method(:safe_navigation?)),
         "compound_assignment" => definition(
@@ -298,7 +309,8 @@ module Ripr
                            :condition_variants, :execution_expression?, :nil_variants, :single_line?, :string_literal?, :string_variants,
                            :regexp_literal?, :regexp_variants, :collection_literal?, :collection_variants, :collection_call?,
                            :range_expression?, :range_variants, :plain_call?, :collection_query?, :predicate_call?, :predicate_variants,
-                           :fetch_index?, :fetch_index_variants, :safe_navigation?, :safe_navigation_variants, :compound_variants,
+                           :removable_call?, :call_removal_variants, :fetch_index?, :fetch_index_variants, :safe_navigation?,
+                           :safe_navigation_variants, :compound_variants,
                            :logical_assignment_variants, :case_in_variants, :case_variants
     end
   end

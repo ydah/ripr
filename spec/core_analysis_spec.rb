@@ -327,7 +327,7 @@ RSpec.describe "Core source analysis" do
         count += 2
         case count
         when 3 then ["ready", /pattern/, {key: items&.first}, items.first]
-        else [1..count, count.positive?, items.min, items.fetch(0)]
+        else [1..count, count.positive?, items.min, items.sort, items.fetch(0)]
         end
       end
     RUBY

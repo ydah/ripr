@@ -32,9 +32,15 @@ RSpec.describe "optional mutation operators" do
                                       return_nil statement_removal])
     expect(operators::FULL_NAMES - operators::NAMES).to eq(%w[string_literal regexp_literal collection_literal collection_method
                                                               range_endpoint collection_query collection_none predicate_method
-                                                              fetch_index safe_navigation compound_assignment logical_assignment
-                                                              case_when case_in])
+                                                              call_removal fetch_index safe_navigation compound_assignment
+                                                              logical_assignment case_when case_in])
     expect(analyze('def value; ["a", /b/]; end').fetch(:mutants).map { |mutant| mutant[:operator] }).to eq(["return_nil"])
+  end
+
+  it "removes only calls that keep the kind of value" do
+    source = "def value(list, name); sort; list&.sort; name.strip!; list.flatten(1); list.map(&:to_s); name.downcase; end"
+    mutants = analyze(source, operators: ["call_removal"]).fetch(:mutants)
+    expect(mutants.map { |mutant| mutant.values_at(:original, :mutated) }).to eq([["name.downcase", "name"]])
   end
 
   [
@@ -43,6 +49,9 @@ RSpec.describe "optional mutation operators" do
     ["collection_literal", "def self.value; [1, 2]; end", [], [1, 2], []],
     ["collection_literal", "def self.value; { count: 3 }; end", [], { count: 3 }, {}],
     ["collection_method", "def self.value(list); list.first; end", [[1, 2]], 1, 2],
+    ["call_removal", "def self.value(list); list.sort; end", [[2, 1]], [1, 2], [2, 1]],
+    ["call_removal", "def self.value(list); list.sort_by { |item| -item }.first; end", [[1, 2]], 2, 1],
+    ["call_removal", "def self.value(name); name.strip.length; end", [" a "], 1, 3],
     ["compound_assignment", "def self.value(count); count += 2; end", [8], 10, 6],
     ["case_when", "def self.value(n); case n; when 2 then :yes; else :no; end; end", [2], :yes, :no],
     ["case_when", "def self.value(n); case; when n then :yes; else :no; end; end", [true], :yes, :no]
