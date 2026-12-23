@@ -170,6 +170,38 @@ if ENV["RIPR_TEST_RAILS"]
       expect(workers).to contain_exactly("worker-", "worker-2")
     end
 
+    it "diagnoses method exits in both Rails workers and keeps each test selection in one of them" do
+      report, slots = run_fixture(<<~'RUBY')
+        require "ripr/cli"
+        require "stringio"
+
+        File.open("app/models/widget.rb", "a") do |file|
+          file.puts "class Widget; def restock = self.stock = 5; def sell = self.stock = 0; end"
+        end
+        File.write("test/widget_test.rb", <<~'TEST')
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            setup { File.write("slots", "#{name} #{ENV.fetch('TEST_ENV_NUMBER').inspect}\n", mode: "a") }
+
+            def test_restock = Widget.new.restock
+            def test_sell = Widget.new.sell
+          end
+        TEST
+
+        output = StringIO.new
+        Ripr::CLI.start(%w[--rails --jobs 2 --operators return_nil --reporter agent-v2], stdout: output)
+        puts JSON.generate([JSON.parse(output.string), File.readlines("slots", chomp: true).map(&:split)])
+      RUBY
+
+      expect(report.fetch("gaps").to_h { |gap| gap.values_at("subject", "stage") })
+        .to include("Widget#restock" => "not_revealed", "Widget#sell" => "not_revealed")
+      diagnosis_slots = slots.group_by(&:first).transform_values { |runs| runs.last(3).map(&:last).uniq }
+      expect(diagnosis_slots.keys).to contain_exactly("test_restock", "test_sell")
+      expect(diagnosis_slots.values).to contain_exactly(['""'], ['"2"'])
+    end
+
     it "restores the same Rails test database and worker identity on repeated baselines" do
       code, report, created_test_database = run_fixture(<<~RUBY)
         require "ripr/cli"
