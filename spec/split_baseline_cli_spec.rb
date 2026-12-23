@@ -1,0 +1,93 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+
+RSpec.describe "Baseline split across workers" do
+  let(:executable) { File.expand_path("../exe/ripr", __dir__) }
+
+  def with_project(test_source)
+    Dir.mktmpdir("ripr-split-baseline") do |directory|
+      Dir.mkdir(File.join(directory, "lib"))
+      Dir.mkdir(File.join(directory, "test"))
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+          def self.greeting(name) = name == "" ? "hello" : name
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        #{test_source}
+      RUBY
+      yield directory
+    end
+  end
+
+  def run_ripr(directory, *arguments)
+    Open3.capture3(RbConfig.ruby, executable, "--full", "--operators", "comparison", "--reporter", "agent-v2", *arguments, chdir: directory)
+  end
+
+  def probe(directory)
+    JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("baseline").fetch("probe")
+  end
+
+  it "observes the same reach, infection, and samples as a run in one process" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        6.times do |index|
+          define_method("test_age_\#{index}") do
+            File.write("processes", "\#{Process.pid}\\n", mode: "a")
+            assert_equal index >= 2, Sample.adult?(16 + index)
+          end
+          define_method("test_name_\#{index}") { assert Sample.greeting("n\#{index}") }
+        end
+      end
+    RUBY
+      observations = %w[1 3].map do |jobs|
+        File.write(File.join(directory, "processes"), "")
+        output, error, status = run_ripr(directory, "--jobs", jobs)
+        expect(status).to be_success, error
+        expect(error).to be_empty
+        processes = File.readlines(File.join(directory, "processes"), chomp: true).first(6).uniq
+        [processes.length, JSON.parse(output).fetch("summary"), probe(directory)]
+      end
+
+      serial, split = observations
+      expect(serial.first).to eq(1)
+      expect(split.first).to be > 1
+      expect(split.drop(1)).to eq(serial.drop(1))
+    end
+  end
+
+  it "runs tests that need each other in one process and says so" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_a_prepares = assert($prepared = Sample.adult?(18))
+        def test_b_depends = assert($prepared)
+      end
+    RUBY
+      output, error, status = run_ripr(directory, "--jobs", "2")
+      expect(status).to be_success, error
+      expect(error).to include("ripr: baseline tests failed when split across workers and passed in one process")
+      expect(JSON.parse(output).fetch("summary")).to include("killed" => 1)
+    end
+  end
+
+  it "reports a failing test from the run in one process" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_adult = assert(Sample.adult?(18))
+        def test_wrong = assert(Sample.adult?(17), "seventeen is not adult")
+      end
+    RUBY
+      _, error, status = run_ripr(directory, "--jobs", "2")
+      expect(status.exitstatus).to eq(4)
+      expect(error).to include("baseline failed: SampleTest#test_wrong: seventeen is not adult")
+      expect(error).not_to include("split across workers")
+    end
+  end
+end

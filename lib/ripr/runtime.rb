@@ -328,6 +328,23 @@ module Ripr
   end
 
   class Probe
+    MAX_SAMPLES = 3
+
+    def self.empty_snapshot
+      { "reach" => {}, "infect" => {}, "samples" => {}, "load_reached" => [] }
+    end
+
+    def self.merge(earlier, later)
+      members = %w[reach infect].to_h do |key|
+        [key, earlier.fetch(key).merge(later.fetch(key)) { |_id, before, after| (before + after).uniq }]
+      end
+      samples = earlier.fetch("samples").merge(later.fetch("samples")) { |_site, before, after| (before + after).uniq.take(MAX_SAMPLES) }
+      strings = earlier.fetch("string_samples", {}).merge(later.fetch("string_samples", {})) { |_site, before, after| before | after }
+      strings = strings.to_h { |site, pairs| [site, pairs & samples.fetch(site, [])] }.reject { |_site, pairs| pairs.empty? }
+      merged = members.merge("samples" => samples, "load_reached" => earlier.fetch("load_reached") | later.fetch("load_reached"))
+      strings.empty? ? merged : merged.merge("string_samples" => strings)
+    end
+
     def initialize(site_table, samples: true)
       @site_table = site_table
       @record_samples = samples
@@ -357,7 +374,7 @@ module Ripr
       @mutex.synchronize do
         record_reach(site, test)
         safe_operands = nil
-        if variants && @record_samples && (@samples[site]&.size || 0) < 3
+        if variants && @record_samples && (@samples[site]&.size || 0) < MAX_SAMPLES
           safe_operands = Value.scalar?(left) && Value.scalar?(right)
           sample_operands(site, left, right) if safe_operands
         end

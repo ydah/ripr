@@ -41,10 +41,14 @@ module Ripr
         end
       end
 
+      def run_order
+        @examples.map(&:id)
+      end
+
       def run(ids = nil, fail_fast: false, record_outcomes: false)
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => @output.string }] } if @load_failed
 
-        ids ||= @examples.map(&:id)
+        ids ||= run_order
         unknown = ids - @examples.map(&:id)
         raise ArgumentError, "unknown test IDs: #{unknown.join(', ')}" unless unknown.empty?
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => "No tests selected" }] } if ids.empty?

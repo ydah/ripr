@@ -20,26 +20,9 @@ module Ripr
       end
 
       def combine(fresh, load_reached: [])
-        fresh ||= { "tests" => {}, "probe" => empty_probe }
-        old_probe = @retained.empty? ? empty_probe : @previous.fetch("probe")
-        retained_ids = @retained.keys
-        dirty_ids = @retained.empty? ? [] : @previous.fetch("tests").keys - retained_ids
-        samples = old_probe.fetch("samples").reject do |site, _pairs|
-          old_probe.fetch("reach").fetch(site, []).intersect?(dirty_ids)
-        end
-        probe = {
-          "reach" => merge_members(old_probe.fetch("reach"), fresh.fetch("probe").fetch("reach"), retained_ids),
-          "infect" => merge_members(old_probe.fetch("infect"), fresh.fetch("probe").fetch("infect"), retained_ids),
-          "samples" => samples.merge(fresh.fetch("probe").fetch("samples")) { |_site, old, current| (old + current).uniq.take(3) },
-          "load_reached" => (old_probe.fetch("load_reached") + fresh.fetch("probe").fetch("load_reached") + load_reached).uniq
-        }
-        strings = old_probe.fetch("string_samples", {}).select { |site, _pairs| samples.key?(site) }
-                           .merge(fresh.fetch("probe").fetch("string_samples", {})) { |_site, old, current| (old + current).uniq }
-        strings = strings.filter_map do |site, pairs|
-          retained = pairs & probe.fetch("samples").fetch(site, [])
-          [site, retained] unless retained.empty?
-        end.to_h
-        probe["string_samples"] = strings unless strings.empty?
+        fresh ||= { "tests" => {}, "probe" => Probe.empty_snapshot }
+        probe = Probe.merge(retained_probe, fresh.fetch("probe"))
+        probe["load_reached"] |= load_reached
         { "success" => true, "failures" => [], "tests" => @retained.merge(fresh.fetch("tests")), "probe" => probe,
           "env_hash" => @env_hash, "source_hash" => @source_hash, "test_hashes" => @test_hashes }
       end
@@ -93,13 +76,18 @@ module Ripr
         end
       end
 
-      def merge_members(previous, current, retained_ids)
-        pruned = previous.transform_values { |ids| ids & retained_ids }.reject { |_site, ids| ids.empty? }
-        pruned.merge(current) { |_site, old, fresh| (old + fresh).uniq }
-      end
+      def retained_probe
+        return Probe.empty_snapshot if @retained.empty?
 
-      def empty_probe
-        { "reach" => {}, "infect" => {}, "samples" => {}, "load_reached" => [] }
+        probe = @previous.fetch("probe")
+        retained_ids = @retained.keys
+        dirty_ids = @previous.fetch("tests").keys - retained_ids
+        clean = ->(site, _pairs) { !probe.fetch("reach").fetch(site, []).intersect?(dirty_ids) }
+        members = %w[reach infect].to_h do |key|
+          [key, probe.fetch(key).transform_values { |ids| ids & retained_ids }.reject { |_id, ids| ids.empty? }]
+        end
+        probe.merge(members, "samples" => probe.fetch("samples").select(&clean),
+                             "string_samples" => probe.fetch("string_samples", {}).select(&clean))
       end
     end
   end

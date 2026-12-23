@@ -30,7 +30,8 @@ module Ripr
           changed_tests.empty? ? selected : candidates
         end
       end
-      private_constant :Selection
+      BASELINE_SLICES_PER_JOB = 2
+      private_constant :Selection, :BASELINE_SLICES_PER_JOB
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
@@ -355,7 +356,7 @@ module Ripr
             @shard_boot = @sharding.boot_identity(@framework, @test_files, discovered_tests(adapter), @rails, load_reached)
             @sharding.validate_boot!(@shard_boot) if @sharding.document
           end
-          prepare_baseline(adapter, probe_table, load_reached, deferred_cache:)
+          prepare_baseline(adapter, probe_table, load_reached, jobs: worker_config[:jobs], deferred_cache:)
           @profile&.phase("baseline", baseline_started)
           execute_selection(selection, adapter, worker_config, boot_ms, &)
         end
@@ -402,7 +403,7 @@ module Ripr
 
       def empty_baseline
         { "success" => true, "failures" => [], "tests" => {},
-          "probe" => { "reach" => {}, "infect" => {}, "samples" => {}, "load_reached" => [] } }
+          "probe" => Probe.empty_snapshot }
       end
 
       def write_shard_plan(selected, costs, boot)
@@ -620,7 +621,7 @@ module Ripr
         end
       end
 
-      def prepare_baseline(adapter, probe_table, load_reached, deferred_cache: nil)
+      def prepare_baseline(adapter, probe_table, load_reached, jobs:, deferred_cache: nil)
         if deferred_cache
           selected = reach_baseline(adapter, probe_table, load_reached)
           return use_reach_baseline(selected, load_reached) if selected
@@ -641,12 +642,12 @@ module Ripr
           @metrics["baseline_tests_run"] = stability.attempted_tests
         else
           fresh = reach_baseline(adapter, probe_table, load_reached) unless deferred_cache
-          fresh ||= probe_baseline(adapter, probe_table, cache.test_ids) unless cache.test_ids == []
+          fresh ||= split_baseline(adapter, probe_table, cache.test_ids, jobs) unless cache.test_ids == []
           @metrics["baseline_tests_run"] = fresh ? fresh.fetch("tests").length : 0
           if fresh && cache.reused_count.positive? && @cache.test_load_inputs_changed?(fresh.fetch("test_load_inputs"))
             @cache.discard_previous
             cache = BaselineCache.new(nil, **context, full: true)
-            fresh = probe_baseline(adapter, probe_table, nil)
+            fresh = split_baseline(adapter, probe_table, nil, jobs)
             @metrics["baseline_tests_run"] += fresh.fetch("tests").length
           end
         end
@@ -747,23 +748,50 @@ module Ripr
         nil
       end
 
+      # Consecutive slices merged in order give the observations of a run in one process.
+      def split_baseline(adapter, probe_table, ids, jobs)
+        ordered = ids || adapter.run_order
+        return probe_baseline(adapter, probe_table, ids) if jobs == 1 || ordered.length == 1 || @sharding || @rails
+
+        slices = ordered.each_slice(ordered.length.fdiv(jobs * BASELINE_SLICES_PER_JOB).ceil).to_a
+        outcomes = Child.batch(slices, jobs:, timeout: ->(_) { baseline_timeout_ms }) do |slice|
+          observe_baseline(adapter, probe_table, slice)
+        end.to_h
+        results = outcomes.values_at(*slices)
+        return results.reduce { |earlier, later| merge_baselines(earlier, later) } if results.all? { |result| result["success"] }
+
+        result = probe_baseline(adapter, probe_table, ids)
+        @warnings << "baseline tests failed when split across workers and passed in one process; check for tests that depend on each other"
+        result
+      end
+
+      def merge_baselines(earlier, later)
+        inputs = ResultCache.merge_load_inputs!(earlier.fetch("test_load_inputs").dup, later.fetch("test_load_inputs"))
+        { "success" => true, "failures" => [], "tests" => earlier.fetch("tests").merge(later.fetch("tests")),
+          "probe" => Probe.merge(earlier.fetch("probe"), later.fetch("probe")), "test_load_inputs" => inputs }
+      end
+
       def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false, reach_selection: nil)
         run_baseline(allow_failure: allow_failure) do
-          probe = Probe.new(probe_table, samples: @config[:samples])
-          R.probe = probe
-          run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
-          if reach_selection
-            result, compiled = reach_selection.capture_ruby_inputs(&run)
-            result["reach_inputs_match"] = result["success"] && reach_selection.matching_ruby_inputs?(compiled) &&
-                                           reach_selection.required_inputs_match?
-          elsif @sharding
-            result = run.call
-          else
-            result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
-            result["test_load_inputs"] = inputs
-          end
-          result.merge("probe" => probe.snapshot)
+          observe_baseline(adapter, probe_table, ids, record_outcomes:, reach_selection:)
         end
+      end
+
+      def observe_baseline(adapter, probe_table, ids, record_outcomes: false, reach_selection: nil)
+        probe = Probe.new(probe_table, samples: @config[:samples])
+        R.probe = probe
+        run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
+        if reach_selection
+          result, compiled = reach_selection.capture_ruby_inputs(&run)
+          result["reach_inputs_match"] = result["success"] && reach_selection.matching_ruby_inputs?(compiled) &&
+                                         reach_selection.required_inputs_match?
+        elsif @sharding
+          result = run.call
+        else
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
+          result["test_load_inputs"] = inputs
+        end
+        result.merge("probe" => probe.snapshot)
       end
 
       def verify_reach_setup_inputs!(inputs)
@@ -783,9 +811,12 @@ module Ripr
         raise ArgumentError, message
       end
 
+      def baseline_timeout_ms
+        [60_000, @config[:timeout].fetch("base_ms")].max + (@rails&.worker_timeout_ms || 0)
+      end
+
       def run_baseline(allow_failure: false, &)
-        timeout_ms = [60_000, @config[:timeout].fetch("base_ms")].max + (@rails&.worker_timeout_ms || 0)
-        result = Child.call(timeout_ms: timeout_ms, &)
+        result = Child.call(timeout_ms: baseline_timeout_ms, &)
         return result if result["success"] || allow_failure
 
         failures = result["failures"] || [result["error"] || result["status"]]

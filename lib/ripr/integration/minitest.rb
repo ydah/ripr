@@ -38,8 +38,12 @@ module Ripr
         end
       end
 
+      def run_order
+        @cases.keys.sort
+      end
+
       def run(ids = nil, fail_fast: false, record_outcomes: false)
-        ids ||= @cases.keys.sort
+        ids ||= run_order
         unknown = ids.reject { |id| @cases.key?(id) }
         raise ArgumentError, "unknown test IDs: #{unknown.join(', ')}" unless unknown.empty?
 
