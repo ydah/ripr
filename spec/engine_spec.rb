@@ -102,6 +102,16 @@ RSpec.describe "mutation execution" do
     expect(other.fetch("started")).to be < first.fetch("finished")
   end
 
+  it "keeps reading a worker's result after a signal interrupts the read" do
+    reads = ['{"value":', Errno::EINTR, "1}", Errno::EINTR, EOFError]
+    reader = instance_double(IO)
+    allow(reader).to receive(:read_nonblock) { reads.shift.then { |read| read.is_a?(String) ? read : raise(read) } }
+    state = { reader: reader, buffer: +"" }
+
+    Ripr::Engine::Child.drain(state)
+    expect(state).to include(buffer: '{"value":1}', eof: true)
+  end
+
   it "stops and reaps a timed-out worker before it can finish" do
     Dir.mktmpdir do |directory|
       worker_pid = File.join(directory, "worker.pid")

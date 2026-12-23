@@ -98,6 +98,8 @@ module Ripr
 
       def self.drain(state)
         loop { state.fetch(:buffer) << state.fetch(:reader).read_nonblock(65_536) }
+      rescue Errno::EINTR
+        retry
       rescue IO::WaitReadable
         nil
       rescue EOFError
