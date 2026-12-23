@@ -99,6 +99,9 @@ module Ripr
         return false unless @fingerprints.fetch(record["full_id"]) == ShardPlan.mutation_fingerprint(record)
 
         killer = record["killed_by"]
+        killers = record.fetch("killers", [])
+        return false unless killers.is_a?(Array) && killers.all? { |id| @tests.key?(id) }
+
         (killer.nil? || @tests.key?(killer)) && valid_observations?(record) && MethodExits.valid_proof?(record)
       end
 

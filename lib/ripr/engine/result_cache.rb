@@ -75,6 +75,8 @@ module Ripr
         return if @config[:verify_not_infected] && record.is_a?(Hash) && record["status"] == "not_infected"
         return if @config[:verify_killed] && record.is_a?(Hash) && record["status"] == "killed"
 
+        return if @config[:kill_matrix] && record.is_a?(Hash) && record["status"] == "killed" && !record.key?("killers")
+
         exact = Core::ReusePlanner.reusable?(record, mutant, env_hash: @env_hash, test_hashes: @test_hashes)
         return unless exact || reusable_graph?(record, mutant, probe)
         return unless valid_record?(record)
@@ -326,7 +328,7 @@ module Ripr
 
       def valid_record?(record)
         return false unless record.is_a?(Hash) && samples?(record["observed"]) && record["covering_tests"].is_a?(Array)
-        return false unless LiteralProducts.valid_proof?(record)
+        return false unless LiteralProducts.valid_proof?(record) && valid_killers?(record)
 
         return false unless record["covering_tests"].all? do |test|
           test.is_a?(Hash) && test["id"].is_a?(String) && !test["id"].empty? &&
@@ -334,6 +336,13 @@ module Ripr
         end
 
         MethodExits.valid_proof?(record)
+      end
+
+      def valid_killers?(record)
+        return true unless record.key?("killers")
+
+        killers = record["killers"]
+        killers.is_a?(Array) && killers.all?(String) && record["status"] == "killed" && killers.first == record["killed_by"]
       end
 
       def samples?(samples)

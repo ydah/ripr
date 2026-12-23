@@ -139,7 +139,7 @@ module Ripr
         active = [*active, reached] if reached
         with_project(active: active, track_cache_inputs: true) do |adapter, setup|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do
-            capture_load_output { adapter.run(test_ids, fail_fast: true, record_outcomes:) }
+            capture_load_output { adapter.run(test_ids, fail_fast: full_id.nil? || !@config[:kill_matrix], record_outcomes:) }
           end
           result["reached_tests"] = reached.keys if reached
           ResultCache.merge_load_inputs!(inputs, setup)

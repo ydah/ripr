@@ -87,7 +87,8 @@ module Ripr
         options.on("--boot FILE") { |v| @overrides[:boot] = v }
         options.on("--typecheck CHECKER") { |v| @overrides[:typecheck] = v }
         options.on("--profile", "Write profiling data to profile.json in the report directory") { @overrides[:profile] = true }
-        %w[full dry-run fail-on-survived verify-not-infected verify-killed rails include-tests-diff static call-graph-reuse].each do |name|
+        %w[full dry-run fail-on-survived verify-not-infected verify-killed rails include-tests-diff static call-graph-reuse
+           kill-matrix].each do |name|
           options.on("--#{name}") { @overrides[name.tr("-", "_").to_sym] = true }
         end
         options.on("--reason TEXT") { |v| @reason = v }

@@ -159,6 +159,8 @@ module Ripr
           result = mutant.except("test_ids", "verification_status").merge("status" => status,
                                                                           "killed_by" => failure.is_a?(Hash) ? failure["id"] : failure,
                                                                           "error" => error)
+          killers = outcome.fetch("failures", []).map { |entry| entry["id"] if entry.is_a?(Hash) } if @config[:kill_matrix]
+          result["killers"] = killers if status == "killed" && killers&.all?
           result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
@@ -221,6 +223,7 @@ module Ripr
         verification = mutant["verification_status"]
         track_reach = !original && (@verify_killed || !verification.nil?)
         record_outcomes = original || verification == "not_infected"
+        fail_fast = original || !@config[:kill_matrix]
         run = lambda do
           if mutant["static"]
             @static_run.call(original ? nil : mutant.fetch("full_id"), tests, record_outcomes:, track_reach:)
@@ -240,10 +243,10 @@ module Ripr
                 end
                 result.merge("exits" => exits, "implicit_returns" => returns)
               elsif @cache&.graph && !original
-                result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast: true, record_outcomes:) }
+                result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast:, record_outcomes:) }
                 result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
               else
-                adapter.run(tests, fail_fast: true, record_outcomes:)
+                adapter.run(tests, fail_fast:, record_outcomes:)
               end
             outcome["reached_tests"] = reached.keys if reached
             outcome

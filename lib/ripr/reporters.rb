@@ -8,6 +8,7 @@ require_relative "core/classifier"
 require_relative "core/input_suggestions"
 require_relative "core/operators"
 require_relative "reporters/html"
+require_relative "reporters/kill_matrix"
 require_relative "reporters/triage"
 require_relative "reporters/comparison_inputs"
 require_relative "reporters/literal_inputs"
@@ -134,14 +135,17 @@ module Ripr
       if reporters.include?("agent-v2") || (reporters.include?("text") && !config[:dry_run])
         triage = Triage.build(results, changed: runner.changed_source_lines, public_subjects: runner.public_subjects)
       end
+      matrix = KillMatrix.build(results) if config[:kill_matrix] && !config[:dry_run]
       reporters.each do |name|
         case name
         when "text"
-          write_text(stdout, results, summary, runner.metrics, triage, dry_run: config[:dry_run])
+          write_text(stdout, results, summary, runner.metrics, triage, matrix, dry_run: config[:dry_run])
         when "agent"
           stdout.puts JSON.generate(agent(results, run, summary, config: config))
         when "agent-v2"
-          stdout.puts JSON.generate(agent(results, run, summary, config: config, triage: triage))
+          report = agent(results, run, summary, config: config, triage: triage)
+          report["kill_matrix"] = matrix.to_h.transform_keys(&:to_s) if matrix
+          stdout.puts JSON.generate(report)
         when "github"
           results.each do |mutant|
             next unless HINTS.key?(mutant["status"])
@@ -171,7 +175,7 @@ module Ripr
       summary
     end
 
-    def self.write_text(stdout, results, summary, metrics, triage, dry_run:)
+    def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:)
       stdout.puts "Killed #{summary['killed']} · Survived #{summary['survived']} " \
                   "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
       stdout.puts "Reused #{metrics['reused']} · Baseline #{metrics['baseline_tests_run']} tests · " \
@@ -186,6 +190,7 @@ module Ripr
         stdout.puts "#{subject} (#{file}) · #{stages} · Start with #{entries.first.fetch('id')}"
         entries.each { |mutant| write_gap(stdout, mutant) }
       end
+      return matrix.write_text(stdout) if matrix
       return if triage.weak_tests.empty?
 
       stdout.puts "Tests that reach mutations without a recorded kill"

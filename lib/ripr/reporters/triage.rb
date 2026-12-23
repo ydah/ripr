@@ -28,7 +28,8 @@ module Ripr
       end
 
       def self.tests_without_kills(results)
-        killed_by = results.filter_map { |mutant| [mutant["killed_by"], true] if mutant["status"] == "killed" }.to_h
+        killed_by = results.select { |mutant| mutant["status"] == "killed" }
+                           .flat_map { |mutant| mutant.fetch("killers", [mutant["killed_by"]]) }.to_h { |id| [id, true] }
         reach = {}
         results.each do |mutant|
           next if %w[accepted invalid static planned].include?(mutant.fetch("status"))
