@@ -1,0 +1,63 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+
+RSpec.describe "Mutation timeouts" do
+  let(:executable) { File.expand_path("../exe/ripr", __dir__) }
+
+  def run_ripr(source, tests, *arguments)
+    Dir.mktmpdir("ripr-timeout") do |directory|
+      Dir.mkdir(File.join(directory, "lib"))
+      Dir.mkdir(File.join(directory, "test"))
+      File.write(File.join(directory, "lib/sample.rb"), source)
+      File.write(File.join(directory, "test/sample_test.rb"), "require \"minitest/autorun\"\nrequire \"sample\"\n#{tests}")
+      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--full", "--jobs", "1", "--profile", "--reporter", "agent-v2",
+                                             *arguments, chdir: directory)
+      expect(status).to be_success, error
+      [JSON.parse(output), JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))]
+    end
+  end
+
+  it "stops an endless loop without waiting for the deadline when the mutation is outside the loop" do
+    report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "statement_removal,comparison", "--timeout-base", "120000")
+      module Sample
+        def self.sum(numbers)
+          total = 0
+          last = numbers.size - 1
+          (0..last).each { |index| total += numbers[index].to_i if index >= 0 }
+          total
+        end
+      end
+    RUBY
+      class SampleTest < Minitest::Test
+        def test_sum = assert_equal(6, Sample.sum([1, 2, 3]))
+      end
+    TESTS
+
+    expect(report.fetch("summary")).to include("timeout" => 1, "error" => 0)
+    expect(profile.fetch("mutations").fetch("attempts").map { |attempt| attempt.fetch("duration_ms") }).to all(be < 60_000)
+    expect(profile.fetch("verification").fetch("attempted")).to eq(0)
+  end
+
+  it "does not count a run that finishes within a longer deadline as detected" do
+    report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "comparison", "--timeout-base", "1000")
+      module Sample
+        def self.adult?(age) = age >= 18
+      end
+    RUBY
+      class SampleTest < Minitest::Test
+        def test_adult
+          File.write("runs", "run\\n", mode: "a")
+          sleep 10 if File.readlines("runs").size == 2
+          Sample.adult?(18)
+        end
+      end
+    TESTS
+
+    expect(report.fetch("summary")).to include("timeout" => 0, "survived" => 1)
+    expect(profile.fetch("verification").fetch("attempted")).to eq(1)
+  end
+end

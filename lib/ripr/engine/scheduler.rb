@@ -11,7 +11,10 @@ module Ripr
     class Scheduler
       Trial = Data.define(:mutant, :targets, :return_sites)
       ProductTrial = Data.define(:mutant, :products)
-      private_constant :Trial, :ProductTrial
+      MIN_EVALUATIONS = 100_000
+      EVALUATIONS_FACTOR = 100
+      TIMEOUT_RETRY_FACTOR = 3
+      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR
       attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -42,6 +45,7 @@ module Ripr
                                        on_result: @profile&.method(:record_mutation)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end
+        completed = confirm_timeouts(completed, adapter)
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
         diagnoses = diagnose(completed, adapter)
         results.concat(record_results(completed, originals, diagnoses)).sort_by { |mutant| mutant.fetch("full_id") }
@@ -115,6 +119,23 @@ module Ripr
         boot_ms = mutant["static"] ? 2 * @static_run.boot_ms : 0
         @config[:timeout].fetch("base_ms") + (@config[:timeout].fetch("factor") * estimated_cost(mutant)) +
           boot_ms + (@rails&.worker_timeout_ms || 0)
+      end
+
+      # Load on the machine can push a correct run past its deadline, which would count as a detected mutation.
+      def confirm_timeouts(completed, adapter)
+        expired = completed.filter_map { |mutant, outcome| mutant if outcome["status"] == "timeout" && !outcome["runaway"] }
+        return completed if expired.empty?
+
+        repeated = run_workers(expired, jobs: @config[:jobs], timeout: ->(mutant) { TIMEOUT_RETRY_FACTOR * deadline(mutant) },
+                                        on_result: @profile&.method(:record_replay)) do |mutant, slot|
+          execute(mutant, slot, adapter)
+        end.to_h
+        completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
+      end
+
+      # A test that evaluates far more expressions than in the baseline is taken for an endless loop.
+      def evaluation_limit(test)
+        [MIN_EVALUATIONS, EVALUATIONS_FACTOR * @baseline.fetch("probe").fetch("evaluations").fetch(test, 0)].max
       end
 
       def record_results(completed, originals, diagnoses)
@@ -207,7 +228,10 @@ module Ripr
             reached = {} if track_reach
             unless original
               site = mutant.fetch("site")
-              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached)
+              limits = method(:evaluation_limit) unless targets
+              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:) do
+                Child.finish("status" => "timeout", "runaway" => true)
+              end
             end
             outcome =
               if targets

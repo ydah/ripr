@@ -621,7 +621,7 @@ RSpec.describe "mutation runtime" do
 
     expect(Ripr::Value).not_to receive(:scalar?)
     expect(observe(21, 18)).to be(true)
-    expect(Ripr::R.probe.snapshot).to eq(expected)
+    expect(Ripr::R.probe.snapshot).to eq(expected.merge("evaluations" => { "SampleTest#test_adult" => 4 }))
   end
 
   it "checks an operator again when a later test reaches the same site after a redefinition" do

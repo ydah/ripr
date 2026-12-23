@@ -102,6 +102,19 @@ RSpec.describe "mutation execution" do
     expect(other.fetch("started")).to be < first.fetch("finished")
   end
 
+  it "reports the result of the worker and not of a process it forked" do
+    result = Ripr::Engine::Child.call(timeout_ms: 5000) do
+      Process.wait(fork do
+        Ripr::Engine::Child.finish("process" => "nested")
+        exit!(0)
+      end)
+      Ripr::Engine::Child.finish("process" => "worker")
+      { "process" => "block" }
+    end
+
+    expect(result).to eq("process" => "worker")
+  end
+
   it "keeps reading a worker's result after a signal interrupts the read" do
     reads = ['{"value":', Errno::EINTR, "1}", Errno::EINTR, EOFError]
     reader = instance_double(IO)

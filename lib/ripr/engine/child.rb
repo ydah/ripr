@@ -64,19 +64,28 @@ module Ripr
           Process.setpgid(0, 0)
           $stdout.reopen(File::NULL, "w")
           $stderr.reopen(File::NULL, "w")
+          @worker = [Process.pid, writer]
           payload = begin
             yield(task, slot)
           rescue Exception => e # rubocop:disable Lint/RescueException -- Test code may raise SystemExit or a framework Exception subclass.
             { "status" => "error", "error" => "#{e.class}: #{e.message}" }
           end
-          writer.write(encode(payload))
-          writer.close
-          exit! 0
+          finish(payload)
         end
         { task: task, slot: slot, pid: pid, reader: reader, buffer: +"", deadline: monotonic + (timeout_ms / 1000.0) }
       ensure
         writer&.close
         reader&.close unless pid
+      end
+
+      # Ends the worker with this result. Does nothing in a process that the tests forked.
+      def self.finish(payload)
+        pid, writer = @worker
+        return unless pid == Process.pid
+
+        writer.write(encode(payload))
+        writer.close
+        exit! 0
       end
 
       def self.encode(payload)

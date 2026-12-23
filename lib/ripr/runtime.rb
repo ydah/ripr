@@ -331,7 +331,7 @@ module Ripr
     MAX_SAMPLES = 3
 
     def self.empty_snapshot
-      { "reach" => {}, "infect" => {}, "samples" => {}, "load_reached" => [] }
+      { "reach" => {}, "infect" => {}, "samples" => {}, "evaluations" => {}, "load_reached" => [] }
     end
 
     def self.merge(earlier, later)
@@ -341,7 +341,8 @@ module Ripr
       samples = earlier.fetch("samples").merge(later.fetch("samples")) { |_site, before, after| (before + after).uniq.take(MAX_SAMPLES) }
       strings = earlier.fetch("string_samples", {}).merge(later.fetch("string_samples", {})) { |_site, before, after| before | after }
       strings = strings.to_h { |site, pairs| [site, pairs & samples.fetch(site, [])] }.reject { |_site, pairs| pairs.empty? }
-      merged = members.merge("samples" => samples, "load_reached" => earlier.fetch("load_reached") | later.fetch("load_reached"))
+      merged = members.merge("samples" => samples, "load_reached" => earlier.fetch("load_reached") | later.fetch("load_reached"),
+                             "evaluations" => earlier.fetch("evaluations").merge(later.fetch("evaluations")))
       strings.empty? ? merged : merged.merge("string_samples" => strings)
     end
 
@@ -352,12 +353,14 @@ module Ripr
       @infect = {}
       @samples = {}
       @string_samples = {}
+      @evaluations = Hash.new(0)
       @load_reached = []
       @mutex = Mutex.new
     end
 
     def reach(site)
       test = R.current_test
+      @evaluations[test] += 1 if test
       return if test && !@site_table.key?(site)
 
       @mutex.synchronize do
@@ -369,6 +372,7 @@ module Ripr
     def observe_bin(site, left, right, original, pure = true, array_copy = false) # rubocop:disable Style/OptionalBooleanParameter
       variants = @site_table[site]
       test = R.current_test
+      @evaluations[test] += 1 if test
       return if test && !variants
 
       @mutex.synchronize do
@@ -400,6 +404,7 @@ module Ripr
 
     def observe_ret(site, value)
       test = R.current_test
+      @evaluations[test] += 1 if test
       return if test && !@site_table.key?(site)
 
       @mutex.synchronize do
@@ -411,7 +416,8 @@ module Ripr
     def snapshot
       @mutex.synchronize do
         data = { "reach" => @reach.transform_values(&:dup), "infect" => @infect.transform_values(&:dup),
-                 "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.dup }
+                 "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.dup,
+                 "evaluations" => @evaluations.dup }
         data["string_samples"] = @string_samples.transform_values { |pairs| pairs.map(&:dup) } unless @string_samples.empty?
         data
       end
@@ -461,6 +467,7 @@ module Ripr
         @active_site = nil
         @active_variant = 0
         @active_reach = nil
+        @limits = nil
         @probe = nil
         @return_observer = nil
         self.current_test = nil
@@ -471,13 +478,17 @@ module Ripr
       end
 
       def current_test=(test)
+        @remaining = test && @limits&.call(test)
         Thread.current.thread_variable_set(:ripr_current_test, test)
       end
 
-      def activate(site, variant, reached_tests = nil)
+      # Calls runaway once a test evaluates more instrumented expressions than limits allows for its ID.
+      def activate(site, variant, reached_tests = nil, limits: nil, &runaway)
         @active_site = site
         @active_reach = reached_tests
         @active_variant = variant
+        @limits = limits
+        @runaway = runaway
       end
 
       def with_return_observer(observer)
@@ -499,34 +510,38 @@ module Ripr
           end
           probe.observe_bin(site, left, right, original, pure, array_copy) { |variant| yield(left, right, variant) }
           original
-        elsif site == @active_site
-          @active_reach[current_test] = true if @active_reach
-          yield(left, right, @active_variant)
         else
-          yield(left, right, 0)
+          spend
+          return yield(left, right, 0) unless site == @active_site
+
+          hit
+          yield(left, right, @active_variant)
         end
       end
 
       def lit(site, *values)
         @probe&.reach(site)
+        spend
         return values[0] unless site == @active_site
 
-        @active_reach[current_test] = true if @active_reach
+        hit
         values[@active_variant]
       end
 
       def cond(site, value)
         @probe&.reach(site)
+        spend
         return value unless site == @active_site
 
-        @active_reach[current_test] = true if @active_reach
+        hit
         !value
       end
 
       def ret(site, value)
         @probe&.observe_ret(site, value)
+        spend
         result = if site == @active_site
-                   @active_reach[current_test] = true if @active_reach
+                   hit
                    nil
                  else
                    value
@@ -537,10 +552,24 @@ module Ripr
 
       def on?(site)
         @probe&.reach(site)
+        spend
         return false unless site == @active_site
 
-        @active_reach[current_test] = true if @active_reach
+        hit
         true
+      end
+
+      private
+
+      def hit
+        @active_reach[current_test] = true if @active_reach
+      end
+
+      def spend
+        return unless @remaining
+
+        @remaining -= 1
+        @runaway.call if @remaining.negative?
       end
     end
   end

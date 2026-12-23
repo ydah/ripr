@@ -10,7 +10,7 @@ require "ripr/engine/runner"
 require "ripr/integration/rails"
 
 RSpec.describe Ripr::Engine::Scheduler do
-  it "gives mutation workers time for covered tests, static boot, and Rails database setup" do
+  it "gives mutation workers time for covered tests, static boot, and Rails database setup, and three times that on a retry" do
     source = "class Sample; LIMIT = 10; def score = 20; end"
     analysis = Ripr::Core::Analyzer.call(source, "lib/sample.rb", operators: ["integer_literal"], static: true)
     mutations = analysis.fetch(:mutants).map { |attributes| Ripr::Engine::Mutant.from_analysis(attributes, invalid: nil) }
@@ -36,8 +36,9 @@ RSpec.describe Ripr::Engine::Scheduler do
       scheduler.call([dynamic, static], nil)
     end
 
-    expect(budgets).to eq([{ dynamic.full_id => 240, static.full_id => 602 },
-                           { dynamic.full_id => 30_240, static.full_id => 30_602 }])
+    expect(budgets).to eq([{ dynamic.full_id => 240, static.full_id => 602 }, { dynamic.full_id => 720, static.full_id => 1806 },
+                           { dynamic.full_id => 30_240, static.full_id => 30_602 },
+                           { dynamic.full_id => 90_720, static.full_id => 91_806 }])
   end
 end
 

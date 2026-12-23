@@ -14,7 +14,7 @@ RSpec.describe Ripr::Engine::BaselineCache do
       "probe" => { "reach" => { "a" => ["a"], "shared" => %w[a b], "b" => ["b"] },
                    "infect" => { "mutant" => %w[a b] },
                    "samples" => { "a" => [[true, false], [nil, 0], ["x", 2]], "shared" => [[1, 2]], "b" => [[3, 4]] },
-                   "load_reached" => [] } }
+                   "evaluations" => { "a" => 5, "b" => 9 }, "load_reached" => [] } }
   end
 
   def cache(snapshot = previous, **options)
@@ -35,14 +35,16 @@ RSpec.describe Ripr::Engine::BaselineCache do
     updated = tests.last.merge("duration_ms" => 7)
     fresh = { "tests" => { "b" => updated },
               "probe" => { "reach" => { "a" => ["b"] }, "infect" => { "mutant" => ["b"] },
-                           "samples" => { "a" => [[false, true], [true, false]] }, "load_reached" => ["fresh"] } }
+                           "samples" => { "a" => [[false, true], [true, false]] },
+                           "evaluations" => { "b" => 2 }, "load_reached" => ["fresh"] } }
 
     expect(baseline.test_ids).to eq(["b"])
     expect(baseline.reused_count).to eq(1)
     expect(baseline.combine(fresh, load_reached: ["current"])).to eq(
       "success" => true, "failures" => [], "tests" => { "a" => tests.first, "b" => updated },
       "probe" => { "reach" => { "a" => %w[a b], "shared" => ["a"] }, "infect" => { "mutant" => %w[a b] },
-                   "samples" => { "a" => [[true, false], [nil, 0], ["x", 2]] }, "load_reached" => %w[fresh current] },
+                   "samples" => { "a" => [[true, false], [nil, 0], ["x", 2]] }, "evaluations" => { "a" => 5, "b" => 2 },
+                   "load_reached" => %w[fresh current] },
       "env_hash" => "environment", "source_hash" => "source", "test_hashes" => changed_hashes
     )
   end
@@ -66,7 +68,7 @@ RSpec.describe Ripr::Engine::BaselineCache do
               "probe" => { "reach" => { "a" => ["b"], "shared" => ["b"] }, "infect" => {},
                            "samples" => { "a" => [%w[b b], %w[c c], %w[d d]], "shared" => [%w[old old], %w[new new]] },
                            "string_samples" => { "a" => [%w[b b], %w[c c], %w[d d]], "shared" => [%w[new new]] },
-                           "load_reached" => [] } }
+                           "evaluations" => {}, "load_reached" => [] } }
     result = baseline.combine(fresh).fetch("probe")
     expect(result.fetch("samples")).to eq("a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[old old], %w[new new]])
     expect(result.fetch("string_samples")).to eq("a" => [%w[a a], %w[b b], %w[c c]], "shared" => [%w[new new]])
@@ -77,6 +79,13 @@ RSpec.describe Ripr::Engine::BaselineCache do
     probe = previous.fetch("probe")
     [nil, [], { "a" => [["x", 2]] }, { "a" => [%w[missing pair]] }, { "unknown" => [] }].each do |invalid|
       probe["string_samples"] = invalid
+      expect(cache.test_ids).to be_nil
+    end
+  end
+
+  it "requires a complete baseline when evaluation counts are missing or unusable" do
+    [nil, [], { "a" => 0 }, { "a" => "5" }, { "unknown" => 5 }].each do |evaluations|
+      previous.fetch("probe")["evaluations"] = evaluations
       expect(cache.test_ids).to be_nil
     end
   end
