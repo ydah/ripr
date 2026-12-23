@@ -3,6 +3,7 @@
 require "json"
 require "open3"
 require "rbconfig"
+require "timeout"
 require "tmpdir"
 
 RSpec.describe "Time budget" do
@@ -51,6 +52,28 @@ RSpec.describe "Time budget" do
       expect(full.fetch("summary")).to eq(complete.fetch("summary"))
       expect(full.fetch("gaps").map { |gap| gap.values_at("id", "stage") })
         .to eq(complete.fetch("gaps").map { |gap| gap.values_at("id", "stage") })
+    end
+  end
+
+  it "keeps finished results when interrupted" do
+    with_fixture do |directory|
+      reader, writer = IO.pipe
+      arguments = ["--jobs", "1", "--reporter", "agent-v2", "--time-budget", "600"]
+      source = File.read(File.join(directory, "test/sample_test.rb")).sub("sleep 0.4", "File.write('runs', '.', mode: 'a'); sleep 0.4")
+      File.write(File.join(directory, "test/sample_test.rb"), source)
+      pid = Process.spawn(RbConfig.ruby, executable, *arguments, chdir: directory, out: writer, err: File::NULL)
+      writer.close
+      runs = File.join(directory, "runs")
+      Timeout.timeout(60) { sleep 0.05 until File.exist?(runs) && File.size(runs) >= 3 }
+      Process.kill("INT", pid)
+      report = JSON.parse(reader.read)
+      _, status = Process.wait2(pid)
+
+      expect(status.exitstatus).to eq(130)
+      expect(report.dig("summary", "pending")).to be_positive
+      complete, = command(directory)
+      expect(complete.dig("summary", "pending")).to eq(0)
+      expect(complete.dig("run", "metrics", "reused")).to be_positive
     end
   end
 

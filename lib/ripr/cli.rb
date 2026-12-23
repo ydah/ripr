@@ -154,6 +154,7 @@ module Ripr
                                                          string_samples: runner.baseline&.dig("probe", "string_samples") || {})
       runner.profile&.phase("report", report_started)
       runner.profile&.write(config[:report_dir], results.length, runner.metrics, runner.baseline)
+      return 130 if runner.interrupted?
       return 0 if config[:dry_run] || command == "list"
       return 0 if config[:shard]
 

@@ -36,7 +36,34 @@ module Ripr
         @diagnosis_slots = Hash.new { |slots, test_ids| slots[test_ids] = slots.size % @config[:jobs] }
       end
 
-      def call(selected, adapter, &progress)
+      def interrupted?
+        @interrupted == true
+      end
+
+      def call(selected, adapter, &)
+        return run(selected, adapter, &) if @config[:shard]
+
+        # The first Ctrl-C keeps the results so far. The second one stops ripr.
+        @previous_interrupt = trap("INT") do
+          @interrupted = true
+          trap("INT", @previous_interrupt)
+        end
+        begin
+          run(selected, adapter, &)
+        ensure
+          trap("INT", @previous_interrupt)
+        end
+      end
+
+      def shard_costs(selected)
+        _, ready = classify(selected)
+        costs = ready.to_h { |mutant| [mutant.fetch("full_id"), estimated_cost(mutant)] }
+        selected.to_h { |mutant| [mutant.full_id, costs.fetch(mutant.full_id, 0)] }
+      end
+
+      private
+
+      def run(selected, adapter, &progress)
         results, ready = classify(selected)
         @static_run&.prepare if @config[:static] && ready.count { |mutant| mutant["static"] } > 1
         ready.sort_by! { |mutant| estimated_cost(mutant) }
@@ -56,27 +83,20 @@ module Ripr
         @static_run&.close
       end
 
-      def shard_costs(selected)
-        _, ready = classify(selected)
-        costs = ready.to_h { |mutant| [mutant.fetch("full_id"), estimated_cost(mutant)] }
-        selected.to_h { |mutant| [mutant.full_id, costs.fetch(mutant.full_id, 0)] }
-      end
-
-      private
-
       def monotonic
         Process.clock_gettime(Process::CLOCK_MONOTONIC)
       end
 
       def out_of_time?
-        !@stop_at.nil? && monotonic >= @stop_at
+        interrupted? || (!@stop_at.nil? && monotonic >= @stop_at)
       end
 
       def pending(ready, completed)
         finished = completed.to_h { |mutant, _outcome| [mutant.fetch("full_id"), true] }
         unfinished = ready.reject { |mutant| finished.key?(mutant.fetch("full_id")) }
         unless unfinished.empty?
-          @warnings << "time budget reached: #{unfinished.size} mutations were not tested and do not count toward the score"
+          reason = interrupted? ? "interrupted" : "time budget reached"
+          @warnings << "#{reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
         end
         unfinished.map { |mutant| mutant.except("test_ids", "verification_status").merge("status" => "pending") }
       end
@@ -412,12 +432,16 @@ module Ripr
         end
       end
 
-      def run_workers(tasks, **, &)
+      def run_workers(tasks, **, &block)
         stop = method(:out_of_time?)
-        return Child.batch(tasks, stop:, **, &) if @metrics["baseline_reach_map"]
+        work = lambda do |task, slot|
+          trap("INT", @previous_interrupt) if @previous_interrupt
+          block.call(task, slot)
+        end
+        return Child.batch(tasks, stop:, **, &work) if @metrics["baseline_reach_map"]
 
         completed = Child.batch(tasks, stop:, **) do |task, slot|
-          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { yield task, slot }
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { work.call(task, slot) }
           next result if inputs.empty?
 
           ResultCache.merge_load_inputs!(inputs, result.fetch("worker_load_inputs", {}))

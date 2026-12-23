@@ -172,6 +172,10 @@ module Ripr
         reach_map.write(result, tests, @test_files, @framework, base, git, database_inputs: database_inputs)
       end
 
+      def interrupted?
+        @interrupted == true
+      end
+
       def public_subjects
         MethodExits.public_subjects(method_targets)
       end
@@ -383,6 +387,7 @@ module Ripr
         end
         selected = check_types(selected) if @config[:typecheck]
         results = scheduler.call(selected, adapter, &)
+        @interrupted = scheduler.interrupted?
         @profile&.phase("mutation", started)
         if @sharding
           @sharding.write_result(@config[:report_dir], results, worker_load_inputs: scheduler.worker_load_inputs)
