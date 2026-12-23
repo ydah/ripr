@@ -53,6 +53,16 @@ The `text` reporter prints the lists, and `agent-v2` adds them as `kill_matrix`.
 
 Treat the lists as candidates for review. Mutations do not cover everything that a test checks, and two tests with the same kills can document different requirements.
 
+## Finding unnecessary code
+
+A removal that no test notices is either untested behavior or code that nothing needs. List these removals with:
+
+```sh
+bundle exec ripr --operators statement_removal,call_removal
+```
+
+Ignore `not_reached` entries, because no test ran that code. For the others, check whether the specification requires the code. Add a test if it does, or delete the code if it does not.
+
 ## Agent skill
 
 ripr bundles a skill that teaches coding agents to work through gaps. Install it with:
