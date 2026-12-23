@@ -65,6 +65,7 @@ module Ripr
 
       def run(selected, adapter, &progress)
         results, ready = classify(selected)
+        ready, sampled_out = sample_lines(results, ready)
         @static_run&.prepare if @config[:static] && ready.count { |mutant| mutant["static"] } > 1
         ready.sort_by! { |mutant| estimated_cost(mutant) }
         timeout = method(:deadline)
@@ -77,7 +78,7 @@ module Ripr
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
         completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
-        results.concat(record_results(completed, originals, diagnoses), pending(ready, completed))
+        results.concat(record_results(completed, originals, diagnoses), pending(ready, completed), sampled_out)
         results.sort_by { |mutant| mutant.fetch("full_id") }
       ensure
         @static_run&.close
@@ -98,7 +99,27 @@ module Ripr
           reason = interrupted? ? "interrupted" : "time budget reached"
           @warnings << "#{reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
         end
-        unfinished.map { |mutant| mutant.except("test_ids", "verification_status").merge("status" => "pending") }
+        unfinished.map { |mutant| untested(mutant) }
+      end
+
+      def untested(mutant)
+        mutant.except("test_ids", "verification_status").merge("status" => "pending")
+      end
+
+      # Counts cached mutations too, so that a warm cache does not change which mutations run.
+      def sample_lines(results, ready)
+        limit = @config[:mutants_per_line]
+        return [ready, []] unless limit && @config[:only].empty?
+
+        cached = results.select { |mutant| mutant["reused"] && !%w[not_reached not_infected].include?(mutant["status"]) }
+        lines = (ready + cached).group_by { |mutant| mutant.fetch("location").values_at("file", "line") }
+        kept = lines.each_value.flat_map do |mutants|
+          mutants.min_by(limit) { |mutant| [Core::Operators::FULL_NAMES.index(mutant.fetch("operator")), mutant.fetch("id")] }
+        end
+        kept = kept.to_h { |mutant| [mutant.fetch("full_id"), true] }
+        chosen, rest = ready.partition { |mutant| kept.key?(mutant.fetch("full_id")) || @config.critical?(mutant) }
+        @warnings << "mutants per line: #{rest.size} mutations were not tested and do not count toward the score" unless rest.empty?
+        [chosen, rest.map { |mutant| untested(mutant) }]
       end
 
       def classify(selected)

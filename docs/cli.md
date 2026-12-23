@@ -77,6 +77,9 @@ ripr [COMMAND] [options] [PATHS...]
 `--timeout-base MS`
 : Milliseconds added to every mutation's timeout. Defaults to `1000`. The baseline timeout is at least 60000.
 
+`--mutants-per-line N`
+: Test at most `N` mutations on each source line. ripr prefers operators in the order that `ripr list operators` prints. The other mutations are `pending` unless a cached result exists. Mutations in [critical files](ci.md#critical-files) and in `--only` always run. Cannot be combined with `--shard`.
+
 `--time-budget SECONDS`
 : Stop starting mutation tests this many seconds after the baseline. Tests that are already running finish. The remaining mutations are `pending`, and a later run tests them. Cannot be combined with `--shard`.
 

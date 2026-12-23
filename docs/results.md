@@ -26,7 +26,7 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 | `accepted` | The mutation is recorded as equivalent in `ripr.accepted.yml`. | Excluded |
 | `static` | A load-time mutation that ripr did not run. Use `--static` to run supported ones. | Excluded |
 | `invalid` | The mutated source does not parse, or a type checker rejects it. | Excluded |
-| `pending` | The time budget ran out or the run was interrupted before the tests finished. | Excluded |
+| `pending` | The time budget ran out, `--mutants-per-line` left the mutation out, or the run was interrupted before the tests finished. | Excluded |
 
 The mutation score is the share of detected mutations among the counted ones. With `pending` mutations, the score and `--threshold` cover only the mutations that were tested.
 

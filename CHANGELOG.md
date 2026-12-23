@@ -5,6 +5,7 @@
 - Compare tests by the mutations they kill with `--kill-matrix`.
 - Print the test files that a change can affect with `ripr select-tests`.
 - Require every mutation in chosen files to be detected with `critical` or `--critical`.
+- Limit large diffs with `--mutants-per-line`.
 - Stop starting mutation tests after `--time-budget`, and finish the pending mutations in a later run.
 - Keep finished results when a run is interrupted with Ctrl-C.
 - Add `call_removal` to `--operators full`.

@@ -16,6 +16,7 @@ module Ripr
       reporters: ["text"], report_dir: ".ripr/report", since: nil, only: [], full: false,
       dry_run: false, fail_on_survived: false, verify_not_infected: false, verify_killed: false, seed: 0, boot: nil, rails: false,
       include_tests_diff: false, static: false, call_graph_reuse: false, kill_matrix: false, time_budget: nil, typecheck: nil,
+      mutants_per_line: nil,
       profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze
 
@@ -126,6 +127,10 @@ module Ripr
         raise ArgumentError, "time-budget must be a positive number of seconds"
       end
       raise ArgumentError, "--time-budget cannot be combined with --shard" if self[:time_budget] && self[:shard]
+      unless self[:mutants_per_line].nil? || (self[:mutants_per_line].is_a?(Integer) && self[:mutants_per_line].positive?)
+        raise ArgumentError, "mutants-per-line must be a positive integer"
+      end
+      raise ArgumentError, "--mutants-per-line cannot be combined with --shard" if self[:mutants_per_line] && self[:shard]
       return unless self[:include_tests_diff] && !self[:full] && (!self[:since] || self[:dry_run])
 
       raise ArgumentError, "--include-tests-diff requires --since and a test run"
