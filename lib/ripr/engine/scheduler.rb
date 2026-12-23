@@ -79,7 +79,7 @@ module Ripr
         completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
         results.concat(record_results(completed, originals, diagnoses), pending(ready, completed), sampled_out)
-        results.sort_by { |mutant| mutant.fetch("full_id") }
+        results.map { |mutant| with_lost_killer(mutant) }.sort_by { |mutant| mutant.fetch("full_id") }
       ensure
         @static_run&.close
       end
@@ -100,6 +100,11 @@ module Ripr
           @warnings << "#{reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
         end
         unfinished.map { |mutant| untested(mutant) }
+      end
+
+      def with_lost_killer(mutant)
+        killer = @cache&.lost_killer(mutant) if Core::Classifier::SURVIVORS.include?(mutant["status"])
+        killer ? mutant.merge("previously_killed_by" => killer) : mutant.except("previously_killed_by")
       end
 
       def untested(mutant)

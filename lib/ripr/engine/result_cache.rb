@@ -104,6 +104,14 @@ module Ripr
         latest&.fetch("killed_by")
       end
 
+      # The test that detected this mutation in an earlier run of the same method body.
+      def lost_killer(mutant)
+        record = @previous.fetch("mutants", {})[mutant.fetch("full_id")]
+        return unless record.is_a?(Hash) && record["method_hash"] == mutant.fetch("method_hash")
+
+        record["status"] == "killed" ? record["killed_by"] : record["previously_killed_by"]
+      end
+
       def test_load_inputs_changed?(fresh)
         combined = @previous.fetch("test_load_inputs").merge(fresh) { |_path, before, after| before if before == after }
         return true unless self.class.current_load_inputs?(combined)

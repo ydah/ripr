@@ -70,6 +70,7 @@ module Ripr
           gap["priority"] = triage.priorities.fetch(mutant.fetch("full_id"))
           gap["equivalence_suspected"] = true if equivalence
           gap["comparison_inputs"] = comparison if comparison
+          gap["previously_killed_by"] = mutant["previously_killed_by"] if mutant["previously_killed_by"]
         else
           gap["kind"] = kind
           gap["stage"] = status if diagnosed
@@ -162,6 +163,7 @@ module Ripr
             file = annotation(path, property: true)
             message = "#{mutant['original']} → #{mutant['mutated']}"
             message += ". #{load_note(mutant)}" if mutant["load_reached"]
+            message += ". #{lost_killer_note(mutant)}" if mutant["previously_killed_by"]
             message = annotation(message)
             stdout.puts "::#{critical_gap ? 'error' : 'warning'} file=#{file},line=#{location['line']},col=#{location['column']}," \
                         "title=ripr #{'critical ' if critical_gap}#{mutant['status']}::#{message}"
@@ -227,6 +229,11 @@ module Ripr
       end
       stdout.puts "  #{comparison_message(mutant)}" if mutant[:comparison_inputs]
       stdout.puts "  #{load_note(mutant)}" if mutant["load_reached"]
+      stdout.puts "  #{lost_killer_note(mutant)}" if mutant["previously_killed_by"]
+    end
+
+    def self.lost_killer_note(mutant)
+      "#{mutant['previously_killed_by']} detected this mutation before, and the method has not changed"
     end
 
     def self.critical_gap?(mutant, config)
@@ -330,7 +337,8 @@ module Ripr
     end
 
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
-                         :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :write_text, :write_gap
+                         :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :lost_killer_note,
+                         :write_text, :write_gap
 
     def self.html(report)
       HTML.render(report)

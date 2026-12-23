@@ -36,6 +36,17 @@ ripr stops a test that evaluates at least 100,000 instrumented expressions and 1
 
 Press Ctrl-C once while mutation tests run to stop starting new ones. ripr waits for the running tests, writes the reports, and exits with code 130. The next run reuses the finished results. Press Ctrl-C again to stop immediately.
 
+## Lost detection
+
+When a mutation survives that a test detected in an earlier run, and its method has not changed, the report names that test:
+
+```text
+not infected lib/sample.rb:3:5 "age >= 18" → "age > 18" id=9c572228cf
+  SampleTest#test_boundary detected this mutation before, and the method has not changed
+```
+
+Check whether a test change removed the case. `agent-v2` reports the name as `previously_killed_by`. To check changed tests in a pull request, combine `--since` with `--include-tests-diff`. The earlier run comes from `.ripr/snapshot.json`.
+
 ## Suggested inputs
 
 Ages 20 and 10 produce the same results for `age >= 18` and `age > 18`. The text report shows the observed operands and suggests a pair that changes the result.
