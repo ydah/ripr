@@ -28,15 +28,21 @@ module Ripr
       end
 
       def self.tests_without_kills(results)
-        killed_by = results.select { |mutant| mutant["status"] == "killed" }
-                           .flat_map { |mutant| mutant.fetch("killers", [mutant["killed_by"]]) }.to_h { |id| [id, true] }
+        excluded = results.flat_map do |mutant|
+          case mutant["status"]
+          when "killed" then mutant.fetch("killers", [mutant["killed_by"]])
+          when "pending" then mutant.fetch("covering_tests").map { |test| test.fetch("id") }
+          else []
+          end
+        end
+        excluded = excluded.to_h { |id| [id, true] }
         reach = {}
         results.each do |mutant|
           next if %w[accepted invalid static planned].include?(mutant.fetch("status"))
 
           mutant.fetch("covering_tests", []).each do |test|
             id = test.fetch("id")
-            next if killed_by.include?(id)
+            next if excluded.include?(id)
 
             entry = (reach[id] ||= test.slice("id", "file", "line").merge("reached" => 0))
             entry["reached"] += 1

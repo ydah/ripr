@@ -41,14 +41,17 @@ module Ripr
         @static_run&.prepare if @config[:static] && ready.count { |mutant| mutant["static"] } > 1
         ready.sort_by! { |mutant| estimated_cost(mutant) }
         timeout = method(:deadline)
+        @stop_at = monotonic + @config[:time_budget] if @config[:time_budget]
         completed = run_workers(ready, jobs: @config[:jobs], timeout: timeout, on_complete: progress,
                                        on_result: @profile&.method(:record_mutation)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end
         completed = confirm_timeouts(completed, adapter)
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
+        completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
-        results.concat(record_results(completed, originals, diagnoses)).sort_by { |mutant| mutant.fetch("full_id") }
+        results.concat(record_results(completed, originals, diagnoses), pending(ready, completed))
+        results.sort_by { |mutant| mutant.fetch("full_id") }
       ensure
         @static_run&.close
       end
@@ -60,6 +63,23 @@ module Ripr
       end
 
       private
+
+      def monotonic
+        Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      end
+
+      def out_of_time?
+        !@stop_at.nil? && monotonic >= @stop_at
+      end
+
+      def pending(ready, completed)
+        finished = completed.to_h { |mutant, _outcome| [mutant.fetch("full_id"), true] }
+        unfinished = ready.reject { |mutant| finished.key?(mutant.fetch("full_id")) }
+        unless unfinished.empty?
+          @warnings << "time budget reached: #{unfinished.size} mutations were not tested and do not count toward the score"
+        end
+        unfinished.map { |mutant| mutant.except("test_ids", "verification_status").merge("status" => "pending") }
+      end
 
       def classify(selected)
         probe = @baseline.fetch("probe")
@@ -130,7 +150,8 @@ module Ripr
                                         on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end.to_h
-        completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
+        confirmed = completed.reject { |mutant, _outcome| expired.include?(mutant) && !repeated.key?(mutant) }
+        confirmed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
       end
 
       # A test that evaluates far more expressions than in the baseline is taken for an endless loop.
@@ -164,6 +185,7 @@ module Ripr
           result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
+          result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && out_of_time?
           result
         end
       end
@@ -255,10 +277,12 @@ module Ripr
         @rails ? @rails.with_worker(slot, fresh_boot: mutant["static"] == true, &run) : run.call
       end
 
+      def verifiable_kill?(outcome)
+        !outcome["status"] && !outcome["success"] && !outcome["reached_tests"]&.empty?
+      end
+
       def verify_kills(completed, adapter, timeout)
-        killed = completed.filter_map do |mutant, result|
-          mutant if !result["status"] && !result["success"] && !result["reached_tests"]&.empty?
-        end
+        killed = completed.filter_map { |mutant, outcome| mutant if verifiable_kill?(outcome) }
         run_workers(killed, jobs: @config[:jobs], timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
         end.to_h
@@ -360,8 +384,8 @@ module Ripr
       def stable_original_replays(trials, adapter, products: false)
         first = observe_trials(trials, adapter, original: true, products:).to_h
         repeated = trials.select do |trial|
-          outcome = first.fetch(trial)
-          outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
+          outcome = first[trial]
+          outcome && outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
         end
         observe_trials(repeated, adapter, original: true, products:).each_with_object({}) do |(trial, outcome), stable|
           before = first.fetch(trial)
@@ -389,9 +413,10 @@ module Ripr
       end
 
       def run_workers(tasks, **, &)
-        return Child.batch(tasks, **, &) if @metrics["baseline_reach_map"]
+        stop = method(:out_of_time?)
+        return Child.batch(tasks, stop:, **, &) if @metrics["baseline_reach_map"]
 
-        completed = Child.batch(tasks, **) do |task, slot|
+        completed = Child.batch(tasks, stop:, **) do |task, slot|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { yield task, slot }
           next result if inputs.empty?
 

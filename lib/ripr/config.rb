@@ -15,8 +15,8 @@ module Ripr
       timeout: { "factor" => 2.0, "base_ms" => 1000 }, samples: true,
       reporters: ["text"], report_dir: ".ripr/report", since: nil, only: [], full: false,
       dry_run: false, fail_on_survived: false, verify_not_infected: false, verify_killed: false, seed: 0, boot: nil, rails: false,
-      include_tests_diff: false, static: false, call_graph_reuse: false, kill_matrix: false, typecheck: nil, profile: false, reach_map: nil,
-      reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
+      include_tests_diff: false, static: false, call_graph_reuse: false, kill_matrix: false, time_budget: nil, typecheck: nil,
+      profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze
 
     def self.load(overrides = {}, path: ".ripr.yml")
@@ -114,6 +114,10 @@ module Ripr
          include_tests_diff static call_graph_reuse kill_matrix profile].each do |key|
         raise ArgumentError, "#{key} must be true or false" unless [true, false].include?(self[key])
       end
+      unless self[:time_budget].nil? || (finite?(self[:time_budget]) && self[:time_budget].positive?)
+        raise ArgumentError, "time-budget must be a positive number of seconds"
+      end
+      raise ArgumentError, "--time-budget cannot be combined with --shard" if self[:time_budget] && self[:shard]
       return unless self[:include_tests_diff] && !self[:full] && (!self[:since] || self[:dry_run])
 
       raise ArgumentError, "--include-tests-diff requires --since and a test run"

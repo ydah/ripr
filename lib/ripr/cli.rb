@@ -81,6 +81,7 @@ module Ripr
         options.on("--timeout-base MS", Float, "Set the base timeout in milliseconds (at least 60000 for a baseline)") do |v|
           (@overrides[:timeout] ||= {})["base_ms"] = v
         end
+        options.on("--time-budget SECONDS", Float, "Stop starting mutation tests after this time") { |v| @overrides[:time_budget] = v }
         options.on("--seed N", Integer) { |v| @overrides[:seed] = v }
         options.on("--baseline-runs N", Integer, "Repeat the baseline to detect unstable tests") { |v| @overrides[:baseline_runs] = v }
         options.on("--no-samples") { @overrides[:samples] = false }

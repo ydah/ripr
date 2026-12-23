@@ -9,13 +9,14 @@ module Ripr
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
       end
 
-      def self.batch(tasks, jobs:, timeout:, slot_for: nil, on_complete: nil, on_result: nil, &)
+      def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, on_complete: nil, on_result: nil, &)
         pending = tasks.dup
         active = {}
         completed = []
         slots = (0...(slot_for ? jobs : [jobs, tasks.length].min)).to_a.reverse
         on_complete&.call(0, tasks.length)
         until pending.empty? && active.empty?
+          pending.clear if stop&.call
           while active.length < jobs && (index = pending.index { |task| slot_for.nil? || slots.include?(slot_for.call(task)) })
             task = pending.delete_at(index)
             slot = slot_for ? slots.delete(slot_for.call(task)) : slots.pop
@@ -40,7 +41,7 @@ module Ripr
             state.fetch(:reader).close
             slots << state.fetch(:slot)
             on_result&.call(state.fetch(:task), payload, (monotonic - state.fetch(:started)) * 1000)
-            on_complete&.call(completed.length, tasks.length)
+            on_complete&.call(completed.length, completed.length + active.length + pending.length)
           end
         end
         completed

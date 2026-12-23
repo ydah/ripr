@@ -5,7 +5,7 @@ module Ripr
     module Classifier
       PROPAGATION = %w[not_propagated not_revealed].freeze
       SURVIVORS = (%w[not_reached not_infected not_detected] + PROPAGATION).freeze
-      STATUSES = (%w[killed timeout error] + SURVIVORS + %w[accepted static invalid]).freeze
+      STATUSES = (%w[killed timeout error] + SURVIVORS + %w[accepted static invalid pending]).freeze
 
       def self.summary(results)
         counts = STATUSES.to_h { |status| [status, results.count { |result| result["status"] == status }] }

@@ -30,7 +30,7 @@ module Ripr
     MTE_STATUSES = { "killed" => "Killed", "timeout" => "Timeout", "error" => "RuntimeError", "not_reached" => "NoCoverage",
                      "not_infected" => "Survived", "not_detected" => "Survived", "not_propagated" => "Survived",
                      "not_revealed" => "Survived", "accepted" => "Ignored",
-                     "static" => "Ignored", "invalid" => "CompileError", "planned" => "Pending" }.freeze
+                     "static" => "Ignored", "invalid" => "CompileError", "planned" => "Pending", "pending" => "Pending" }.freeze
 
     def self.agent(results, run, summary = Core::Classifier.summary(results), config: nil, triage: nil)
       gaps = (triage ? triage.gaps : results).filter_map do |mutant|
@@ -180,6 +180,7 @@ module Ripr
                   "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
       stdout.puts "Reused #{metrics['reused']} · Baseline #{metrics['baseline_tests_run']} tests · " \
                   "#{summary['static']} static variants excluded"
+      stdout.puts "Not tested #{summary['pending']}" if summary["pending"].positive?
       return results.each { |mutant| write_gap(stdout, mutant) } if dry_run
 
       groups = triage.gaps.group_by { |mutant| [mutant.fetch("location").fetch("file"), mutant.fetch("subject")] }

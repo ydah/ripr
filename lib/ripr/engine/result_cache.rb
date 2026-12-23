@@ -77,6 +77,8 @@ module Ripr
 
         return if @config[:kill_matrix] && record.is_a?(Hash) && record["status"] == "killed" && !record.key?("killers")
 
+        return if record.is_a?(Hash) && record["undiagnosed"]
+
         exact = Core::ReusePlanner.reusable?(record, mutant, env_hash: @env_hash, test_hashes: @test_hashes)
         return unless exact || reusable_graph?(record, mutant, probe)
         return unless valid_record?(record)
@@ -130,6 +132,8 @@ module Ripr
           worker_load_inputs = self.class.merge_load_inputs!(@previous.fetch("worker_load_inputs", {}).dup, worker_load_inputs)
         end
         results.each do |result|
+          next if result.fetch("status") == "pending"
+
           record = self.class.snapshot_record(result, @env_hash, @test_hashes)
           if @graph && result["dependency_hashes"]
             record["graph_context"] = @graph_context

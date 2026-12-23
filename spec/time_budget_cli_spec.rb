@@ -1,0 +1,65 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "rbconfig"
+require "tmpdir"
+
+RSpec.describe "Time budget" do
+  let(:executable) { File.expand_path("../exe/ripr", __dir__) }
+
+  def with_fixture
+    Dir.mktmpdir("ripr-time-budget") do |directory|
+      %w[lib test].each { |name| Dir.mkdir(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample; def self.adult?(age) = age >= 18; end\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_adult
+            sleep 0.4
+            assert Sample.adult?(18)
+            assert Sample.adult?(30)
+          end
+        end
+      RUBY
+      yield directory
+    end
+  end
+
+  def command(directory, *arguments, exit_code: 0)
+    output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--reporter", "agent-v2", *arguments, chdir: directory)
+    expect(status.exitstatus).to eq(exit_code), error
+    [output.empty? ? nil : JSON.parse(output), error]
+  end
+
+  it "leaves mutations pending when time runs out and finishes them in later runs" do
+    with_fixture do |directory|
+      report, error = command(directory, "--time-budget", "0.6")
+      pending = report.dig("summary", "pending")
+      expect(pending).to be_positive
+      expect(report.dig("summary", "killed")).to be_positive
+      expect(report.fetch("weak_tests")).to be_empty
+      expect(error).to include("time budget reached: #{pending} mutations were not tested")
+
+      complete, error = command(directory)
+      expect(error).to be_empty
+      expect(complete.dig("summary", "pending")).to eq(0)
+      expect(complete.dig("run", "metrics", "reused")).to be >= report.dig("summary", "killed")
+
+      full, = command(directory, "--full")
+      expect(full.fetch("summary")).to eq(complete.fetch("summary"))
+      expect(full.fetch("gaps").map { |gap| gap.values_at("id", "stage") })
+        .to eq(complete.fetch("gaps").map { |gap| gap.values_at("id", "stage") })
+    end
+  end
+
+  it "rejects invalid budgets and sharded runs" do
+    with_fixture do |directory|
+      _, error = command(directory, "--time-budget", "0", exit_code: 1)
+      expect(error).to include("time-budget must be a positive number of seconds")
+      _, error = command(directory, "--time-budget", "1", "--shard", "1/2", exit_code: 1)
+      expect(error).to include("--time-budget cannot be combined with --shard")
+    end
+  end
+end

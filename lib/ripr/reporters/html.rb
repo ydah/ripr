@@ -10,7 +10,7 @@ module Ripr
       VIEWER_VERSION = "3.9.0"
       VIEWER = File.join(__dir__, "assets", "mutation-testing-elements-#{VIEWER_VERSION}").freeze
       STAGES = %w[not_reached not_infected not_propagated not_revealed not_detected killed timeout error
-                  accepted invalid static planned].freeze
+                  accepted invalid static planned pending].freeze
 
       def self.write(report, directory, stages: {})
         FileUtils.mkdir_p(directory)
