@@ -62,7 +62,7 @@ RSpec.describe "test framework adapters" do
     source = <<~RUBY
       require "minitest/autorun"
       class AdapterTest < Minitest::Test
-        def test_long = assert_equal("a" * 40, "b" * 40)
+        def test_long = assert_equal([1] * 20, [2] * 20)
       end
     RUBY
     result = isolated_adapter("minitest", source, <<~RUBY)
@@ -72,7 +72,7 @@ RSpec.describe "test framework adapters" do
       puts JSON.generate(outcome.fetch("failures").first.merge("commands" => commands))
     RUBY
 
-    expect(result.fetch("message")).to include("Expected: \"#{'a' * 40}\"", "Actual: \"#{'b' * 40}\"")
+    expect(result.fetch("message")).to include("Expected: #{[1] * 20}", "Actual: #{[2] * 20}")
     expect(result.fetch("commands")).to be_empty
   end
 
