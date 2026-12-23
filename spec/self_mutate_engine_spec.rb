@@ -351,13 +351,13 @@ RSpec.describe "Engine and runtime self-mutation" do
   end
 
   it "runs known Engine and runtime variants with the same suites as their original sources" do
-    options = ["--jobs", "2", "--only", "9b991da16a", "--only", "fca8dc001e"]
+    options = ["--jobs", "2", "--only", "9b991da16a", "--only", "33ef81ef7c"]
     output, error, status = Open3.capture3(RbConfig.ruby, script, *options, chdir: root)
 
     expect(status).to be_success, error
     report = JSON.parse(output)
     expect(report.fetch("mutants").map { |result| result.values_at("id", "status") })
-      .to contain_exactly(%w[9b991da16a killed], %w[fca8dc001e killed])
+      .to contain_exactly(%w[9b991da16a killed], %w[33ef81ef7c killed])
     expect(report.fetch("baselines").values).to all(include("status" => "passed"))
 
     Dir.mktmpdir("ripr-engine-shards") do |directory|

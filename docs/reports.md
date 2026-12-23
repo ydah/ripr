@@ -62,4 +62,4 @@ Connect an MCP client by starting `bundle exec ripr mcp` over stdio with the tar
 
 ## Profiling
 
-`--profile` writes phase and worker timings in milliseconds, executed test counts, and cache hit rates to `profile.json` in the report directory. Diagnostic replays appear under `diagnosis`. Interrupted workers have unknown test counts and are omitted from the tests-per-mutation average.
+`--profile` writes phase and worker timings in milliseconds, executed test counts, and cache hit rates to `profile.json` in the report directory. Repeated timeouts and replays of kills appear under `verification`, and diagnostic replays under `diagnosis`. Interrupted workers have unknown test counts and are omitted from the tests-per-mutation average.

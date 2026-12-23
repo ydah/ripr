@@ -396,7 +396,8 @@ RSpec.describe "ripr shared shard plan" do
       baseline = plan.fetch("baseline")
       dropped = baseline.fetch("tests").keys.first
       baseline.fetch("tests").delete(dropped)
-      baseline.fetch("probe").values.grep(Hash).each { |entries| entries.each_value { |members| members.delete(dropped) } }
+      baseline.fetch("probe").fetch("evaluations").delete(dropped)
+      baseline.fetch("probe").values_at("reach", "infect").each { |entries| entries.each_value { |members| members.delete(dropped) } }
       File.write(path, JSON.generate(plan))
       _, error = command(directory, "--shard", "1/2", exit_code: 1)
       expect(error).to include("complete test outcomes")

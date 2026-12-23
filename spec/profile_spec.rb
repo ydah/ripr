@@ -149,7 +149,7 @@ RSpec.describe "ripr profiling" do
       mutations = stats.fetch("mutations")
       expect(mutations).to include("attempted" => 4, "unknown_test_counts" => 1, "tests_run" => 3, "tests_per_mutation" => 1.0)
       expect(mutations.fetch("attempts").map { |item| item.fetch("tests_run") }).to contain_exactly(nil, 1, 1, 1)
-      expect(stats.fetch("verification")).to include("attempted" => 1, "tests_run" => 1, "unknown_test_counts" => 0)
+      expect(stats.fetch("verification")).to include("attempted" => 2, "tests_run" => 1, "unknown_test_counts" => 1)
     end
   end
 end
