@@ -77,6 +77,9 @@ ripr [COMMAND] [options] [PATHS...]
 `--timeout-base MS`
 : Milliseconds added to every mutation's timeout. Defaults to `1000`. The baseline timeout is at least 60000.
 
+`--watch`
+: Run again after each change until you press Ctrl-C. In a Git repository, ripr checks uncommitted changes by default, as with `--since HEAD --include-tests-diff`. Use `--since main` to check the whole branch. Files that Git ignores do not trigger a run.
+
 `--mutants-per-line N`
 : Test at most `N` mutations on each source line. ripr prefers operators in the order that `ripr list operators` prints. The other mutations are `pending` unless a cached result exists. Mutations in [critical files](ci.md#critical-files) and in `--only` always run. Cannot be combined with `--shard`.
 

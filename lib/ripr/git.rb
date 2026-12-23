@@ -36,6 +36,10 @@ module Ripr
       changed | untracked.reject { |path| path.start_with?(cache_prefix) }
     end
 
+    def files
+      path_entries("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    end
+
     def content(base, path)
       execute("show", "#{base}:#{project_prefix}#{path}")
     end

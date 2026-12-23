@@ -16,6 +16,8 @@ module Ripr
 
     def initialize(arguments, stdout, stderr, retry_full_suite: false, &restart)
       @arguments = arguments
+      @original_arguments = arguments.dup
+      @original_directory = Dir.pwd
       @stdout = stdout
       @stderr = stderr
       @overrides = {}
@@ -88,6 +90,7 @@ module Ripr
         end
         options.on("--mutants-per-line N", Integer, "Test at most N mutations per source line") { |v| @overrides[:mutants_per_line] = v }
         options.on("--time-budget SECONDS", Float, "Stop starting mutation tests after this time") { |v| @overrides[:time_budget] = v }
+        options.on("--watch", "Run again after each change until Ctrl-C") { @watch = true }
         options.on("--seed N", Integer) { |v| @overrides[:seed] = v }
         options.on("--baseline-runs N", Integer, "Repeat the baseline to detect unstable tests") { |v| @overrides[:baseline_runs] = v }
         options.on("--no-samples") { @overrides[:samples] = false }
@@ -124,6 +127,8 @@ module Ripr
 
     def execute(command)
       config = Config.load(command == "list" ? @overrides.merge(dry_run: true) : @overrides)
+      return watch(command, config) if @watch
+
       if command == "merge"
         raise ArgumentError, "merge does not take --shard or --dry-run" if config[:shard] || config[:dry_run]
 
@@ -166,6 +171,14 @@ module Ripr
       return 0 if config[:shard]
 
       quality_exit(config, summary)
+    end
+
+    def watch(command, config)
+      raise ArgumentError, "--watch requires run without --shard or --dry-run" if command != "run" || config[:shard] || config[:dry_run]
+
+      require_relative "watch"
+      arguments = @original_arguments.reject { |argument| argument.length > 2 && "--watch".start_with?(argument) }
+      Watch.new(arguments, config, directory: @original_directory, stderr: @stderr).run
     end
 
     def quality_exit(config, summary)
