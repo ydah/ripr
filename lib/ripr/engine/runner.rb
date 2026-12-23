@@ -369,6 +369,7 @@ module Ripr
           end
           deferred_cache = build_cache if @reach_selection && @rails && !boot_digest
           @cache = deferred_cache ? nil : build_cache.call
+          adapter.prepare_workers
           Process.warmup
           if @sharding
             @shard_boot = @sharding.boot_identity(@framework, @test_files, discovered_tests(adapter), @rails, load_reached)

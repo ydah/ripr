@@ -7,6 +7,19 @@ require_relative "../runtime"
 module Ripr
   module Integration
     class RSpec
+      # Keeps error messages from outside examples. Other formatters parse source files to print each failure.
+      class MessageFormatter
+        ::RSpec::Core::Formatters.register self, :message
+
+        def initialize(output)
+          @output = output
+        end
+
+        def message(notification)
+          @output.puts notification.message
+        end
+      end
+
       def initialize(test_files, seed: 0, seed_random: false)
         @test_files = test_files.map { |path| File.expand_path(path) }
         @seed = seed
@@ -22,7 +35,7 @@ module Ripr
         ::RSpec.configure do |config|
           config.around(:each) { |example| adapter.record(example) }
         end
-        options = ::RSpec::Core::ConfigurationOptions.new(["--seed", @seed.to_s, "--format", "progress", *@test_files])
+        options = ::RSpec::Core::ConfigurationOptions.new(["--seed", @seed.to_s, "--format", MessageFormatter.name, *@test_files])
         @runner = ::RSpec::Core::Runner.new(options)
         @output = StringIO.new
         @runner.setup(@output, @output)
@@ -32,6 +45,16 @@ module Ripr
         @examples = @groups.flat_map { |group| world.filtered_examples[group] }
         @loaded = true
         self
+      end
+
+      # RSpec loads these on the first failure, which would happen again in every forked worker.
+      def prepare_workers
+        return unless defined?(::RSpec::Matchers::BuiltIn)
+
+        %i[ContainExactly OperatorMatcher Eq].each { |name| ::RSpec::Matchers::BuiltIn.const_get(name) }
+        %w[pp rspec/support/differ rspec/support/hunk_generator].each { |feature| require feature }
+      rescue LoadError, NameError
+        nil
       end
 
       def tests

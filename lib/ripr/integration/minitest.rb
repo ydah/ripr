@@ -18,8 +18,6 @@ module Ripr
         ::Minitest.singleton_class.prepend(Module.new do
           def autorun; end
         end)
-        # Each worker would start external commands to find and run a diff tool when an assertion fails.
-        ::Minitest::Assertions.diff = nil
         existing = ::Minitest::Runnable.runnables.dup
         @test_files.each { |file| require file }
         ::Minitest.seed = @seed
@@ -32,6 +30,15 @@ module Ripr
         end
         @loaded = true
         self
+      end
+
+      # Minitest looks for the diff tool on the first failure, which would start commands again in every forked worker.
+      def prepare_workers
+        return if ::Minitest::Assertions.instance_variable_defined?(:@diff)
+
+        directories = ENV.fetch("PATH", "").split(File::PATH_SEPARATOR)
+        tool = %w[gdiff diff].find { |name| directories.any? { |directory| File.executable?(File.join(directory, name)) } }
+        ::Minitest::Assertions.diff = tool && "#{tool} -u"
       end
 
       def tests

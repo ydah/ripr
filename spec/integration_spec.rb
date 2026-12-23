@@ -58,7 +58,7 @@ RSpec.describe "test framework adapters" do
     RUBY
   end
 
-  it "describes a failed Minitest comparison without running an external diff" do
+  it "keeps the diff of a failed Minitest comparison without searching for the diff tool" do
     source = <<~RUBY
       require "minitest/autorun"
       class AdapterTest < Minitest::Test
@@ -68,12 +68,31 @@ RSpec.describe "test framework adapters" do
     result = isolated_adapter("minitest", source, <<~RUBY)
       commands = []
       trace = TracePoint.new(:c_call) { |event| commands << event.method_id if %i[` system spawn].include?(event.method_id) }
-      outcome = Ripr::Integration::Minitest.new([file]).load.then { |adapter| trace.enable { adapter.run } }
+      outcome = Ripr::Integration::Minitest.new([file]).load.tap(&:prepare_workers).then { |adapter| trace.enable { adapter.run } }
       puts JSON.generate(outcome.fetch("failures").first.merge("commands" => commands))
     RUBY
 
-    expect(result.fetch("message")).to include("Expected: #{[1] * 20}", "Actual: #{[2] * 20}")
-    expect(result.fetch("commands")).to be_empty
+    expect(result.fetch("message")).to include("--- expected", "-#{[1] * 20}", "+#{[2] * 20}")
+    expect(result.fetch("commands")).to eq(["`"])
+  end
+
+  it "reports RSpec failures and errors raised outside examples" do
+    source = <<~RUBY
+      RSpec.describe "failures" do
+        after(:context) { raise "outside" }
+        it("fails") { expect(1).to eq(2) }
+        it("passes") {}
+      end
+    RUBY
+    result = isolated_adapter("rspec", source, <<~RUBY)
+      adapter = Ripr::Integration::RSpec.new([file]).load
+      failed = adapter.run([adapter.tests.first.fetch("id")])
+      passed = adapter.run([adapter.tests.last.fetch("id")])
+      puts JSON.generate([failed, passed].map { |outcome| outcome.fetch("failures").map { |failure| failure.fetch("message") } })
+    RUBY
+
+    expect(result.first).to eq(["\nexpected: 2\n     got: 1\n\n(compared using ==)\n"])
+    expect(result.last).to match([a_string_including("RuntimeError:\n  outside")])
   end
 
   { "minitest" => "Minitest", "rspec" => "RSpec" }.each do |framework, klass|

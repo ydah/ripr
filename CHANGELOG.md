@@ -10,7 +10,7 @@
 - Warn about acceptances that match no mutation.
 - Split the baseline across workers outside Rails.
 - Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
-- Describe failed Minitest comparisons without starting an external diff command.
+- Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
 - Keep running when a signal interrupts reading a worker's result.
 
 ## 0.3.0 — 2026-12-13
