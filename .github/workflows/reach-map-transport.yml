@@ -1,6 +1,8 @@
 name: Reach map transport
 
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
       - .github/workflows/reach-map-transport.yml
