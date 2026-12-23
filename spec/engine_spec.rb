@@ -88,6 +88,20 @@ RSpec.describe "mutation execution" do
     expect(slots.values_at(3, 4)).to all(be_between(0, 1))
   end
 
+  it "runs each task in the slot it asks for without idling the other slots" do
+    tasks = [[1, "a"], [1, "b"], [0, "c"]].freeze
+    result = Ripr::Engine::Child.batch(tasks, jobs: 2, timeout: ->(_) { 5000 }, slot_for: :first.to_proc) do |_task, slot|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      sleep 0.3
+      { "slot" => slot, "started" => started, "finished" => Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+    end.to_h
+
+    expect(result.transform_values { |outcome| outcome.fetch("slot") }).to eq([1, "a"] => 1, [1, "b"] => 1, [0, "c"] => 0)
+    first, second, other = result.values_at(*tasks)
+    expect(second.fetch("started")).to be >= first.fetch("finished")
+    expect(other.fetch("started")).to be < first.fetch("finished")
+  end
+
   it "stops and reaps a timed-out worker before it can finish" do
     Dir.mktmpdir do |directory|
       worker_pid = File.join(directory, "worker.pid")
