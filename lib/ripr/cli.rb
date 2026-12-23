@@ -24,7 +24,8 @@ module Ripr
     end
 
     def call
-      command = %w[run list init accept init-skill mcp reach-map shard-plan merge].include?(@arguments.first) ? @arguments.shift : "run"
+      commands = %w[run list init accept init-skill mcp reach-map select-tests shard-plan merge]
+      command = commands.include?(@arguments.first) ? @arguments.shift : "run"
       @list_kind = @arguments.shift if command == "list" && %w[mutants operators].include?(@arguments.first)
       parser.parse!(@arguments)
       return 0 if @help
@@ -60,7 +61,8 @@ module Ripr
 
     def parser
       OptionParser.new do |options|
-        options.banner = "Usage: ripr [run|list|init|accept|init-skill|mcp|reach-map|shard-plan TOTAL|merge] [options] [PATHS...]"
+        options.banner = "Usage: ripr [run|list|init|accept|init-skill|mcp|reach-map|select-tests|shard-plan TOTAL|merge] " \
+                         "[options] [PATHS...]"
         options.on("--since REF") { |v| @overrides[:since] = v }
         options.on("--shard INDEX/TOTAL", "Run one slice from a shared baseline plan") { |v| @overrides[:shard] = v }
         options.on("--shard-plan PATH", "Path to the shared shard plan") { |v| @overrides[:shard_plan] = v }
@@ -136,6 +138,7 @@ module Ripr
       return accept(config) if command == "accept"
       return record_reach_map(config) if command == "reach-map"
       return record_shard_plan(config) if command == "shard-plan"
+      return select_tests(config) if command == "select-tests"
 
       if command == "list" && @list_kind == "operators"
         @stdout.puts config[:operators]
@@ -175,6 +178,14 @@ module Ripr
     def record_reach_map(config)
       path = Engine::Runner.new(config, @arguments).record_reach_map
       @stdout.puts "Wrote #{path}"
+      0
+    end
+
+    def select_tests(config)
+      runner = Engine::Runner.new(config, @arguments)
+      files = runner.affected_test_files
+      runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
+      @stdout.puts files
       0
     end
 

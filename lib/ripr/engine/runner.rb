@@ -173,6 +173,21 @@ module Ripr
         reach_map.write(result, tests, @test_files, @framework, base, git, database_inputs: database_inputs)
       end
 
+      # Returns every test file when the reach map cannot prove that a smaller set is enough.
+      def affected_test_files
+        require_relative "reach_selection"
+        raise ArgumentError, "select-tests requires --since" unless @config[:since]
+
+        plan
+        framework = test_framework
+        files = test_file_paths(framework)
+        config = Config.new(@config.to_h.merge(reach_map: @config[:reach_map] || ReachMap::PATH))
+        ReachSelection.new(config, @sources, []).affected_files(files, framework)
+      rescue ReachSelection::Unusable => e
+        @warnings << "selecting every test file: #{e.message}"
+        files
+      end
+
       def interrupted?
         @interrupted == true
       end

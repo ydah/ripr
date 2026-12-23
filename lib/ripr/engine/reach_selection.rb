@@ -81,6 +81,19 @@ module Ripr
           @capture.external_required_inputs == @external_features
       end
 
+      # Test files that can observe the change, judged without loading the tests.
+      def affected_files(paths, framework)
+        recorded = @artifact.values_at("test_load_order", "framework")
+        raise Unusable, "test files or framework changed" unless recorded == [paths, framework]
+
+        tests = @artifact.fetch("tests")
+        select_ids(tests, paths, framework).map { |id| tests.fetch(id).fetch("file") }.uniq.sort
+      rescue Unusable
+        raise
+      rescue Ripr::Error, SystemCallError, IOError, ArgumentError => e
+        raise Unusable, "cannot validate the reach map (#{e.class})"
+      end
+
       def load_files(paths, framework, allowed:)
         return paths unless @artifact["version"] == ReachMap::VERSION
         return paths unless @artifact.values_at("test_load_order", "framework") == [paths, framework]

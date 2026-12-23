@@ -62,6 +62,16 @@ With the composite action, set `reach-map: record` on default-branch pushes or a
 
 Both modes keep the Ruby, Bundler, locale, and workspace environment and drop other variables. Set the same space-separated `reach-map-env` list in both workflows for additional inputs such as `RAILS_ENV` or project-specific test settings. The CLI checks the full resulting environment before using the map.
 
+### Selecting tests
+
+`select-tests` uses the reach map to print the test files that a change can affect, without loading the tests. Use it to run your ordinary tests faster:
+
+```sh
+bundle exec rspec $(bundle exec ripr select-tests --since origin/main)
+```
+
+It reads `.ripr/reach-map.json` unless you pass `--reach-map`. When the map cannot show that fewer files are enough, for example after a change outside a method body, ripr prints every test file and gives the reason on stderr.
+
 ## Critical files
 
 A project-wide score hides where the gaps are. For code such as permission checks or money calculations, require that every mutation is detected or accepted with a reason:

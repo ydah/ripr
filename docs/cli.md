@@ -20,6 +20,7 @@ ripr [COMMAND] [options] [PATHS...]
 | `init` | Write a starter `.ripr.yml`. Fails if the file already exists. |
 | `accept ID` | Record a mutation as equivalent in `ripr.accepted.yml`. Requires `--reason`. |
 | `reach-map` | Record a reach map at `.ripr/reach-map.json` on the current revision. See [Reach maps](ci.md#reach-maps). |
+| `select-tests` | Print the test files that a change can affect, one per line. Requires `--since` and a reach map. See [Selecting tests](ci.md#selecting-tests). |
 | `shard-plan TOTAL` | Run the baseline once and write a plan for `TOTAL` shards. See [Sharding](ci.md#sharding). |
 | `merge FILES...` | Combine shard results into one report and apply quality gates. |
 | `init-skill` | Install the bundled agent skill. The default destination is `.claude/skills/mutation-test-loop`. `--dir DIR` installs it under `DIR/mutation-test-loop`. |
