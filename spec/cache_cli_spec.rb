@@ -984,7 +984,7 @@ RSpec.describe "incremental ripr commands" do
         test = File.join(directory, "test/sample_test.rb")
         source = File.read(test).sub("def test_adult\n", "def test_adult\n    require_relative '../support/age'\n")
         File.write(test, source.sub("adult?(20)", "adult?(ADULT_AGE)"))
-        first, = command(directory)
+        first, = command(directory, "--jobs", "1")
         expect(first.fetch("summary")).to include("killed" => 0, "not_infected" => 1)
 
         File.write(File.join(directory, "test/extra_test.rb"), <<~RUBY)
@@ -999,12 +999,12 @@ RSpec.describe "incremental ripr commands" do
           end
         RUBY
 
-        updated, = command(directory)
+        updated, = command(directory, "--jobs", "1")
         expect(updated.fetch("summary")).to include("killed" => 1, "not_infected" => 0)
         expect(updated.dig("run", "metrics")).to include("baseline_reused" => false, "baseline_tests_run" => 4, "reused" => 0)
-        warm, = command(directory)
+        warm, = command(directory, "--jobs", "1")
         expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
-        full, = command(directory, "--full")
+        full, = command(directory, "--full", "--jobs", "1")
         expect(warm.fetch("summary")).to eq(full.fetch("summary"))
       end
     end
