@@ -53,7 +53,9 @@ module Ripr
       end
 
       # A file that fails to load raises from load.
-      def load_error = nil
+      def load_error
+        "test-unit is not supported; ripr runs Minitest and RSpec tests" if defined?(::Test::Unit::TestCase)
+      end
 
       def tests
         @cases.map do |id, (_, _, file, line)|

@@ -87,6 +87,7 @@ RSpec.describe "Baseline split across workers" do
       _, error, status = run_ripr(directory, "--jobs", "2")
       expect(status.exitstatus).to eq(4)
       expect(error).to include("baseline failed: SampleTest#test_wrong: seventeen is not adult")
+      expect(error).to include("If these tests pass without ripr, they may share files or ports.", "try --jobs 1")
       expect(error).not_to include("split across workers")
     end
   end

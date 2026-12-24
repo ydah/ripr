@@ -32,8 +32,8 @@ samples: true
 | `include` | `[lib/**/*.rb]` | Source globs to mutate. With `rails: true` and no `include`, `app/**/*.rb` is added. |
 | `exclude` | `[lib/**/version.rb]` | Source globs to skip. |
 | `critical` | none | Source globs where every mutation must be detected or accepted. Same as `--critical`. See [Critical files](ci.md#critical-files). |
-| `framework` | `auto` | `auto`, `minitest`, or `rspec`. |
-| `tests` | detected | A test glob or a list of globs. |
+| `framework` | `auto` | `auto`, `minitest`, or `rspec`. `auto` chooses RSpec when `spec/**/*_spec.rb` files exist and `rspec-core` is available. |
+| `tests` | detected | A test glob or a list of globs. RSpec defaults to `spec/**/*_spec.rb`. Minitest uses the first of `test/**/*_test.rb`, `test/**/{test,spec}_*.rb`, and `spec/**/*_spec.rb` that matches. |
 | `scope` | `node` | `node` mutates changed lines. `method` mutates every site in a touched method. |
 | `jobs` | `auto` | Worker count, or `auto` for the CPU count capped by available memory. |
 | `operators` | `default` | `default`, `full`, or a list of [operator names](operators.md). |

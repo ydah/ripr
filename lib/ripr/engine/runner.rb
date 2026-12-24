@@ -31,7 +31,9 @@ module Ripr
         end
       end
       BASELINE_SLICES_PER_JOB = 2
-      private_constant :Selection, :BASELINE_SLICES_PER_JOB
+      # The first pattern that matches gives the default Minitest files.
+      MINITEST_FILES = ["test/**/*_test.rb", "test/**/{test,spec}_*.rb", "spec/**/*_spec.rb"].freeze
+      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MINITEST_FILES
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
@@ -506,7 +508,8 @@ module Ripr
           next if Loader.instrumented?(path, code)
 
           raise ArgumentError,
-                "target #{relative(path)} was loaded before ripr; start ripr without pre-requiring target source"
+                "target #{relative(path)} was loaded before ripr; start ripr without pre-requiring target source. " \
+                "If the gemspec requires it, let the gemspec read the version from a separate file"
         end
       end
 
@@ -602,7 +605,11 @@ module Ripr
         end
         raise ArgumentError, "no test files found" if @test_files.empty?
 
-        require_relative "../integration/#{@framework}"
+        begin
+          require_relative "../integration/#{@framework}"
+        rescue LoadError => e
+          raise ArgumentError, "#{e.message}. ripr runs Minitest and RSpec tests; add one of these gems to the bundle or set --framework"
+        end
         @narrowed_test_files = !@retained_test_files.nil?
         files = @retained_test_files || @test_files
         adapter = if @framework == "rspec"
@@ -629,12 +636,19 @@ module Ripr
         framework = @config[:framework]
         return framework unless framework == "auto"
 
-        Dir.glob("spec/**/*_spec.rb").empty? ? "minitest" : "rspec"
+        rspec = Dir.glob("spec/**/*_spec.rb").any? && Gem::Specification.find_all_by_name("rspec-core").any?
+        rspec ? "rspec" : "minitest"
       end
 
       def test_file_paths(framework)
-        patterns = @config[:tests] || (framework == "rspec" ? "spec/**/*_spec.rb" : "test/**/*_test.rb")
-        Array(patterns).flat_map { |pattern| Dir.glob(pattern) }.map { |file| relative(file) }.uniq.sort
+        files = if @config[:tests]
+                  Array(@config[:tests]).flat_map { |pattern| Dir.glob(pattern) }
+                elsif framework == "rspec"
+                  Dir.glob("spec/**/*_spec.rb")
+                else
+                  MINITEST_FILES.lazy.map { |pattern| Dir.glob(pattern).grep_v(%r{/test_helper\.rb\z}) }.find(&:any?) || []
+                end
+        files.map { |file| relative(file) }.uniq.sort
       end
 
       # rubocop:disable-next Style/GlobalStdStream -- Capture descriptor 1, including direct STDOUT writes.
@@ -800,7 +814,12 @@ module Ripr
         timeout = results.find { |result| result["status"] == "timeout" }
         raise_baseline_failure(timeout) if timeout
 
-        result = probe_baseline(adapter, probe_table, ids)
+        begin
+          result = probe_baseline(adapter, probe_table, ids)
+        rescue BaselineFailure => e
+          raise BaselineFailure, "#{e.message}\nIf these tests pass without ripr, they may share files or ports. " \
+                                 "Remove files that the tests left behind and try --jobs 1"
+        end
         @warnings << "baseline tests failed when split across workers and passed in one process; check for tests that depend on each other"
         result
       end

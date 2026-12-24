@@ -23,6 +23,8 @@
 - Count a mutation as detected when the exception that fails the test cannot produce its message.
 - Do not run the tests again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.
 - Run the class-level hooks of minitest-hooks, such as `before_all` and `around_all`.
+- Find Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` without configuration.
+- Say that test-unit is not supported, and suggest `--jobs 1` when tests that run in parallel may share files.
 - Show the error when RSpec cannot load any spec file.
 - Stop at once when part of the baseline times out, and name the option that allows more time.
 - Reuse mutations that loop endlessly instead of running them again.

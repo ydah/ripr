@@ -171,6 +171,57 @@ RSpec.describe "ripr command" do
     end
   end
 
+  {
+    "test/test_sample.rb" => "class SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end",
+    "test/spec_sample.rb" => "describe('adult?') { it('accepts 18') { assert(adult?(18)) } }",
+    "spec/sample_spec.rb" => "describe('adult?') { it('accepts 18') { assert(adult?(18)) } }"
+  }.each do |path, test|
+    it "finds the Minitest file #{path} without configuration" do
+      Dir.mktmpdir("ripr-default-tests") do |directory|
+        FileUtils.mkdir_p([File.join(directory, "lib"), File.join(directory, File.dirname(path))])
+        File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+        File.write(File.join(directory, "test/test_helper.rb"), "raise 'loaded as a test'\n") if path.start_with?("test/")
+        File.write(File.join(directory, path), "require 'minitest/autorun'\nrequire 'sample'\n#{test}\n")
+        File.write(File.join(directory, "without_rspec.rb"), <<~RUBY)
+          Gem::Specification.singleton_class.prepend(Module.new { def find_all_by_name(name, *) = name == "rspec-core" ? [] : super })
+        RUBY
+
+        output, error, status = Open3.capture3(RbConfig.ruby, "-r", "./without_rspec", executable, "--full", "--reporter", "agent-v2",
+                                               chdir: directory)
+        expect(status).to be_success, error
+        expect(JSON.parse(output)).to include("run" => include("framework" => "minitest"), "summary" => include("killed" => be_positive))
+      end
+    end
+  end
+
+  it "says which test frameworks it runs when the bundle has none" do
+    Dir.mktmpdir("ripr-no-framework") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "test/sample_test.rb"), "require 'test/unit'\n")
+      File.write(File.join(directory, "without_minitest.rb"), <<~RUBY)
+        Kernel.prepend(Module.new { def require(name) = name == "minitest" ? raise(LoadError, "cannot load such file -- minitest") : super })
+      RUBY
+
+      _, error, status = Open3.capture3(RbConfig.ruby, "-r", "./without_minitest", executable, "--full", "--framework", "minitest",
+                                        chdir: directory)
+      expect(status.exitstatus).to eq(1)
+      expect(error).to include("cannot load such file -- minitest. ripr runs Minitest and RSpec tests")
+    end
+  end
+
+  it "names test-unit when the test files use it" do
+    Dir.mktmpdir("ripr-test-unit") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "test/test_sample.rb"), "module Test; module Unit; class TestCase; end; end; end\n")
+
+      _, error, status = command("--full", directory: directory)
+      expect(status.exitstatus).to eq(4)
+      expect(error).to include("test-unit is not supported; ripr runs Minitest and RSpec tests")
+    end
+  end
+
   it "shows the error when RSpec cannot load any spec file" do
     Dir.mktmpdir("ripr-load-error") do |directory|
       FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })
