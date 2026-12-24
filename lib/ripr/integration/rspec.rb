@@ -33,6 +33,8 @@ module Ripr
         return self if @loaded
 
         ::RSpec::Core::Runner.disable_autorun!
+        # A boot file may already have asked RSpec to run when the process ends.
+        at_exit { ::RSpec::Core::Runner.singleton_class.prepend(Module.new { def invoke = nil }) }
         adapter = self
         ::RSpec.configure do |config|
           config.around(:each) { |example| adapter.record(example) }
@@ -100,7 +102,7 @@ module Ripr
         failures = @examples.filter_map do |example|
           next unless (@outcomes || @executed).key?(example.id) && example.execution_result.status == :failed
 
-          { "id" => example.id, "message" => example.execution_result.exception.message }
+          { "id" => example.id, "message" => message(example.execution_result.exception) }
         end
         if !status.zero? && (failures.empty? || (record_outcomes && ::RSpec.world.non_example_failure))
           failures << { "message" => @output.string }
@@ -124,6 +126,15 @@ module Ripr
                                   "line" => example.metadata.fetch(:line_number),
                                   "duration_ms" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000 }
         R.current_test = nil
+      end
+
+      private
+
+      # A mutation can break the message of an exception that the project defines.
+      def message(exception)
+        exception.message
+      rescue StandardError => e
+        "#{exception.class} (its message raised #{e.class})"
       end
     end
   end

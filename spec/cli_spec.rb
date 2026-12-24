@@ -152,6 +152,25 @@ RSpec.describe "ripr command" do
     end
   end
 
+  {
+    "minitest" => ["test/sample_test.rb", "class SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end"],
+    "rspec" => ["spec/sample_spec.rb", "RSpec.describe('adult?') { it('accepts 18') { expect(adult?(18)).to be(true) } }"]
+  }.each do |framework, (path, test)|
+    it "does not start #{framework} at exit when the boot file asks for it" do
+      Dir.mktmpdir("ripr-boot-autorun") do |directory|
+        FileUtils.mkdir_p([File.join(directory, "lib"), File.join(directory, File.dirname(path))])
+        File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+        File.write(File.join(directory, "boot.rb"), "require '#{framework}/autorun'\nrequire_relative 'lib/sample'\n")
+        File.write(File.join(directory, ".ripr.yml"), "boot: boot.rb\n")
+        File.write(File.join(directory, path), test)
+
+        output, error, status = command("--full", "--framework", framework, "--reporter", "agent-v2", directory: directory)
+        expect(status.exitstatus).to eq(0), error
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => be_positive)
+      end
+    end
+  end
+
   it "shows the error when RSpec cannot load any spec file" do
     Dir.mktmpdir("ripr-load-error") do |directory|
       FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })

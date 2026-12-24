@@ -6,6 +6,15 @@ require_relative "../runtime"
 module Ripr
   module Integration
     class Minitest
+      HookFailures = Struct.new(:results) do
+        def record(result) = results << result
+      end
+      Crash = Struct.new(:failures) do
+        def passed? = false
+        def skipped? = false
+      end
+      private_constant :HookFailures, :Crash
+
       def initialize(test_files, seed: 0)
         @test_files = test_files.map { |path| File.expand_path(path) }
         @seed = seed
@@ -18,6 +27,8 @@ module Ripr
         ::Minitest.singleton_class.prepend(Module.new do
           def autorun; end
         end)
+        # A boot file may already have asked Minitest to run when the process ends.
+        at_exit { ::Minitest.singleton_class.prepend(Module.new { def run(*) = 0 }) }
         existing = ::Minitest::Runnable.runnables.dup
         @test_files.each { |file| require file }
         ::Minitest.seed = @seed
@@ -67,18 +78,14 @@ module Ripr
           klass, method, file, line = @cases.fetch(id)
           R.current_test = id
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          test = if ::Minitest.respond_to?(:run_one_method)
-                   ::Minitest.run_one_method(klass, method)
-                 else
-                   klass.new(method).run
-                 end
+          test = run_test(klass, method)
           duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
           result["tests"][id] = { "file" => file.dup, "line" => line, "duration_ms" => duration }
           outcomes[id] = outcome(test) if outcomes
           next if test.passed? || test.skipped?
 
           result["success"] = false
-          result["failures"] << { "id" => id, "message" => test.failures.map(&:message).join("\n") }
+          result["failures"] << { "id" => id, "message" => test.failures.map { |error| message(error) }.join("\n") }
           break if fail_fast
         ensure
           R.current_test = nil
@@ -87,6 +94,32 @@ module Ripr
       end
 
       private
+
+      # minitest-hooks runs before_all, after_all, and around_all outside the tests of a class. Running them for each test
+      # shows which tests need the code that they call.
+      def run_test(klass, method)
+        return run_one(klass, method) unless defined?(::Minitest::Hooks) && klass.include?(::Minitest::Hooks)
+
+        test = nil
+        failures = HookFailures.new([])
+        klass.with_info_handler(failures) { test = run_one(klass, method) }
+        failures.results.first || test
+      rescue StandardError => e
+        Crash.new([::Minitest::UnexpectedError.new(e)])
+      end
+
+      def run_one(klass, method)
+        return ::Minitest.run_one_method(klass, method) if ::Minitest.respond_to?(:run_one_method)
+
+        klass.new(method).run
+      end
+
+      # A mutation can break the message of an exception that the project defines.
+      def message(failure)
+        failure.message
+      rescue StandardError => e
+        "#{failure.error.class} (its message raised #{e.class})"
+      end
 
       def outcome(test)
         return "pending" if test.skipped?

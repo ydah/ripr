@@ -179,6 +179,72 @@ RSpec.describe "test framework adapters" do
     expect(lookups).to eq(0)
   end
 
+  it "runs the class hooks of minitest-hooks around each test and attributes their work to it" do
+    source = <<~RUBY
+      require "minitest/autorun"
+      require "minitest/hooks"
+      class HookTest < Minitest::Test
+        include Minitest::Hooks
+        def around_all = $connection = "open".then { |state| super; state }
+        def before_all
+          super
+          ($prepared ||= []) << Ripr::R.current_test
+          @value = 1
+        end
+        def test_first = assert_equal(1, @value)
+        def test_second = assert_equal(2, @value)
+      end
+      class BrokenHookTest < Minitest::Test
+        include Minitest::Hooks
+        def after_all = raise("cannot clean up")
+        def test_pass = assert(true)
+      end
+    RUBY
+    run, prepared, connection = isolated_adapter("minitest", source, <<~RUBY)
+      run = Ripr::Integration::Minitest.new([file]).load.run
+      puts JSON.generate([run, $prepared, $connection])
+    RUBY
+    expect(run.fetch("tests").keys).to eq(%w[BrokenHookTest#test_pass HookTest#test_first HookTest#test_second])
+    expect(run.fetch("failures")).to match([
+                                             { "id" => "BrokenHookTest#test_pass", "message" => include("cannot clean up") },
+                                             { "id" => "HookTest#test_second", "message" => include("Expected: 2") }
+                                           ])
+    expect(prepared).to eq(%w[HookTest#test_first HookTest#test_second])
+    expect(connection).to eq("open")
+  end
+
+  {
+    "minitest" => "require 'minitest/autorun'\nclass BrokenTest < Minitest::Test\n  def test_fail = raise(BrokenError)\nend\n",
+    "rspec" => "RSpec.describe('broken') { it('fails') { raise BrokenError } }\n"
+  }.each do |framework, tests|
+    it "reports a #{framework} failure whose exception cannot produce its message" do
+      source = "class BrokenError < StandardError\n  def message = nil.rules\n  def to_s = nil.rules\nend\n#{tests}"
+      run = isolated_adapter(framework, source, <<~RUBY)
+        adapter = Ripr::Integration.const_get(#{{ 'minitest' => 'Minitest', 'rspec' => 'RSpec' }.fetch(framework).dump}).new([file]).load
+        puts JSON.generate(adapter.run(nil, fail_fast: true))
+      RUBY
+      expect(run.fetch("success")).to be(false)
+      expect(run.fetch("failures")).to match([include("message" => "BrokenError (its message raised NoMethodError)")])
+    end
+  end
+
+  it "reports a failure that Minitest itself cannot handle" do
+    source = <<~RUBY
+      require "minitest/autorun"
+      class BrokenError < StandardError
+        def initialize = @callback = proc {}
+        def message = nil.rules
+      end
+      class BrokenTest < Minitest::Test
+        def test_fail = raise(BrokenError)
+        def test_pass = assert(true)
+      end
+    RUBY
+    run = isolated_adapter("minitest", source, "puts JSON.generate(Ripr::Integration::Minitest.new([file]).load.run)")
+    expect(run.fetch("tests").keys).to eq(%w[BrokenTest#test_fail BrokenTest#test_pass])
+    expect(run.fetch("failures")).to match([{ "id" => "BrokenTest#test_fail", "message" => include("NoMethodError") }])
+  end
+
   it "returns the diagnostic for an RSpec suite hook failure" do
     source = <<~RUBY
       RSpec.configure { |config| config.before(:suite) { raise "suite boot failure" } }
