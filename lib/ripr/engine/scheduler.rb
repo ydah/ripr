@@ -69,12 +69,15 @@ module Ripr
         @static_run&.prepare if @config[:static] && ready.count { |mutant| mutant["static"] } > 1
         ready.sort_by! { |mutant| estimated_cost(mutant) }
         timeout = method(:deadline)
-        @stop_at = monotonic + @config[:time_budget] if @config[:time_budget]
+        started = monotonic
+        # Kills count only after verification, so it needs a part of the budget.
+        @stop_at = started + @config[:time_budget].fdiv(@verify_killed ? 2 : 1) if @config[:time_budget]
         completed = run_workers(ready, jobs: @config[:jobs], timeout: timeout, on_complete: progress,
                                        on_result: @profile&.method(:record_mutation)) do |mutant, slot|
           execute(mutant, slot, adapter)
         end
         completed = confirm_timeouts(completed, adapter)
+        @stop_at = started + @config[:time_budget] if @config[:time_budget]
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
         completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
@@ -187,14 +190,15 @@ module Ripr
           boot_ms + (@rails&.worker_timeout_ms || 0)
       end
 
-      # Load on the machine can push a correct run past its deadline, which would count as a detected mutation.
-      def confirm_timeouts(completed, adapter)
+      # Load on the machine can push a correct run past its deadline, which would count as a detected mutation
+      # or, on original code, as a failed verification.
+      def confirm_timeouts(completed, adapter, original: false)
         expired = completed.filter_map { |mutant, outcome| mutant if outcome["status"] == "timeout" && !outcome["runaway"] }
         return completed if expired.empty?
 
         repeated = run_workers(expired, jobs: @config[:jobs], timeout: ->(mutant) { TIMEOUT_RETRY_FACTOR * deadline(mutant) },
                                         on_result: @profile&.method(:record_replay)) do |mutant, slot|
-          execute(mutant, slot, adapter, repeated: true)
+          execute(mutant, slot, adapter, original:, repeated: true)
         end.to_h
         confirmed = completed.reject { |mutant, _outcome| expired.include?(mutant) && !repeated.key?(mutant) }
         confirmed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
@@ -337,9 +341,11 @@ module Ripr
 
       def verify_kills(completed, adapter, timeout)
         killed = completed.filter_map { |mutant, outcome| mutant if verifiable_kill?(outcome) }
-        run_workers(killed, jobs: @config[:jobs], timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
+        originals = run_workers(killed, jobs: @config[:jobs], timeout: timeout,
+                                        on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
-        end.to_h
+        end
+        confirm_timeouts(originals, adapter, original: true).to_h
       end
 
       def diagnose(completed, adapter)

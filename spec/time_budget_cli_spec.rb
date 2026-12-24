@@ -55,6 +55,28 @@ RSpec.describe "Time budget" do
     end
   end
 
+  it "keeps time to verify kills" do
+    with_fixture do |directory|
+      sites = (1..30).map { |number| "  def self.over_#{number}?(age) = age > #{number}\n" }.join
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample\n#{sites}end\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          (1..30).each do |number|
+            define_method("test_over_\#{number}") do
+              sleep 0.2
+              assert_equal([false, true], [number, number + 1].map { |age| Sample.public_send("over_\#{number}?", age) })
+            end
+          end
+        end
+      RUBY
+
+      report, = command(directory, "--time-budget", "4", "--verify-killed", "--operators", "comparison")
+      expect(report.fetch("summary")).to include("killed" => be_positive, "pending" => be_positive, "error" => 0)
+    end
+  end
+
   it "does not wait for a mutation that is still running" do
     with_fixture do |directory|
       path = File.join(directory, "test/sample_test.rb")

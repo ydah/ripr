@@ -374,6 +374,7 @@ RSpec.describe "verification of probe verdicts" do
         module Sample
           def self.crash?(age) = age >= 18
           def self.timeout?(age) = age >= 18
+          def self.slow?(age) = age >= 18
         end
       RUBY
       File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
@@ -389,8 +390,14 @@ RSpec.describe "verification of probe verdicts" do
 
           def test_timeout
             File.open("timeout-runs", "a") { |file| file.puts "run" }
-            sleep 30 if File.readlines("timeout-runs").size == 3
+            sleep 30 if File.readlines("timeout-runs").size >= 3
             assert Sample.timeout?(18)
+          end
+
+          def test_slow_once
+            File.open("slow-runs", "a") { |file| file.puts "run" }
+            sleep 30 if File.readlines("slow-runs").size == 3
+            assert Sample.slow?(18)
           end
         end
       RUBY
@@ -398,7 +405,7 @@ RSpec.describe "verification of probe verdicts" do
       output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
                                              "--reporter", "agent", "--verify-killed", "--timeout-base", "500", chdir: directory)
       expect(status).to be_success, error
-      expect(JSON.parse(output).fetch("summary")).to include("error" => 2, "killed" => 0, "timeout" => 0)
+      expect(JSON.parse(output).fetch("summary")).to include("error" => 2, "killed" => 1, "timeout" => 0)
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
       results = snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant] }
       details = { "Sample.crash?" => "child exited without a valid result", "Sample.timeout?" => "timeout" }
@@ -409,8 +416,9 @@ RSpec.describe "verification of probe verdicts" do
         expect(result.keys).not_to include("test_ids", "verification_status")
         expect(error).to include(message)
       end
-      %w[crash timeout].each do |name|
-        expect(File.readlines(File.join(directory, "#{name}-runs"), chomp: true)).to eq(%w[run run run])
+      expect(results.fetch("Sample.slow?")).to include("status" => "killed")
+      { "crash" => 3, "timeout" => 4, "slow" => 4 }.each do |name, runs|
+        expect(File.readlines(File.join(directory, "#{name}-runs")).size).to eq(runs)
       end
     end
   end

@@ -84,7 +84,7 @@ ripr [COMMAND] [options] [PATHS...]
 : Test at most `N` mutations on each source line. ripr prefers operators in the order that `ripr list operators` prints. The other mutations are `pending` unless a cached result exists. Mutations in [critical files](ci.md#critical-files) and in `--only` always run. Cannot be combined with `--shard`.
 
 `--time-budget SECONDS`
-: Stop mutation tests this many seconds after the baseline. The mutations that are running or waiting then are `pending`, and a later run tests them. Cannot be combined with `--shard`.
+: Stop mutation tests this many seconds after the baseline. The mutations that are running or waiting then are `pending`, and a later run tests them. With `--verify-killed` or `--baseline-runs`, the second half of the budget is for verification. Cannot be combined with `--shard`.
 
 `--baseline-runs N`
 : Repeat the baseline to detect changes in test outcomes, mutation reach, or infection. ripr warns about unstable tests and validates the remaining tests before running mutations. Warnings list observed clock or random calls as clues. This mode bypasses the cache and verifies kills on the original code.
