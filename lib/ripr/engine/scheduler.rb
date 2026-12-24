@@ -200,9 +200,10 @@ module Ripr
         confirmed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
       end
 
-      # A test that evaluates far more expressions than in the baseline is taken for an endless loop.
-      def evaluation_limit(test)
-        [MIN_EVALUATIONS, EVALUATIONS_FACTOR * @baseline.fetch("probe").fetch("evaluations").fetch(test, 0)].max
+      # A test that evaluates far more expressions than any baseline test is taken for an endless loop. Its own baseline count
+      # is not enough, because the first test to run pays for work that the project does once, such as loading a table.
+      def evaluation_limit
+        @evaluation_limit ||= [MIN_EVALUATIONS, EVALUATIONS_FACTOR * @baseline.fetch("probe").fetch("evaluations").each_value.max.to_i].max
       end
 
       def record_results(completed, originals, diagnoses)
@@ -300,8 +301,8 @@ module Ripr
             reached = {} if track_reach
             unless original
               site = mutant.fetch("site")
-              limits = method(:evaluation_limit) unless targets
-              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:) do
+              limit = evaluation_limit unless targets
+              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limit:) do
                 graph = @cache&.graph
                 Child.finish("status" => "timeout", "runaway" => true, "dependency_hashes" => graph&.signature(graph.traced))
               end
