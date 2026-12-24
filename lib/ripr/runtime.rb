@@ -84,6 +84,7 @@ module Ripr
 
     def same_scalar?(left, right)
       klass = CLASS_OF.bind_call(left)
+      return IDENTITY.bind_call(left, right) if [TrueClass, FalseClass].include?(klass)
       return false unless IDENTITY.bind_call(klass, CLASS_OF.bind_call(right)) && scalar?(left) && scalar?(right)
       return ARRAY_PACK.bind_call([left], "G") == ARRAY_PACK.bind_call([right], "G") if klass == Float
       return left.encoding == right.encoding && left == right if klass == String
@@ -355,13 +356,14 @@ module Ripr
       @string_samples = {}
       @evaluations = Hash.new(0)
       @load_reached = {}
+      @settled = {}
       @mutex = Mutex.new
     end
 
     def reach(site)
       test = R.current_test
       @evaluations[test] += 1 if test
-      return if test && !@site_table.key?(site)
+      return if test && (@settled[site].equal?(test) || !@site_table.key?(site))
 
       @mutex.synchronize do
         record_reach(site, test)
@@ -405,7 +407,7 @@ module Ripr
     def observe_ret(site, value)
       test = R.current_test
       @evaluations[test] += 1 if test
-      return if test && !@site_table.key?(site)
+      return if test && (@settled[site].equal?(test) || !@site_table.key?(site))
 
       @mutex.synchronize do
         record_reach(site, test)
@@ -435,6 +437,7 @@ module Ripr
 
     def record_infection(site, test)
       @site_table.fetch(site).each { |id| record(@infect, id, test) }
+      @settled[site] = test
     end
 
     def record(table, key, test)

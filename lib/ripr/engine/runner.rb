@@ -795,6 +795,9 @@ module Ripr
         results = outcomes.values_at(*slices)
         return results.reduce { |earlier, later| merge_baselines(earlier, later) } if results.all? { |result| result["success"] }
 
+        timeout = results.find { |result| result["status"] == "timeout" }
+        raise_baseline_failure(timeout) if timeout
+
         result = probe_baseline(adapter, probe_table, ids)
         @warnings << "baseline tests failed when split across workers and passed in one process; check for tests that depend on each other"
         result
@@ -853,6 +856,15 @@ module Ripr
       def run_baseline(allow_failure: false, &)
         result = Child.call(timeout_ms: baseline_timeout_ms, &)
         return result if result["success"] || allow_failure
+
+        raise_baseline_failure(result)
+      end
+
+      def raise_baseline_failure(result)
+        if result["status"] == "timeout"
+          raise BaselineFailure,
+                "baseline failed: timeout after #{baseline_timeout_ms / 1000} seconds; allow more time with --timeout-base MS"
+        end
 
         failures = result["failures"] || [result["error"] || result["status"]]
         messages = failures.map do |failure|

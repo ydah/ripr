@@ -90,4 +90,28 @@ RSpec.describe "Baseline split across workers" do
       expect(error).not_to include("split across workers")
     end
   end
+
+  it "stops at a timeout without repeating the tests in one process" do
+    with_project(<<~RUBY) do |directory|
+      Process.singleton_class.prepend(Module.new do
+        def clock_gettime(clock, ...)
+          time = super
+          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+        end
+      end)
+
+      class SampleTest < Minitest::Test
+        def test_adult = assert(Sample.adult?(18))
+        def test_slow
+          File.write("runs", "slow\n", mode: "a")
+          sleep 5
+        end
+      end
+    RUBY
+      _, error, status = run_ripr(directory, "--jobs", "2")
+      expect(status.exitstatus).to eq(4)
+      expect(error).to include("baseline failed: timeout after 60 seconds; allow more time with --timeout-base MS")
+      expect(File.readlines(File.join(directory, "runs")).size).to eq(1)
+    end
+  end
 end
