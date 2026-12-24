@@ -354,7 +354,7 @@ module Ripr
       @samples = {}
       @string_samples = {}
       @evaluations = Hash.new(0)
-      @load_reached = []
+      @load_reached = {}
       @mutex = Mutex.new
     end
 
@@ -385,7 +385,7 @@ module Ripr
         return unless test
 
         variants.each.with_index(1) do |id, variant|
-          next if @infect[id]&.include?(test)
+          next if @infect[id]&.key?(test)
 
           safe_operands = Value.scalar?(left) && Value.scalar?(right) if pure && safe_operands.nil?
           same = pure && begin
@@ -415,8 +415,8 @@ module Ripr
 
     def snapshot
       @mutex.synchronize do
-        data = { "reach" => @reach.transform_values(&:dup), "infect" => @infect.transform_values(&:dup),
-                 "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.dup,
+        data = { "reach" => @reach.transform_values(&:keys), "infect" => @infect.transform_values(&:keys),
+                 "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.keys,
                  "evaluations" => @evaluations.dup }
         data["string_samples"] = @string_samples.transform_values { |pairs| pairs.map(&:dup) } unless @string_samples.empty?
         data
@@ -429,7 +429,7 @@ module Ripr
       if test
         record(@reach, site, test)
       else
-        @load_reached << site unless @load_reached.include?(site)
+        @load_reached[site] = true
       end
     end
 
@@ -438,8 +438,7 @@ module Ripr
     end
 
     def record(table, key, test)
-      entries = (table[key] ||= [])
-      entries << test unless entries.include?(test)
+      (table[key] ||= {})[test] = true
     end
 
     def sample_operands(site, left, right)
