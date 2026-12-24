@@ -89,7 +89,7 @@ module Ripr
           (@overrides[:timeout] ||= {})["base_ms"] = v
         end
         options.on("--mutants-per-line N", Integer, "Test at most N mutations per source line") { |v| @overrides[:mutants_per_line] = v }
-        options.on("--time-budget SECONDS", Float, "Stop starting mutation tests after this time") { |v| @overrides[:time_budget] = v }
+        options.on("--time-budget SECONDS", Float, "Stop mutation tests after this time") { |v| @overrides[:time_budget] = v }
         options.on("--watch", "Run again after each change until Ctrl-C") { @watch = true }
         options.on("--seed N", Integer) { |v| @overrides[:seed] = v }
         options.on("--baseline-runs N", Integer, "Repeat the baseline to detect unstable tests") { |v| @overrides[:baseline_runs] = v }

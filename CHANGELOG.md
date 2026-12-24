@@ -9,7 +9,7 @@
 - Run again after each change with `--watch`.
 - Report mutations that a test detected before when the method has not changed.
 - Limit large diffs with `--mutants-per-line`.
-- Stop starting mutation tests after `--time-budget`, and finish the pending mutations in a later run.
+- Stop mutation tests after `--time-budget`, and finish the pending mutations in a later run.
 - Keep finished results when a run is interrupted with Ctrl-C.
 - Add `call_removal` to `--operators full`.
 - Warn about acceptances that match no mutation.

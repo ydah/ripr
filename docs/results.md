@@ -34,7 +34,7 @@ ripr stops a test that evaluates at least 100,000 instrumented expressions and 1
 
 ## Interrupting a run
 
-Press Ctrl-C once while mutation tests run to stop starting new ones. ripr waits for the running tests, writes the reports, and exits with code 130. The next run reuses the finished results. Press Ctrl-C again to stop immediately.
+Press Ctrl-C once while mutation tests run to stop them. ripr writes the reports for the finished mutations and exits with code 130. The next run reuses the finished results. Press Ctrl-C again to stop immediately.
 
 ## Lost detection
 

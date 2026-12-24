@@ -55,6 +55,19 @@ RSpec.describe "Time budget" do
     end
   end
 
+  it "does not wait for a mutation that is still running" do
+    with_fixture do |directory|
+      path = File.join(directory, "test/sample_test.rb")
+      File.write(path, File.read(path).sub("sleep 0.4", "File.exist?('ran') ? sleep(60) : File.write('ran', '')"))
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      report, = command(directory, "--time-budget", "1", "--timeout-base", "120000")
+      expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 30
+      expect(report.dig("summary", "pending")).to be_positive
+      expect(report.fetch("summary")).to include("killed" => 0, "timeout" => 0, "error" => 0)
+    end
+  end
+
   it "keeps finished results when interrupted" do
     with_fixture do |directory|
       reader, writer = IO.pipe

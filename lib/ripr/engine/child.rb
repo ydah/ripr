@@ -16,7 +16,8 @@ module Ripr
         slots = (0...(slot_for ? jobs : [jobs, tasks.length].min)).to_a.reverse
         on_complete&.call(0, tasks.length)
         until pending.empty? && active.empty?
-          pending.clear if stop&.call
+          break if stop&.call
+
           while active.length < jobs && (index = pending.index { |task| slot_for.nil? || slots.include?(slot_for.call(task)) })
             task = pending.delete_at(index)
             slot = slot_for ? slots.delete(slot_for.call(task)) : slots.pop
