@@ -99,11 +99,14 @@ RSpec.describe "ripr reach-map" do
   end
 
   it "rejects missing or unparseable project sources before loading tests" do
-    [{}, { "lib/sample.rb" => "def incomplete(" }].each do |sources|
+    {
+      {} => "no source files match include: lib/**/*.rb",
+      { "lib/sample.rb" => "def incomplete(" } => "reach-map requires parseable project Ruby files"
+    }.each do |sources, message|
       with_project(sources.merge("test/sample_test.rb" => 'raise "loaded tests"')) do |directory|
         _, error, status = capture(directory)
         expect(status.exitstatus).to eq(1)
-        expect(error).to include("reach-map requires parseable project Ruby files")
+        expect(error).to include(message)
         expect(File).not_to exist(artifact(directory))
       end
     end

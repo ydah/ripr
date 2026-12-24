@@ -6,12 +6,14 @@ require "rbconfig"
 $LOAD_PATH.unshift(File.expand_path("../lib", __dir__))
 require "ripr/cli"
 
-exit Ripr::CLI.start(retry_full_suite: true) if ENV.delete("RIPR_RETRY_FULL_BASELINE")
+# Tests that read ARGV must not see the options of ripr.
+arguments = ARGV.map(&:dup)
+ARGV.clear
+exit Ripr::CLI.start(arguments, retry_full_suite: true) if ENV.delete("RIPR_RETRY_FULL_BASELINE")
 
 directory = Dir.pwd
 environment = ENV.to_h.merge("RIPR_RETRY_FULL_BASELINE" => "1")
-arguments = ARGV.map(&:dup)
-status = Ripr::CLI.start do |message|
+status = Ripr::CLI.start(arguments.map(&:dup)) do |message|
   warn "ripr: reach-map fallback: #{message}; retrying with all test files"
   exec(environment, RbConfig.ruby, File.expand_path(__FILE__, directory), *arguments, chdir: directory, unsetenv_others: true)
 end

@@ -194,6 +194,73 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "rejects source paths that match nothing" do
+    Dir.mktmpdir("ripr-missing-sources") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "test/sample_test.rb"), "require 'minitest/autorun'\n")
+
+      _, error, status = command("--dry-run", directory: directory)
+      expect(status.exitstatus).to eq(1)
+      expect(error).to include("no source files match include: lib/**/*.rb")
+
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      _, error, status = command("--dry-run", "lib/smaple.rb", directory: directory)
+      expect(status.exitstatus).to eq(1)
+      expect(error).to include("no source files match lib/smaple.rb")
+
+      _, error, status = command("--dry-run", "lib/sample.rb", "lib/deleted.rb", directory: directory)
+      expect(status).to be_success, error
+      expect(error).to include("ripr: no source files match lib/deleted.rb")
+    end
+  end
+
+  it "hides its own options from the tests" do
+    Dir.mktmpdir("ripr-argv") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        raise "unexpected arguments: \#{ARGV}" unless ARGV.empty?
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_adult = assert(adult?(18))
+        end
+      RUBY
+
+      _, error, status = command("--full", "--framework", "minitest", directory: directory)
+      expect(status).to be_success, error
+    end
+  end
+
+  it "mutates sources that the gemspec loaded before ripr" do
+    Dir.mktmpdir("ripr-gemspec") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample\n  VERSION = '1.0'\n  def self.adult?(age) = age >= 18\nend\n")
+      File.write(File.join(directory, "sample.gemspec"), <<~RUBY)
+        require "./lib/sample"
+        Gem::Specification.new { |spec| spec.name = "sample"; spec.version = Sample::VERSION; spec.summary = "s"; spec.authors = ["a"] }
+      RUBY
+      File.write(File.join(directory, "bundled.rb"), <<~RUBY)
+        specification = Gem::Specification.load("sample.gemspec")
+        specification.full_gem_path = Dir.pwd
+        Gem.loaded_specs["sample"] = specification
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_adult = assert(Sample.adult?(18))
+        end
+      RUBY
+
+      output, error, status = Open3.capture3(RbConfig.ruby, "-r", "./bundled", executable, "--full", "--framework", "minitest",
+                                             "--operators", "comparison", "--reporter", "agent-v2", chdir: directory)
+      expect(status).to be_success, error
+      expect(error).to include("loaded 1 source files again with instrumentation")
+      expect(JSON.parse(output).fetch("summary")).to include("killed" => be_positive, "not_reached" => 0)
+    end
+  end
+
   it "says which test frameworks it runs when the bundle has none" do
     Dir.mktmpdir("ripr-no-framework") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })

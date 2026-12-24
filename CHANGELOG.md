@@ -23,8 +23,11 @@
 - Count a mutation as detected when the exception that fails the test cannot produce its message.
 - Do not run the tests again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.
 - Run the class-level hooks of minitest-hooks, such as `before_all` and `around_all`.
+- Run on projects whose gemspec loads the library before ripr starts.
+- Fail when no source file matches instead of reporting a score of 100, and warn about each path that matches nothing.
 - Keep half of `--time-budget` for `--verify-killed`, which otherwise recorded no kills.
 - Repeat a `--verify-killed` replay that times out, so load on the machine no longer turns kills into errors.
+- Hide the options of ripr from tests that read `ARGV`.
 - Find Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` without configuration.
 - Say that test-unit is not supported, and suggest `--jobs 1` when tests that run in parallel may share files.
 - Show the error when RSpec cannot load any spec file.

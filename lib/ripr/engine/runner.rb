@@ -58,7 +58,9 @@ module Ripr
 
         started = @profile&.now
         @plan_root = Dir.pwd
-        source_paths.each do |path|
+        paths = source_paths
+        reject_missing_sources(paths)
+        paths.each do |path|
           analysis = Core::Analyzer.call(
             File.binread(path), path,
             operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped: skipped
@@ -210,6 +212,18 @@ module Ripr
           next unless file && (@sources.key?(file) || !File.file?(file))
 
           @warnings << "unused acceptance #{entry['id'] || full_id}: no mutation in #{file} matches it; remove it from ripr.accepted.yml"
+        end
+      end
+
+      # A wrong path would otherwise pass with a score of 100.
+      def reject_missing_sources(sources)
+        if @paths.empty?
+          raise ArgumentError, "no source files match include: #{@config[:include].join(', ')}" if sources.empty?
+        else
+          missing = @paths.reject { |path| File.exist?(path) || Dir.glob(path).any? }
+          raise ArgumentError, "no source files match #{missing.join(', ')}" if missing.size == @paths.size
+
+          @warnings << "no source files match #{missing.join(', ')}" unless missing.empty?
         end
       end
 
@@ -499,18 +513,27 @@ module Ripr
 
       def reject_preloaded_sources
         loaded = $LOADED_FEATURES.filter_map do |feature|
-          File.realpath(feature)
+          [File.realpath(feature), feature]
         rescue Errno::ENOENT, Errno::ENOTDIR
           nil
-        end
-        @codes.each do |path, code|
-          next unless loaded.include?(File.realpath(path))
-          next if Loader.instrumented?(path, code)
+        end.to_h
+        preloaded = @codes.filter_map { |path, code| path if loaded.key?(File.realpath(path)) && !Loader.instrumented?(path, code) }
+        return if preloaded.empty?
 
+        unless bundled_project?
           raise ArgumentError,
-                "target #{relative(path)} was loaded before ripr; start ripr without pre-requiring target source. " \
-                "If the gemspec requires it, let the gemspec read the version from a separate file"
+                "target #{relative(preloaded.first)} was loaded before ripr; start ripr without pre-requiring target source"
         end
+
+        features = preloaded.to_h { |path| [loaded.fetch(File.realpath(path)), true] }
+        $LOADED_FEATURES.reject! { |feature| features.key?(feature) }
+        @warnings << "loaded #{preloaded.size} source files again with instrumentation, because the gemspec loads them before ripr starts"
+      end
+
+      # Bundler evaluates the gemspec of a gem that it loads from its directory.
+      def bundled_project?
+        root = File.realpath(Dir.pwd)
+        Gem.loaded_specs.each_value.any? { |spec| File.directory?(spec.full_gem_path) && File.realpath(spec.full_gem_path) == root }
       end
 
       def changed_lines
