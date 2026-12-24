@@ -194,7 +194,7 @@ module Ripr
 
         repeated = run_workers(expired, jobs: @config[:jobs], timeout: ->(mutant) { TIMEOUT_RETRY_FACTOR * deadline(mutant) },
                                         on_result: @profile&.method(:record_replay)) do |mutant, slot|
-          execute(mutant, slot, adapter)
+          execute(mutant, slot, adapter, repeated: true)
         end.to_h
         confirmed = completed.reject { |mutant, _outcome| expired.include?(mutant) && !repeated.key?(mutant) }
         confirmed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
@@ -202,8 +202,13 @@ module Ripr
 
       # A test that evaluates far more expressions than any baseline test is taken for an endless loop. Its own baseline count
       # is not enough, because the first test to run pays for work that the project does once, such as loading a table.
-      def evaluation_limit
-        @evaluation_limit ||= [MIN_EVALUATIONS, EVALUATIONS_FACTOR * @baseline.fetch("probe").fetch("evaluations").each_value.max.to_i].max
+      # A repeated test already passed its deadline, so twice that work on top of its own count shows that load is not the cause.
+      def evaluation_limit(test, repeated)
+        counts = @baseline.fetch("probe").fetch("evaluations")
+        most = @most_evaluations ||= counts.values.max.to_i
+        limit = EVALUATIONS_FACTOR * most
+        limit = [limit, (EVALUATIONS_FACTOR * counts.fetch(test, 0)) + (2 * most)].min if repeated
+        [MIN_EVALUATIONS, limit].max
       end
 
       def record_results(completed, originals, diagnoses)
@@ -288,7 +293,7 @@ module Ripr
         "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
       end
 
-      def execute(mutant, slot, adapter, original: false, targets: nil, return_sites: [])
+      def execute(mutant, slot, adapter, original: false, repeated: false, targets: nil, return_sites: [])
         tests = mutant.fetch("test_ids")
         verification = mutant["verification_status"]
         track_reach = !original && (@verify_killed || !verification.nil?)
@@ -301,8 +306,8 @@ module Ripr
             reached = {} if track_reach
             unless original
               site = mutant.fetch("site")
-              limit = evaluation_limit unless targets
-              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limit:) do
+              limits = ->(test) { evaluation_limit(test, repeated) } unless targets
+              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:) do
                 graph = @cache&.graph
                 Child.finish("status" => "timeout", "runaway" => true, "dependency_hashes" => graph&.signature(graph.traced))
               end

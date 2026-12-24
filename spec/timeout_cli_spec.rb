@@ -59,6 +59,25 @@ RSpec.describe "Mutation timeouts" do
     expect(report.fetch("summary")).to include("timeout" => 0, "killed" => 0, "survived" => 3)
   end
 
+  it "stops repeating an endless loop once it does far more work than the baseline" do
+    _, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "comparison,arithmetic", "--timeout-base", "1000")
+      module Sample
+        def self.table = (1..1_000_000).count { |number| number > 0 }
+        def self.countdown(value)
+          value = value - 1 while value > 0
+          value
+        end
+      end
+    RUBY
+      class SampleTest < Minitest::Test
+        def test_table = assert_equal(1_000_000, Sample.table)
+        def test_countdown = assert_equal(0, Sample.countdown(3))
+      end
+    TESTS
+
+    expect(profile.fetch("verification").fetch("attempts").map { |attempt| attempt.fetch("duration_ms") }).to match([be < 2_500])
+  end
+
   it "does not count a run that finishes within a longer deadline as detected" do
     report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "comparison", "--timeout-base", "1000")
       module Sample

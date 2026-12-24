@@ -18,6 +18,7 @@
 - Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
 - Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
 - Do not report surviving mutations as endless loops when the project does one-time work, such as loading a table, in the first test.
+- Repeat endless loops for less time in projects with a heavy test.
 - Run the baseline faster in suites with many tests or hot loops.
 - Show the error when RSpec cannot load any spec file.
 - Stop at once when part of the baseline times out, and name the option that allows more time.

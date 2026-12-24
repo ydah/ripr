@@ -469,7 +469,7 @@ module Ripr
         @active_site = nil
         @active_variant = 0
         @active_reach = nil
-        @limit = nil
+        @limits = nil
         @probe = nil
         @return_observer = nil
         self.current_test = nil
@@ -480,16 +480,16 @@ module Ripr
       end
 
       def current_test=(test)
-        @remaining = test && @limit
+        @remaining = test && @limits&.call(test)
         Thread.current.thread_variable_set(:ripr_current_test, test)
       end
 
-      # Calls runaway once a test evaluates more than limit instrumented expressions.
-      def activate(site, variant, reached_tests = nil, limit: nil, &runaway)
+      # Calls runaway once a test evaluates more instrumented expressions than limits allows for its ID.
+      def activate(site, variant, reached_tests = nil, limits: nil, &runaway)
         @active_site = site
         @active_reach = reached_tests
         @active_variant = variant
-        @limit = limit
+        @limits = limits
         @runaway = runaway
       end
 

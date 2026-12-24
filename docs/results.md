@@ -30,7 +30,7 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 
 The mutation score is the share of detected mutations among the counted ones. With `pending` mutations, the score and `--threshold` cover only the mutations that were tested.
 
-ripr stops a test that evaluates at least 100,000 instrumented expressions and 100 times as many as any baseline test. It repeats any other timeout once with three times the time limit, so that a busy machine does not count as a detected mutation.
+ripr stops a test that evaluates at least 100,000 instrumented expressions and 100 times as many as any baseline test. It repeats any other timeout once with three times the time limit, so that a busy machine does not count as a detected mutation. The repeated test stops early after 100 times its own baseline count plus twice the count of the heaviest baseline test.
 
 ## Interrupting a run
 
