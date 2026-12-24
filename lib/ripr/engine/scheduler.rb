@@ -135,7 +135,9 @@ module Ripr
         tests = @baseline.fetch("tests")
         # Mutants share these. A copy for each mutant and test takes gigabytes in a large suite, which slows every fork.
         coverage = Hash.new { |entries, id| entries[id] = tests[id]&.merge("id" => id)&.freeze }
+        covering = Hash.new { |lists, ids| lists[ids] = ids.filter_map { |id| coverage[id] }.freeze }.compare_by_identity
         test_order = Hash.new { |order, id| order[id] = [tests.fetch(id).fetch("duration_ms"), id] }
+        sorted = Hash.new { |lists, ids| lists[ids] = ids.sort_by { |id| test_order[id] }.freeze }
         ready = []
         results = selected.filter_map do |mutant|
           reach = probe.fetch("reach").fetch(mutant.site, [])
@@ -149,7 +151,7 @@ module Ripr
                    end
           data = mutant.to_record.merge("load_reached" => unknown_reach,
                                         "observed" => probe.fetch("samples").fetch(mutant.site, []),
-                                        "covering_tests" => reach.filter_map { |id| coverage[id] })
+                                        "covering_tests" => covering[reach])
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
           cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
@@ -168,9 +170,9 @@ module Ripr
             ids = reach if ids.empty?
             ids = @baseline.fetch("tests").keys if ids.empty?
             killer = @cache&.previous_killer(data, ids, tests)
-            ids = ids.sort_by { |id| test_order[id] }
+            ids = sorted[ids]
             if killer
-              ids.unshift(ids.delete(killer)) unless killer == ids.first
+              ids = [killer, *(ids - [killer])] unless killer == ids.first
             elsif !@priority_test_ids.empty? && !mutant.static && !unknown_reach && !verify
               prioritized, remaining = ids.partition { |id| @priority_test_ids.key?(id) }
               ids = prioritized + remaining

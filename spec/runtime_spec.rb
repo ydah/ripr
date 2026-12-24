@@ -747,4 +747,22 @@ RSpec.describe "mutation runtime" do
     end
     expect(Ripr::Value.sample(:symbol)).to eq("symbol")
   end
+
+  it "merges any number of probe snapshots that were packed for transport" do
+    snapshots = [
+      { "reach" => { "a" => %w[one two] }, "infect" => { "m" => %w[one] }, "samples" => { "a" => [[1, 1], [2, 2]] },
+        "string_samples" => { "a" => [[2, 2]] }, "evaluations" => { "one" => 3, "two" => 1 }, "load_reached" => ["x"] },
+      { "reach" => { "a" => %w[three], "b" => %w[three] }, "infect" => {}, "samples" => { "a" => [[2, 2], [3, 3], [4, 4]] },
+        "string_samples" => { "a" => [[4, 4]] }, "evaluations" => { "three" => 2 }, "load_reached" => %w[x y] },
+      Ripr::Probe.empty_snapshot
+    ]
+    packed = snapshots.map { |snapshot| JSON.parse(JSON.generate(Ripr::Probe.pack(snapshot)), freeze: true) }
+
+    expect(packed.map { |snapshot| Ripr::Probe.unpack(snapshot) }).to eq(snapshots)
+    expect(Ripr::Probe.merge(*packed.map { |snapshot| Ripr::Probe.unpack(snapshot) })).to eq(
+      "reach" => { "a" => %w[one two three], "b" => %w[three] }, "infect" => { "m" => %w[one] },
+      "samples" => { "a" => [[1, 1], [2, 2], [3, 3]] }, "string_samples" => { "a" => [[2, 2]] },
+      "evaluations" => { "one" => 3, "two" => 1, "three" => 2 }, "load_reached" => %w[x y]
+    )
+  end
 end

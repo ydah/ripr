@@ -335,15 +335,32 @@ module Ripr
       { "reach" => {}, "infect" => {}, "samples" => {}, "evaluations" => {}, "load_reached" => [] }
     end
 
-    def self.merge(earlier, later)
-      members = %w[reach infect].to_h do |key|
-        [key, earlier.fetch(key).merge(later.fetch(key)) { |_id, before, after| (before + after).uniq }]
+    # Sends each test ID once. Repeating it for every site makes hundreds of megabytes in a large suite.
+    def self.pack(snapshot)
+      ids = Hash.new { |numbers, id| numbers[id] = numbers.size }
+      members = %w[reach infect].to_h { |key| [key, snapshot.fetch(key).transform_values { |tests| tests.map { |id| ids[id] } }] }
+      snapshot.merge(members, "ids" => ids.keys)
+    end
+
+    def self.unpack(packed)
+      ids = packed.fetch("ids")
+      members = %w[reach infect].to_h { |key| [key, packed.fetch(key).transform_values { |numbers| ids.values_at(*numbers) }] }
+      packed.except("ids").merge(members)
+    end
+
+    def self.merge(*snapshots)
+      combine = lambda do |key|
+        snapshots.each_with_object({}) { |snapshot, all| snapshot.fetch(key, {}).each { |id, items| (all[id] ||= []).concat(items) } }
       end
-      samples = earlier.fetch("samples").merge(later.fetch("samples")) { |_site, before, after| (before + after).uniq.take(MAX_SAMPLES) }
-      strings = earlier.fetch("string_samples", {}).merge(later.fetch("string_samples", {})) { |_site, before, after| before | after }
-      strings = strings.to_h { |site, pairs| [site, pairs & samples.fetch(site, [])] }.reject { |_site, pairs| pairs.empty? }
-      merged = members.merge("samples" => samples, "load_reached" => earlier.fetch("load_reached") | later.fetch("load_reached"),
-                             "evaluations" => earlier.fetch("evaluations").merge(later.fetch("evaluations")))
+      lists = {}
+      members = %w[reach infect].to_h do |key|
+        [key, combine.call(key).transform_values { |ids| ids.uniq.then { |list| lists[list] ||= list } }]
+      end
+      samples = combine.call("samples").transform_values { |pairs| pairs.uniq.take(MAX_SAMPLES) }
+      strings = combine.call("string_samples").to_h { |site, pairs| [site, pairs & samples.fetch(site, [])] }
+      strings = strings.reject { |_site, pairs| pairs.empty? }
+      merged = members.merge("samples" => samples, "load_reached" => snapshots.flat_map { |snapshot| snapshot.fetch("load_reached") }.uniq,
+                             "evaluations" => snapshots.map { |snapshot| snapshot.fetch("evaluations") }.reduce(:merge))
       strings.empty? ? merged : merged.merge("string_samples" => strings)
     end
 

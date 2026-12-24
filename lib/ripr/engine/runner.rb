@@ -836,7 +836,7 @@ module Ripr
           observe_baseline(adapter, probe_table, slice)
         end.to_h
         results = outcomes.values_at(*slices)
-        return results.reduce { |earlier, later| merge_baselines(earlier, later) } if results.all? { |result| result["success"] }
+        return merge_baselines(results.map { |result| unpack_probe(result) }) if results.all? { |result| result["success"] }
 
         timeout = results.find { |result| result["status"] == "timeout" }
         raise_baseline_failure(timeout) if timeout
@@ -851,10 +851,10 @@ module Ripr
         result
       end
 
-      def merge_baselines(earlier, later)
-        inputs = ResultCache.merge_load_inputs!(earlier.fetch("test_load_inputs").dup, later.fetch("test_load_inputs"))
-        { "success" => true, "failures" => [], "tests" => earlier.fetch("tests").merge(later.fetch("tests")),
-          "probe" => Probe.merge(earlier.fetch("probe"), later.fetch("probe")), "test_load_inputs" => inputs }
+      def merge_baselines(results)
+        inputs = results.each_with_object({}) { |result, all| ResultCache.merge_load_inputs!(all, result.fetch("test_load_inputs")) }
+        { "success" => true, "failures" => [], "tests" => results.map { |result| result.fetch("tests") }.reduce({}, :merge),
+          "probe" => Probe.merge(*results.map { |result| result.fetch("probe") }), "test_load_inputs" => inputs }
       end
 
       def probe_baseline(adapter, probe_table, ids, allow_failure: false, record_outcomes: false, reach_selection: nil)
@@ -877,7 +877,7 @@ module Ripr
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
           result["test_load_inputs"] = inputs
         end
-        result.merge("probe" => probe.snapshot)
+        result.merge("probe" => Probe.pack(probe.snapshot))
       end
 
       def verify_reach_setup_inputs!(inputs)
@@ -903,9 +903,13 @@ module Ripr
 
       def run_baseline(allow_failure: false, &)
         result = Child.call(timeout_ms: baseline_timeout_ms, &)
-        return result if result["success"] || allow_failure
+        return unpack_probe(result) if result["success"] || allow_failure
 
         raise_baseline_failure(result)
+      end
+
+      def unpack_probe(result)
+        result.key?("probe") ? result.merge("probe" => Probe.unpack(result.fetch("probe"))) : result
       end
 
       def raise_baseline_failure(result)
