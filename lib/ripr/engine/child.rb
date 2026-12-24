@@ -118,7 +118,8 @@ module Ripr
       end
 
       def self.decode(buffer)
-        value = JSON.parse(buffer)
+        # Freezing makes equal strings share memory. Baseline results repeat each test ID for every site it reaches.
+        value = JSON.parse(buffer, freeze: true)
         value.is_a?(Hash) ? value : { "status" => "error", "error" => "child returned a non-object result" }
       rescue JSON::ParserError
         { "status" => "error", "error" => "child exited without a valid result" }

@@ -26,7 +26,7 @@ module Ripr
     def read
       return {} unless File.file?(@path)
 
-      data = JSON.parse(File.read(@path))
+      data = JSON.parse(File.read(@path), freeze: true)
       unless data.is_a?(Hash) && data["version"] == VERSION && data["mutants"].is_a?(Hash) && data["mutants"].values.all?(Hash)
         warn "ripr: ignoring unsupported snapshot #{@path}"
         return {}

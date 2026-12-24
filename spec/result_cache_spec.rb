@@ -2,6 +2,7 @@
 
 require "bundler"
 require "fileutils"
+require "json"
 require "tmpdir"
 require "prism"
 require "ripr/config"
@@ -39,10 +40,9 @@ RSpec.describe Ripr::Engine::ResultCache do
   end
 
   def edit_snapshot
-    snapshot = Ripr::Snapshot.new
-    data = snapshot.read
+    data = JSON.parse(File.read(".ripr/snapshot.json"))
     yield data
-    snapshot.write(data)
+    Ripr::Snapshot.new.write(data)
   end
 
   def expect_option_file_to_invalidate_result(path)

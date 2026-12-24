@@ -84,10 +84,9 @@ module Ripr
         ::RSpec.configuration.fail_fast = fail_fast
         ::RSpec.world.wants_to_quit = false
         ::RSpec.world.non_example_failure = false
-        @groups.each do |group|
-          ::RSpec.world.filtered_examples[group] = @examples.select { |example| example.example_group == group && ids.include?(example.id) }
-        end
         ranks = ids.each_with_index.to_h
+        selected = @examples.select { |example| ranks.key?(example.id) }.group_by(&:example_group)
+        @groups.each { |group| ::RSpec.world.filtered_examples[group] = selected.fetch(group, []) }
         ordering = lambda do |items|
           items.sort_by do |item|
             examples = item.respond_to?(:id) ? [item] : item.descendant_filtered_examples

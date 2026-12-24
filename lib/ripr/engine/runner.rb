@@ -631,6 +631,8 @@ module Ripr
         begin
           require_relative "../integration/#{@framework}"
         rescue LoadError => e
+          raise unless e.path.nil? || e.path.start_with?("minitest", "rspec")
+
           raise ArgumentError, "#{e.message}. ripr runs Minitest and RSpec tests; add one of these gems to the bundle or set --framework"
         end
         @narrowed_test_files = !@retained_test_files.nil?
@@ -726,7 +728,7 @@ module Ripr
           end
         end
         @cache.discard_stale_worker_results if fresh
-        normalize_baseline_paths(fresh) if fresh
+        fresh = normalize_baseline_paths(fresh) if fresh
         @baseline = cache.combine(fresh, load_reached: load_reached)
         @metrics["baseline_reused"] = cache.reused_count.positive?
         @profile&.baseline_tests_reused = cache.reused_count
@@ -747,16 +749,18 @@ module Ripr
       end
 
       def use_reach_baseline(baseline, load_reached)
-        normalize_baseline_paths(baseline)
-        baseline.fetch("probe")["load_reached"] |= load_reached
-        @baseline = baseline
+        probe = baseline.fetch("probe")
+        @baseline = normalize_baseline_paths(baseline).merge(
+          "probe" => probe.merge("load_reached" => probe.fetch("load_reached") | load_reached)
+        )
         @metrics["baseline_tests_run"] = baseline.fetch("tests").length
         @metrics["baseline_reused"] = false
         @profile&.baseline_tests_reused = 0
       end
 
       def normalize_baseline_paths(baseline)
-        baseline.fetch("tests").each_value { |test| test["file"] = relative(test.fetch("file")) }
+        tests = baseline.fetch("tests").transform_values { |test| test.merge("file" => relative(test.fetch("file"))) }
+        baseline.merge("tests" => tests)
       end
 
       def use_shard_baseline(cache, tests, probe_table)

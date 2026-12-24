@@ -20,4 +20,6 @@ Use deterministic, independent tests. Shared state, time, and thread ordering ca
 
 Instrumented code allocates more objects and runs more slowly. A test that counts allocations or measures time can fail in the baseline. Skip it in ripr with `skip "counts allocations" if defined?(Ripr)`.
 
+ripr runs tests in forked processes, and Active Record opens a new connection in each of them. An in-memory SQLite database is empty there. Outside Rails, use a database file with `--jobs 1`.
+
 Ractor is outside the supported scope.

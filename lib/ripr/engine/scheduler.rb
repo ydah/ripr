@@ -133,6 +133,8 @@ module Ripr
       def classify(selected)
         probe = @baseline.fetch("probe")
         tests = @baseline.fetch("tests")
+        # Mutants share these. A copy for each mutant and test takes gigabytes in a large suite, which slows every fork.
+        coverage = Hash.new { |entries, id| entries[id] = tests[id]&.merge("id" => id)&.freeze }
         test_order = Hash.new { |order, id| order[id] = [tests.fetch(id).fetch("duration_ms"), id] }
         ready = []
         results = selected.filter_map do |mutant|
@@ -147,7 +149,7 @@ module Ripr
                    end
           data = mutant.to_record.merge("load_reached" => unknown_reach,
                                         "observed" => probe.fetch("samples").fetch(mutant.site, []),
-                                        "covering_tests" => reach.filter_map { |id| tests[id]&.merge("id" => id) })
+                                        "covering_tests" => reach.filter_map { |id| coverage[id] })
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
           cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)

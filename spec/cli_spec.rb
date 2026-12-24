@@ -277,6 +277,55 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "does not suggest adding a framework when the framework needs another gem" do
+    Dir.mktmpdir("ripr-framework-dependency") do |directory|
+      FileUtils.mkdir_p(%w[lib test old].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "test/sample_test.rb"), "require 'minitest/autorun'\n")
+      File.write(File.join(directory, "old/minitest.rb"), "require 'missing_dependency'\n")
+
+      _, error, status = Open3.capture3(RbConfig.ruby, "-I", "old", executable, "--full", "--framework", "minitest", chdir: directory)
+      expect(status).not_to be_success
+      expect(error).to include("cannot load such file -- missing_dependency")
+      expect(error).not_to include("add one of these gems")
+    end
+  end
+
+  # Each fork copies the memory map of the parent, so copies for every mutant and test make large suites slow.
+  it "shares test data between mutants" do
+    Dir.mktmpdir("ripr-shared-coverage") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\ndef child?(age) = age < 13\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_ages = assert(adult?(18) && child?(12))
+        end
+      RUBY
+      File.write(File.join(directory, "observe.rb"), <<~RUBY)
+        require "ripr/engine/scheduler"
+        Ripr::Engine::Scheduler.prepend(Module.new do
+          def run_workers(tasks, **, &)
+            unless File.exist?("shared")
+              entries = tasks.flat_map { |mutant| mutant["covering_tests"] }
+              ids = @baseline.fetch("probe").fetch("reach").values.flatten
+              File.write("shared", [entries.size, entries.uniq(&:__id__).size, ids.uniq(&:__id__).size].join(" "))
+            end
+            super
+          end
+        end)
+      RUBY
+
+      _, error, status = Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-r", "./observe", executable,
+                                        "--full", "--framework", "minitest", "--jobs", "1", chdir: directory)
+      expect(status).to be_success, error
+      mutants, entries, ids = File.read(File.join(directory, "shared")).split.map(&:to_i)
+      expect(mutants).to be > 1
+      expect([entries, ids]).to eq([1, 1])
+    end
+  end
+
   it "names test-unit when the test files use it" do
     Dir.mktmpdir("ripr-test-unit") do |directory|
       FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
