@@ -618,7 +618,9 @@ module Ripr
             @load_dependencies = [] if @boot_context
           end
         end
-        raise BaselineFailure, "no tests were discovered" if adapter.tests.empty?
+        if adapter.tests.empty?
+          raise BaselineFailure, adapter.load_error ? "baseline failed: #{adapter.load_error}" : "no tests were discovered"
+        end
 
         adapter
       end

@@ -20,6 +20,8 @@ module Ripr
         end
       end
 
+      attr_reader :load_error
+
       def initialize(test_files, seed: 0, seed_random: false)
         @test_files = test_files.map { |path| File.expand_path(path) }
         @seed = seed
@@ -40,7 +42,7 @@ module Ripr
         @output = StringIO.new
         @runner.setup(@output, @output)
         world = ::RSpec.world
-        @load_failed = world.wants_to_quit || world.non_example_failure
+        @load_error = @output.string.strip if world.wants_to_quit || world.non_example_failure
         @groups = world.all_example_groups
         @examples = @groups.flat_map { |group| world.filtered_examples[group] }
         @loaded = true
@@ -69,7 +71,7 @@ module Ripr
       end
 
       def run(ids = nil, fail_fast: false, record_outcomes: false)
-        return { "success" => false, "tests" => {}, "failures" => [{ "message" => @output.string }] } if @load_failed
+        return { "success" => false, "tests" => {}, "failures" => [{ "message" => @load_error }] } if @load_error
 
         ids ||= run_order
         unknown = ids - @examples.map(&:id)

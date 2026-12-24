@@ -19,6 +19,7 @@
 - Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
 - Do not report surviving mutations as endless loops when the project does one-time work, such as loading a table, in the first test.
 - Run the baseline faster in suites with many tests or hot loops.
+- Show the error when RSpec cannot load any spec file.
 - Stop at once when part of the baseline times out, and name the option that allows more time.
 - Reuse mutations that loop endlessly instead of running them again.
 - Reuse more results with `--call-graph-reuse` in RSpec suites and after edits that add or remove expressions, and track calls faster.

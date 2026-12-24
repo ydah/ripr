@@ -41,6 +41,9 @@ module Ripr
         ::Minitest::Assertions.diff = tool && "#{tool} -u"
       end
 
+      # A file that fails to load raises from load.
+      def load_error = nil
+
       def tests
         @cases.map do |id, (_, _, file, line)|
           { "id" => id, "file" => file.dup, "line" => line }

@@ -152,6 +152,20 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "shows the error when RSpec cannot load any spec file" do
+    Dir.mktmpdir("ripr-load-error") do |directory|
+      FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "spec/sample_spec.rb"), "require \"missing_dependency\"\n")
+
+      output, error, status = command("--full", "--framework", "rspec", directory: directory)
+      expect(status.exitstatus).to eq(4)
+      expect(output).to be_empty
+      expect(error).to include("ripr: baseline failed:", "cannot load such file -- missing_dependency")
+      expect(error).not_to include("no tests were discovered")
+    end
+  end
+
   it "classifies Minitest gaps and emits clean agent JSON" do
     stdout, stderr, status = command("--reporter", "agent", "--full", "--jobs", "2")
     expect(status.exitstatus).to eq(0), stderr
