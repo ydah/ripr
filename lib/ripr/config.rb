@@ -7,7 +7,7 @@ require_relative "core/operators"
 module Ripr
   class Config
     YAML_KEYS = %w[include exclude critical framework tests scope jobs operators arid_callees thresholds timeout samples
-                   boot rails static typecheck].freeze
+                   boot rails static typecheck skip_failing_tests].freeze
     DEFAULTS = {
       include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb"], critical: [], framework: "auto", tests: nil,
       scope: "node", jobs: "auto", operators: Core::Operators::NAMES,
@@ -16,7 +16,7 @@ module Ripr
       reporters: ["text"], report_dir: ".ripr/report", since: nil, only: [], full: false,
       dry_run: false, fail_on_survived: false, verify_not_infected: false, verify_killed: false, seed: 0, boot: nil, rails: false,
       include_tests_diff: false, static: false, call_graph_reuse: false, kill_matrix: false, time_budget: nil, typecheck: nil,
-      mutants_per_line: nil,
+      mutants_per_line: nil, skip_failing_tests: false,
       profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze
 
@@ -120,7 +120,7 @@ module Ripr
       raise ArgumentError, "typecheck must be sorbet or rbs" unless self[:typecheck].nil? || %w[sorbet rbs].include?(self[:typecheck])
 
       %i[samples full dry_run fail_on_survived verify_not_infected verify_killed rails
-         include_tests_diff static call_graph_reuse kill_matrix profile].each do |key|
+         include_tests_diff static call_graph_reuse kill_matrix profile skip_failing_tests].each do |key|
         raise ArgumentError, "#{key} must be true or false" unless [true, false].include?(self[key])
       end
       unless self[:time_budget].nil? || (finite?(self[:time_budget]) && self[:time_budget].positive?)
@@ -131,6 +131,9 @@ module Ripr
         raise ArgumentError, "mutants-per-line must be a positive integer"
       end
       raise ArgumentError, "--mutants-per-line cannot be combined with --shard" if self[:mutants_per_line] && self[:shard]
+      if self[:skip_failing_tests] && (self[:shard] || self[:shard_plan] || self[:reach_map] || self[:baseline_runs] > 1)
+        raise ArgumentError, "--skip-failing-tests cannot be combined with --shard, --shard-plan, --reach-map, or --baseline-runs"
+      end
       return unless self[:include_tests_diff] && !self[:full] && (!self[:since] || self[:dry_run])
 
       raise ArgumentError, "--include-tests-diff requires --since and a test run"

@@ -721,12 +721,12 @@ module Ripr
           @metrics["baseline_tests_run"] = stability.attempted_tests
         else
           fresh = reach_baseline(adapter, probe_table, load_reached) unless deferred_cache
-          fresh ||= split_baseline(adapter, probe_table, cache.test_ids, jobs) unless cache.test_ids == []
+          fresh ||= passing_baseline(adapter, probe_table, cache.test_ids, jobs) unless cache.test_ids == []
           @metrics["baseline_tests_run"] = fresh ? fresh.fetch("tests").length : 0
           if fresh && cache.reused_count.positive? && @cache.test_load_inputs_changed?(fresh.fetch("test_load_inputs"))
             @cache.discard_previous
             cache = BaselineCache.new(nil, **context, full: true)
-            fresh = split_baseline(adapter, probe_table, nil, jobs)
+            fresh = passing_baseline(adapter, probe_table, nil, jobs)
             @metrics["baseline_tests_run"] += fresh.fetch("tests").length
           end
         end
@@ -829,6 +829,22 @@ module Ripr
         nil
       end
 
+      def passing_baseline(adapter, probe_table, ids, jobs)
+        skipped = []
+        begin
+          result = split_baseline(adapter, probe_table, ids, jobs)
+        rescue BaselineFailure => e
+          raise if !@config[:skip_failing_tests] || @sharding || e.test_ids.empty?
+
+          skipped += e.test_ids
+          ids = (ids || adapter.run_order) - e.test_ids
+          retry unless ids.empty?
+          raise if skipped.length == adapter.run_order.length
+        end
+        @warnings << "skipped #{skipped.length} tests that fail in the baseline: #{skipped.join(', ')}" if skipped.any?
+        result
+      end
+
       # Consecutive slices merged in order give the observations of a run in one process.
       def split_baseline(adapter, probe_table, ids, jobs)
         ordered = ids || adapter.run_order
@@ -844,11 +860,18 @@ module Ripr
         timeout = results.find { |result| result["status"] == "timeout" }
         raise_baseline_failure(timeout) if timeout
 
+        if @config[:skip_failing_tests]
+          # Tests that also fail alone are skipped, so the other tests need no run in one process.
+          failing = results.flat_map { |result| result.fetch("failures", []) }.filter_map { |failure| failure["id"] }
+          probe_baseline(adapter, probe_table, ordered & failing) unless failing.empty?
+        end
+
         begin
           result = probe_baseline(adapter, probe_table, ids)
         rescue BaselineFailure => e
-          raise BaselineFailure, "#{e.message}\nIf these tests pass without ripr, they may share files or ports. " \
-                                 "Remove files that the tests left behind and try --jobs 1"
+          message = "#{e.message}\nIf these tests pass without ripr, they may share files or ports. " \
+                    "Remove files that the tests left behind and try --jobs 1"
+          raise BaselineFailure.new(message, test_ids: e.test_ids)
         end
         @warnings << "baseline tests failed when split across workers and passed in one process; check for tests that depend on each other"
         result
@@ -928,9 +951,12 @@ module Ripr
         hidden = messages.length - MAX_BASELINE_FAILURES
         lines = messages.first(MAX_BASELINE_FAILURES)
         lines << "and #{hidden} more" if hidden.positive?
-        in_tests = failures.any? { |failure| failure.is_a?(Hash) && failure["id"] }
-        lines << 'Skip a test that only fails in ripr with: skip "reason" if defined?(Ripr)' if in_tests
-        raise BaselineFailure, "baseline failed: #{lines.join("\n")}"
+        test_ids = failures.filter_map { |failure| failure["id"] if failure.is_a?(Hash) }
+        unless test_ids.empty?
+          lines << 'If a test only fails in ripr, skip it with: skip "reason" if defined?(Ripr)'
+          lines << "To continue without all failing tests, use --skip-failing-tests"
+        end
+        raise BaselineFailure.new("baseline failed: #{lines.join("\n")}", test_ids: test_ids)
       end
 
       def run_baseline_tests(adapter, test_ids, record_outcomes: false)

@@ -104,8 +104,39 @@ RSpec.describe "Baseline split across workers" do
       expect(error).to end_with(<<~TEXT)
         SampleTest#test_09: wrong
         and 2 more
-        Skip a test that only fails in ripr with: skip "reason" if defined?(Ripr)
+        If a test only fails in ripr, skip it with: skip "reason" if defined?(Ripr)
+        To continue without all failing tests, use --skip-failing-tests
       TEXT
+    end
+  end
+
+  it "continues without failing tests on request and reports them in every run" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_adult = assert(Sample.adult?(18))
+        def test_name = assert_equal("hello", Sample.greeting(""))
+        def test_wrong = assert(Sample.adult?(17), "wrong")
+        def test_broken = raise("broken")
+      end
+    RUBY
+      [[2, 0], [0, 2]].each do |tests_run, reused|
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--skip-failing-tests", "--operators", "comparison",
+                                               "--reporter", "agent-v2", chdir: directory)
+        expect(status).to be_success, error
+        expect(error).to include("skipped 2 tests that fail in the baseline: SampleTest#test_broken, SampleTest#test_wrong")
+        expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => tests_run, "reused" => reused)
+      end
+      _, error, status = run_ripr(directory)
+      expect(status.exitstatus).to eq(4)
+      expect(error).to include("baseline failed: ", "SampleTest#test_wrong: wrong")
+    end
+  end
+
+  it "fails when no test passes even if failing tests may be skipped" do
+    with_project("class SampleTest < Minitest::Test; def test_wrong = assert(Sample.adult?(17), 'wrong'); end") do |directory|
+      _, error, status = run_ripr(directory, "--skip-failing-tests")
+      expect(status.exitstatus).to eq(4)
+      expect(error).to include("baseline failed: SampleTest#test_wrong: wrong")
     end
   end
 

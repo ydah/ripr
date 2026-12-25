@@ -48,6 +48,7 @@ samples: true
 | `rails` | `false` | Boot a Rails application with isolated test databases. Turned on automatically when `boot` is set in a conventional Rails application. |
 | `static` | `false` | Run supported load-time mutations. |
 | `typecheck` | none | `sorbet` or `rbs`. |
+| `skip_failing_tests` | `false` | Continue without the tests that fail in the baseline. Same as `--skip-failing-tests`. |
 
 Unknown keys are rejected so that typos fail fast.
 

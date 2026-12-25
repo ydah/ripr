@@ -93,6 +93,7 @@ module Ripr
         options.on("--watch", "Run again after each change until Ctrl-C") { @watch = true }
         options.on("--seed N", Integer) { |v| @overrides[:seed] = v }
         options.on("--baseline-runs N", Integer, "Repeat the baseline to detect unstable tests") { |v| @overrides[:baseline_runs] = v }
+        options.on("--skip-failing-tests", "Continue without tests that fail in the baseline") { @overrides[:skip_failing_tests] = true }
         options.on("--no-samples") { @overrides[:samples] = false }
         options.on("--boot FILE") { |v| @overrides[:boot] = v }
         options.on("--typecheck CHECKER") { |v| @overrides[:typecheck] = v }

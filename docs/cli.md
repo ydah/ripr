@@ -89,6 +89,9 @@ ripr [COMMAND] [options] [PATHS...]
 `--baseline-runs N`
 : Repeat the baseline to detect changes in test outcomes, mutation reach, or infection. ripr warns about unstable tests and validates the remaining tests before running mutations. Warnings list observed clock or random calls as clues. This mode bypasses the cache and verifies kills on the original code.
 
+`--skip-failing-tests`
+: Continue without the tests that fail in the baseline, and list them in a warning. Use it when a few tests cannot run in instrumented code, for example because they measure time or use Ractor. Cannot be combined with `--shard`, `--shard-plan`, `--reach-map`, or `--baseline-runs`.
+
 `--verify-killed`
 : Replay the killing tests on the original code in a fresh worker. A failed replay is repeated while no other tests run, and becomes an execution error if it fails again.
 

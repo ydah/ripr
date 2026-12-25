@@ -62,4 +62,11 @@ RSpec.describe Ripr::Config do
       end
     end
   end
+
+  it "rejects skipping failing tests where the baseline must be complete" do
+    [{ shard: "1/2" }, { shard_plan: "plan.json" }, { reach_map: "map.json" }, { baseline_runs: 2 }].each do |options|
+      expect { described_class.load({ skip_failing_tests: true, **options }) }
+        .to raise_error(ArgumentError, /--skip-failing-tests cannot be combined/)
+    end
+  end
 end

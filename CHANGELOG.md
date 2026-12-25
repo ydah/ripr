@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `--skip-failing-tests` continues without the tests that fail in the baseline and lists them.
+
 ### Changed
 
 - The baseline can take 10 minutes instead of 1 before it times out, so slow suites no longer need `--timeout-base`, which also makes each mutation with an endless loop take longer.
