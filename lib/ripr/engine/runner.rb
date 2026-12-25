@@ -32,9 +32,11 @@ module Ripr
       end
       BASELINE_SLICES_PER_JOB = 2
       MAX_BASELINE_FAILURES = 10
+      # The timeout only stops tests that hang. It is separate from the base timeout, which each endless mutation has to use up.
+      MIN_BASELINE_TIMEOUT_MS = 600_000
       # The first pattern that matches gives the default Minitest files.
       MINITEST_FILES = ["test/**/*_test.rb", "test/**/{test,spec}_*.rb", "spec/**/*_spec.rb"].freeze
-      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MINITEST_FILES
+      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MIN_BASELINE_TIMEOUT_MS, :MINITEST_FILES
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
@@ -899,7 +901,7 @@ module Ripr
       end
 
       def baseline_timeout_ms
-        [60_000, @config[:timeout].fetch("base_ms")].max + (@rails&.worker_timeout_ms || 0)
+        [MIN_BASELINE_TIMEOUT_MS, @config[:timeout].fetch("base_ms")].max + (@rails&.worker_timeout_ms || 0)
       end
 
       def run_baseline(allow_failure: false, &)

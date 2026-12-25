@@ -114,7 +114,7 @@ RSpec.describe "Baseline split across workers" do
       Process.singleton_class.prepend(Module.new do
         def clock_gettime(clock, ...)
           time = super
-          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+          clock == Process::CLOCK_MONOTONIC ? time * 2000 : time
         end
       end)
 
@@ -128,7 +128,7 @@ RSpec.describe "Baseline split across workers" do
     RUBY
       _, error, status = run_ripr(directory, "--jobs", "2")
       expect(status.exitstatus).to eq(4)
-      expect(error).to include("baseline failed: timeout after 60 seconds; allow more time with --timeout-base MS")
+      expect(error).to include("baseline failed: timeout after 600 seconds; allow more time with --timeout-base MS")
       expect(File.readlines(File.join(directory, "runs")).size).to eq(1)
     end
   end

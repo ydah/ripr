@@ -465,7 +465,7 @@ RSpec.describe "ripr repeated baselines" do
       Process.singleton_class.prepend(Module.new do
         def clock_gettime(clock, ...)
           time = super
-          clock == Process::CLOCK_MONOTONIC ? time * 200 : time
+          clock == Process::CLOCK_MONOTONIC ? time * 2000 : time
         end
       end)
 
@@ -479,7 +479,7 @@ RSpec.describe "ripr repeated baselines" do
       expect(error).to include("baseline failed: timeout")
       expect(File).not_to exist(".ripr/snapshot.json")
 
-      report, = command("--baseline-runs", "2", "--timeout-base", "6000000")
+      report, = command("--baseline-runs", "2", "--timeout-base", "60000000")
       expect(report.fetch("run").fetch("metrics")).to include("baseline_tests_run" => 2, "reused" => 0)
       expect(report.fetch("summary")).to include("killed" => 1, "timeout" => 0)
     end

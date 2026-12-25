@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The baseline can take 10 minutes instead of 1 before it times out, so slow suites no longer need `--timeout-base`, which also makes each mutation with an endless loop take longer.
 - A failed baseline reports each failing test on its own line, at most 10 of them, and tells how to skip a test in ripr.
 - Mutations in code that also runs while the project loads no longer run every test. They run the tests that reach them.
 - Surviving mutations are diagnosed faster when many or slow tests cover them.

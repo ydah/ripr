@@ -85,7 +85,7 @@ module Ripr
         end
         options.on("--threshold N", Float) { |v| @overrides[:thresholds] = { "break" => v } }
         options.on("--timeout-factor F", Float) { |v| (@overrides[:timeout] ||= {})["factor"] = v }
-        options.on("--timeout-base MS", Float, "Set the base timeout in milliseconds (at least 60000 for a baseline)") do |v|
+        options.on("--timeout-base MS", Float, "Set the base timeout in milliseconds (at least 600000 for a baseline)") do |v|
           (@overrides[:timeout] ||= {})["base_ms"] = v
         end
         options.on("--mutants-per-line N", Integer, "Test at most N mutations per source line") { |v| @overrides[:mutants_per_line] = v }
