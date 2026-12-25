@@ -27,6 +27,12 @@ RSpec.describe "Core mutation boundaries" do
     end
   end
 
+  it "accepts valid mutants that follow a method" do
+    source = "def value(a)\n  a\nend\nCHECK = ->(a) { (a > 1) }\n"
+    mutants = Ripr::Core::Analyzer.call(source, "lib/example.rb", operators: %w[comparison]).fetch(:mutants)
+    expect(mutants.map { |mutant| [mutant.fetch(:replacement), mutant[:invalid]] }).to eq([[">=", nil]])
+  end
+
   it "ignores comment bytes without changing source encoding or mutation offsets" do
     source = "# coding: ISO-8859-1\n# caf\u00E9 using ordinary arithmetic\ndef value(x); x + 0; end\n".encode("ISO-8859-1")
     result = analyze(source.b, operators: ["arithmetic"])
