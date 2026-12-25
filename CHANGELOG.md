@@ -25,6 +25,7 @@
 - Run the class-level hooks of minitest-hooks, such as `before_all` and `around_all`.
 - Run instrumented code faster in files that lack the `frozen_string_literal` comment.
 - Use far less memory and time on large suites. Test data is shared between mutants, so each fork stays fast, and slow forks no longer count as timeouts.
+- Analyze large source files much faster.
 - Name the missing gem when Minitest or RSpec cannot load one of its dependencies.
 - Run on projects whose gemspec loads the library before ripr starts.
 - Fail when no source file matches instead of reporting a score of 100, and warn about each path that matches nothing.

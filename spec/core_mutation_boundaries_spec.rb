@@ -18,6 +18,15 @@ RSpec.describe "Core mutation boundaries" do
     expect(result.fetch(:mutants).map { |mutant| mutant.fetch(:original) }).to eq([literal])
   end
 
+  it "accepts valid mutants when a heredoc or the encoding makes a method depend on the rest of the file" do
+    heredoc = "def value(a)\n  a > 1 && puts(<<~TEXT) end\n  text\nTEXT\n"
+    encoded = "# encoding: Shift_JIS\ndef value(a)\n  a > 1 && \"\x83\x5C\"\nend\n".b
+    [heredoc, encoded].each do |source|
+      mutants = Ripr::Core::Analyzer.call(source, "lib/example.rb", operators: %w[comparison]).fetch(:mutants)
+      expect(mutants.map { |mutant| [mutant.fetch(:replacement), mutant[:invalid]] }).to eq([[">=", nil]])
+    end
+  end
+
   it "ignores comment bytes without changing source encoding or mutation offsets" do
     source = "# coding: ISO-8859-1\n# caf\u00E9 using ordinary arithmetic\ndef value(x); x + 0; end\n".encode("ISO-8859-1")
     result = analyze(source.b, operators: ["arithmetic"])

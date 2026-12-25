@@ -81,7 +81,7 @@ module Ripr
         when Prism::SingletonClassNode
           discover(node.body, namespace, true, ast_path && "#{ast_path}.body", node) if node.body
         when Prism::DefNode
-          discover_body(node, node.body, namespace, node.receiver || singleton, node.name)
+          check_syntax_within(node) { discover_body(node, node.body, namespace, node.receiver || singleton, node.name) }
         when Prism::LambdaNode
           discover_body(node, node.body, namespace, singleton, "<lambda>")
         else
@@ -373,7 +373,7 @@ module Ripr
           mutant[:original_operator] = node.name.to_s
           mutant[:fixed_operands] = [node.receiver, node.arguments.arguments.first].map { |operand| fixed_operand?(operand) }
         end
-        if Prism.parse_failure?(Instrumenter.mutate(@source, mutant))
+        if invalid_syntax?(mutant)
           return if definition.instrument_template == :pattern
 
           mutant[:invalid] = true
@@ -381,6 +381,25 @@ module Ripr
         @mutants << mutant
         site = @sites[key] ||= { key: key, node: node, operator: operator, variants: [], pure: @pure }
         site[:variants] << mutant
+      end
+
+      # Parsing the whole file for each mutant takes most of the analysis time in a large file.
+      def check_syntax_within(definition)
+        outer = @definition
+        source = definition.location.slice
+        # A heredoc body can continue after the end of the definition.
+        if definition.end_keyword_loc && !Prism.parse_failure?(source, encoding: @source.encoding)
+          @definition = [source, definition.location.start_offset]
+        end
+        yield
+      ensure
+        @definition = outer
+      end
+
+      def invalid_syntax?(mutant)
+        source, offset = @definition || [@source, 0]
+        range = mutant.slice(:start_offset, :end_offset).transform_values { |position| position - offset }
+        Prism.parse_failure?(Instrumenter.mutate(source, mutant.merge(range)), encoding: @source.encoding)
       end
 
       def fixed_operand?(node)
