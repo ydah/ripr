@@ -592,7 +592,7 @@ RSpec.describe "incremental ripr commands" do
     with_project do |directory|
       session = lambda do |id|
         %w[OLDPWD SHLVL TMUX_PANE GHOSTTY_SURFACE_ID TERM_SESSION_ID CLAUDE_CODE_SESSION_ID GITHUB_RUN_ID GITHUB_SHA GITHUB_ENV
-           ACTIONS_RUNTIME_TOKEN RUNNER_TRACKING_ID INVOCATION_ID].to_h { |name| [name, id] }
+           ACTIONS_RUNTIME_TOKEN RUNNER_TRACKING_ID HCA_CLOUD_PROVIDER SGX_AESM_ADDR INVOCATION_ID].to_h { |name| [name, id] }
       end
       command(directory, env: session.call("1"))
       warm, = command(directory, env: session.call("2"))
