@@ -2,46 +2,42 @@
 
 ## Unreleased
 
-- Compare tests by the mutations they kill with `--kill-matrix`.
-- Print the test files that a change can affect with `ripr select-tests`.
-- Require every mutation in chosen files to be detected with `critical` or `--critical`.
-- Pass additional arguments from the GitHub Action with `args`.
-- Run again after each change with `--watch`.
-- Report mutations that a test detected before when the method has not changed.
-- Limit large diffs with `--mutants-per-line`.
-- Stop mutation tests after `--time-budget`, and finish the pending mutations in a later run.
-- Keep finished results when a run is interrupted with Ctrl-C.
-- Add `call_removal` to `--operators full`.
-- Warn about acceptances that match no mutation.
-- Keep reach maps usable when an edit changes the number of lines in a method. `--call-graph-reuse` also tolerates moved methods when the edit leaves the mutation sites unchanged.
-- Split the baseline across workers outside Rails.
-- Stop tests that loop endlessly before the timeout, and repeat other timeouts with a longer limit.
-- Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
-- Do not report surviving mutations as endless loops when the project does one-time work, such as loading a table, in the first test.
-- Repeat endless loops for less time in projects with a heavy test.
-- Stop endless loops earlier when a heavy test also covers the mutation.
-- Run the baseline faster in suites with many tests or hot loops.
-- Count a mutation as detected when the exception that fails the test cannot produce its message.
-- Do not run the tests again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.
-- Run the class-level hooks of minitest-hooks, such as `before_all` and `around_all`.
-- Run instrumented code faster in files that lack the `frozen_string_literal` comment.
-- Use far less memory and time on large suites. Test data is shared between mutants, so each fork stays fast, and slow forks no longer count as timeouts.
-- Analyze large source files much faster.
-- Name the missing gem when Minitest or RSpec cannot load one of its dependencies.
-- Run on projects whose gemspec loads the library before ripr starts.
-- Fail when no source file matches instead of reporting a score of 100, and warn about each path that matches nothing.
-- Keep half of `--time-budget` for `--verify-killed`, which otherwise recorded no kills.
-- Repeat a `--verify-killed` replay that times out, so load on the machine no longer turns kills into errors.
-- Repeat failed `--verify-killed` replays while no other tests run, so tests that share files no longer turn kills into errors, and suggest `--jobs 1`.
-- Replay only the tests that ran for a mutation with `--verify-killed`, which is faster and no longer reports errors from tests that did not run.
-- Hide the options of ripr from tests that read `ARGV`.
-- Find Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` without configuration.
-- Say that test-unit is not supported, and suggest `--jobs 1` when tests that run in parallel may share files.
-- Show the error when RSpec cannot load any spec file.
-- Stop at once when part of the baseline times out, and name the option that allows more time.
-- Reuse mutations that loop endlessly instead of running them again.
-- Reuse more results with `--call-graph-reuse` in RSpec suites and after edits that add or remove expressions, and track calls faster.
-- Keep running when a signal interrupts reading a worker's result.
+### Added
+
+- `--kill-matrix` compares tests by the mutations they kill.
+- `ripr select-tests` prints the test files that a change can affect.
+- `critical` in the configuration and `--critical` require every mutation in chosen files to be detected.
+- `--watch` runs again after each change.
+- `--time-budget` stops mutation tests after a set time. A later run finishes the pending mutations.
+- `--mutants-per-line` limits the mutations tested on each line of a large diff.
+- `--operators full` includes `call_removal`.
+- The GitHub Action passes additional arguments with `args`.
+- Reports name the test that used to detect a surviving mutation when the method has not changed.
+
+### Changed
+
+- Runs are faster and use less memory, most of all on large suites, on large source files, and in code without the `frozen_string_literal` comment.
+- The baseline is split across workers outside Rails. If tests share files or ports, use `--jobs 1`.
+- Tests that loop endlessly stop before the timeout. Other timeouts are repeated once with a longer limit, so a busy machine no longer counts as a detected mutation.
+- `--verify-killed` is faster because it replays only the tests that ran for each mutation.
+- `--reach-map` and `--call-graph-reuse` keep working after more kinds of edits, such as adding a line to a method.
+- Ctrl-C keeps the finished results.
+- Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` are found without configuration.
+- A run fails when no source file matches, instead of reporting a score of 100. ripr also warns about each path that matches nothing.
+- ripr warns about acceptances that match no mutation, and before a run in which `--full` overrides `--since`.
+- Errors name a missing test framework dependency, say that test-unit is not supported, and name the option that allows a longer baseline.
+
+### Fixed
+
+- `--verify-killed` no longer turns correct kills into errors because of a busy machine, tests that share files, or tests that did not run for the mutation.
+- `ripr list mutants` applies `--since` and `--only`.
+- Projects whose gemspec loads the library can run.
+- Tests no longer run again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.
+- Class-level hooks of minitest-hooks, such as `before_all` and `around_all`, run.
+- A mutation counts as detected when the exception that fails the test cannot produce its message.
+- Tests that read `ARGV` no longer see the options of ripr.
+- ripr shows the error when RSpec cannot load any spec file.
+- A signal while ripr reads the result of a worker no longer ends the run.
 
 ## 0.3.0 — 2026-12-13
 
