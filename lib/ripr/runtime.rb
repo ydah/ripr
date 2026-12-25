@@ -3,6 +3,8 @@
 module Ripr
   module Value
     TYPES = [Integer, Float, Rational, String, Symbol, NilClass, TrueClass, FalseClass].freeze
+    # Only values of these scalar types can have methods of their own.
+    SINGLETON_TYPES = [Rational, String].freeze
     PROBE_METHODS = %i[>= > <= < <=> == != + - * / % coerce method_missing ! encoding [] encode to_s].freeze
     CLASS_OF = Object.instance_method(:class)
     SINGLETON_CLASS = Object.instance_method(:singleton_class)
@@ -55,10 +57,17 @@ module Ripr
 
     module_function
 
-    def scalar?(value)
+    # Skips the core operators of the classes in intact, and adds each class that it checks.
+    def scalar?(value, intact = {})
       klass = CLASS_OF.bind_call(value)
-      TYPES.include?(klass) && SINGLETON_METHODS.bind_call(value).empty? &&
-        !PRIVATE_METHODS.bind_call(value, false).intersect?(PROBE_METHODS) && core_ops_intact?(klass)
+      return false unless TYPES.include?(klass)
+      return false if SINGLETON_TYPES.include?(klass) && !plain_operators?(value)
+
+      intact[klass] ||= core_ops_intact?(klass)
+    end
+
+    def plain_operators?(value)
+      SINGLETON_METHODS.bind_call(value).empty? && !PRIVATE_METHODS.bind_call(value, false).intersect?(PROBE_METHODS)
     end
 
     def pure?(value)
@@ -82,10 +91,10 @@ module Ripr
       a && b ? same_token?(a, b) : false
     end
 
-    def same_scalar?(left, right)
+    def same_scalar?(left, right, intact = {})
       klass = CLASS_OF.bind_call(left)
       return IDENTITY.bind_call(left, right) if [TrueClass, FalseClass].include?(klass)
-      return false unless IDENTITY.bind_call(klass, CLASS_OF.bind_call(right)) && scalar?(left) && scalar?(right)
+      return false unless IDENTITY.bind_call(klass, CLASS_OF.bind_call(right)) && scalar?(left, intact) && scalar?(right, intact)
       return ARRAY_PACK.bind_call([left], "G") == ARRAY_PACK.bind_call([right], "G") if klass == Float
       return left.encoding == right.encoding && left == right if klass == String
 
@@ -392,13 +401,14 @@ module Ripr
       variants = @site_table[site]
       test = R.current_test
       @evaluations[test] += 1 if test
-      return if test && !variants
+      return if test && (@settled[site].equal?(test) || !variants)
 
       @mutex.synchronize do
         record_reach(site, test)
         safe_operands = nil
-        if variants && @record_samples && (@samples[site]&.size || 0) < MAX_SAMPLES
-          safe_operands = Value.scalar?(left) && Value.scalar?(right)
+        intact = intact_classes(site, test)
+        if variants && sampling?(site)
+          safe_operands = Value.scalar?(left, intact) && Value.scalar?(right, intact)
           sample_operands(site, left, right) if safe_operands
         end
         return unless test
@@ -406,10 +416,10 @@ module Ripr
         variants.each.with_index(1) do |id, variant|
           next if @infect[id]&.key?(test)
 
-          safe_operands = Value.scalar?(left) && Value.scalar?(right) if pure && safe_operands.nil?
+          safe_operands = Value.scalar?(left, intact) && Value.scalar?(right, intact) if pure && safe_operands.nil?
           same = pure && begin
             if safe_operands
-              Value.same_scalar?(original, yield(variant))
+              Value.same_scalar?(original, yield(variant), intact)
             elsif array_copy
               Value.empty_array_copy?(left, right, original)
             end
@@ -418,6 +428,7 @@ module Ripr
           end
           record(@infect, id, test) unless same
         end
+        @settled[site] = test if !sampling?(site) && variants.all? { |id| @infect[id]&.key?(test) }
       end
     end
 
@@ -443,6 +454,21 @@ module Ripr
     end
 
     private
+
+    def sampling?(site)
+      @record_samples && (@samples[site]&.size || 0) < MAX_SAMPLES
+    end
+
+    # Core operators are checked once for each test and site.
+    def intact_classes(site, test)
+      return {} unless test
+
+      unless @intact_test.equal?(test)
+        @intact = {}
+        @intact_test = test
+      end
+      @intact[site] ||= {}.compare_by_identity
+    end
 
     def record_reach(site, test)
       if test

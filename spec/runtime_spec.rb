@@ -640,6 +640,18 @@ RSpec.describe "mutation runtime" do
     String.define_method(:>, original)
   end
 
+  it "checks the core operators once for each test and site" do
+    start_probe
+    3.times { observe(20, 18) }
+    expect(Ripr::Value).not_to receive(:core_ops_intact?)
+    observe(21, 18)
+    singleton = +"20"
+    singleton.define_singleton_method(:>) { |_right| raise "called a singleton operator" }
+    expect(Ripr::R.probe.snapshot.fetch("infect")).to be_empty
+    observe(singleton, "18")
+    expect(Ripr::R.probe.snapshot.fetch("infect").fetch("adult-boundary")).to eq(["SampleTest#test_adult"])
+  end
+
   it "can disable operand observations" do
     start_probe(samples: false)
     observe(20, 18)
