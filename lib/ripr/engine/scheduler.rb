@@ -349,11 +349,15 @@ module Ripr
       end
 
       def verify_kills(completed, adapter, timeout, jobs: @config[:jobs])
-        killed = completed.filter_map { |mutant, outcome| mutant if verifiable_kill?(outcome) }
-        originals = run_workers(killed, jobs: jobs, timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
+        # The mutant stopped at the test that detected it, so a failure of a later test says nothing about the kill.
+        killed = completed.select { |_mutant, outcome| verifiable_kill?(outcome) }.to_h do |mutant, outcome|
+          ran = outcome["tests"].to_h.keys
+          [ran.empty? ? mutant : mutant.merge("test_ids" => ran), mutant]
+        end
+        originals = run_workers(killed.keys, jobs: jobs, timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
         end
-        confirm_timeouts(originals, adapter, original: true).to_h
+        confirm_timeouts(originals, adapter, original: true).to_h { |mutant, outcome| [killed.fetch(mutant), outcome] }
       end
 
       # Tests that share files or ports can fail only because other workers run, on mutated and on original code.

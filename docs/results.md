@@ -65,7 +65,7 @@ Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec 
 When ripr cannot safely compare values during the baseline, it keeps the affected tests in the mutation run.
 
 - `--verify-not-infected` runs the relevant tests against mutations classified as `not_infected`.
-- `--verify-killed` replays the selected tests on the original code in a fresh worker. A replay that times out is repeated once with a longer limit. If a replay still fails, ripr runs the mutation and the replay again while no other tests run. A failed replay is then classified as an execution error.
+- `--verify-killed` replays the tests that ran for each detected mutation on the original code in a fresh worker. A replay that times out is repeated once with a longer limit. If a replay still fails, ripr runs the mutation and the replay again while no other tests run. A failed replay is then classified as an execution error.
 - `--baseline-runs 2` repeats the baseline to detect changes in test outcomes, mutation reach, or infection. See [Command line](cli.md#execution).
 
 ## Equivalent mutations

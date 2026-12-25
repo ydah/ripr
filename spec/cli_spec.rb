@@ -553,6 +553,36 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "verifies a kill without the tests that did not run for the mutation" do
+    Dir.mktmpdir("ripr-verify-ran") do |dir|
+      FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "test")])
+      File.write(File.join(dir, "lib/sample.rb"), "module Sample\n  def self.ready = true\nend\n")
+      File.write(File.join(dir, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_a_prepare
+            $prepared = true
+          end
+
+          def test_b_detects
+            assert Sample.ready
+          end
+
+          def test_c_depends_on_a
+            Sample.ready
+            sleep 0.05
+            assert $prepared, "missing setup from another test"
+          end
+        end
+      RUBY
+      stdout, stderr, status = command("--full", "--operators", "boolean_literal", "--reporter", "agent", "--verify-killed", directory: dir)
+      expect(status.exitstatus).to eq(0), stderr
+      expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 1, "error" => 0), stderr
+    end
+  end
+
   it "replays the selected tests on original code to distinguish false kills" do
     Dir.mktmpdir("ripr-verify-killed") do |dir|
       FileUtils.mkdir_p(File.join(dir, "lib"))

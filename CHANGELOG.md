@@ -32,6 +32,7 @@
 - Keep half of `--time-budget` for `--verify-killed`, which otherwise recorded no kills.
 - Repeat a `--verify-killed` replay that times out, so load on the machine no longer turns kills into errors.
 - Repeat failed `--verify-killed` replays while no other tests run, so tests that share files no longer turn kills into errors, and suggest `--jobs 1`.
+- Replay only the tests that ran for a mutation with `--verify-killed`, which is faster and no longer reports errors from tests that did not run.
 - Hide the options of ripr from tests that read `ARGV`.
 - Find Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` without configuration.
 - Say that test-unit is not supported, and suggest `--jobs 1` when tests that run in parallel may share files.
