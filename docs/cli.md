@@ -90,7 +90,7 @@ ripr [COMMAND] [options] [PATHS...]
 : Repeat the baseline to detect changes in test outcomes, mutation reach, or infection. ripr warns about unstable tests and validates the remaining tests before running mutations. Warnings list observed clock or random calls as clues. This mode bypasses the cache and verifies kills on the original code.
 
 `--verify-killed`
-: Replay the killing tests on the original code in a fresh worker. A failed replay becomes an execution error.
+: Replay the killing tests on the original code in a fresh worker. A failed replay is repeated while no other tests run, and becomes an execution error if it fails again.
 
 `--verify-not-infected`
 : Run the relevant tests against mutations classified as `not_infected`.

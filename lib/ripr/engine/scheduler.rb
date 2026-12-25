@@ -79,6 +79,7 @@ module Ripr
         completed = confirm_timeouts(completed, adapter)
         @stop_at = started + @config[:time_budget] if @config[:time_budget]
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
+        completed, originals = rerun_alone(completed, originals, adapter, timeout) if @verify_killed && @config[:jobs] > 1
         completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
         results.concat(record_results(completed, originals, diagnoses), pending(ready, completed), sampled_out)
@@ -225,8 +226,7 @@ module Ripr
           failure = outcome["failures"]&.first
           error = outcome["error"]
           verification = mutant["verification_status"]
-          verification_error = kill_verification_error(mutant, originals[mutant], failure) ||
-                               replay_verification_error(mutant, outcome, status)
+          verification_error = verification_error(mutant, outcome, originals[mutant])
           if verification_error
             status = "error"
             failure = nil
@@ -249,6 +249,11 @@ module Ripr
           result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && out_of_time?
           result
         end
+      end
+
+      def verification_error(mutant, outcome, original)
+        status = outcome["status"] || (outcome["success"] ? "not_detected" : "killed")
+        kill_verification_error(mutant, original, outcome["failures"]&.first) || replay_verification_error(mutant, outcome, status)
       end
 
       def replay_verification_error(mutant, outcome, status)
@@ -343,13 +348,33 @@ module Ripr
         !outcome["status"] && !outcome["success"] && !outcome["reached_tests"]&.empty?
       end
 
-      def verify_kills(completed, adapter, timeout)
+      def verify_kills(completed, adapter, timeout, jobs: @config[:jobs])
         killed = completed.filter_map { |mutant, outcome| mutant if verifiable_kill?(outcome) }
-        originals = run_workers(killed, jobs: @config[:jobs], timeout: timeout,
-                                        on_result: @profile&.method(:record_replay)) do |mutant, slot|
+        originals = run_workers(killed, jobs: jobs, timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
           execute(mutant, slot, adapter, original: true)
         end
         confirm_timeouts(originals, adapter, original: true).to_h
+      end
+
+      # Tests that share files or ports can fail only because other workers run, on mutated and on original code.
+      def rerun_alone(completed, originals, adapter, timeout)
+        unverified = completed.filter_map do |mutant, outcome|
+          original = originals[mutant]
+          mutant if original&.fetch("status", nil) != "timeout" && verification_error(mutant, outcome, original)
+        end
+        return [completed, originals] if unverified.empty?
+
+        repeated = run_workers(unverified, jobs: 1, timeout: timeout, on_result: @profile&.method(:record_replay)) do |mutant, slot|
+          execute(mutant, slot, adapter)
+        end
+        repeated = confirm_timeouts(repeated, adapter)
+        replays = verify_kills(repeated, adapter, timeout, jobs: 1)
+        repeated = repeated.reject { |mutant, outcome| verifiable_kill?(outcome) && !replays.key?(mutant) }.to_h
+        resolved = repeated.count { |mutant, outcome| !verification_error(mutant, outcome, replays[mutant]) }
+        if resolved.positive?
+          @warnings << "#{resolved} mutations could be verified only while no other tests ran; if tests share files or ports, use --jobs 1"
+        end
+        [completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }, originals.except(*repeated.keys).merge(replays)]
       end
 
       def diagnose(completed, adapter)

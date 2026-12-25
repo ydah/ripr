@@ -519,6 +519,40 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "verifies kills alone when the tests cannot run at the same time" do
+    Dir.mktmpdir("ripr-shared-file") do |dir|
+      FileUtils.mkdir_p([File.join(dir, "lib"), File.join(dir, "test")])
+      File.write(File.join(dir, "lib/sample.rb"), "module Sample\n  def self.values = [1, 2, 3, 4, 5, 6]\nend\n")
+      File.write(File.join(dir, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_values
+            Dir.mkdir("busy")
+            begin
+              sleep 0.1
+              assert_equal [1, 2, 3], Sample.values.first(3)
+            ensure
+              Dir.rmdir("busy")
+            end
+          end
+        end
+      RUBY
+      alone, together = %w[1 4].map do |jobs|
+        FileUtils.rm_rf(File.join(dir, ".ripr"))
+        stdout, stderr, status = command("--full", "--operators", "integer_literal", "--reporter", "agent", "--verify-killed",
+                                         "--jobs", jobs, directory: dir)
+        expect(status.exitstatus).to eq(0), stderr
+        [JSON.parse(stdout).fetch("summary"), stderr]
+      end
+      expect(alone.first).to include("error" => 0, "killed" => be_positive, "survived" => be_positive)
+      expect(together.first).to eq(alone.first), together.last
+      expect(alone.last).not_to include("use --jobs 1")
+      expect(together.last).to include("use --jobs 1")
+    end
+  end
+
   it "replays the selected tests on original code to distinguish false kills" do
     Dir.mktmpdir("ripr-verify-killed") do |dir|
       FileUtils.mkdir_p(File.join(dir, "lib"))

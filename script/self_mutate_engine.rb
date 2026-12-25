@@ -104,6 +104,7 @@ module SelfMutateEngine
   VERIFY_REPLAY_SPEC = focused_spec(
     "spec/profile_spec.rb", "marks test counts unknown for interrupted mutants and counts completed tests and replays"
   )
+  VERIFY_ALONE_SPEC = focused_spec("spec/cli_spec.rb", "verifies kills alone when the tests cannot run at the same time")
   SHARD_CACHE_REFRESH_SPEC = focused_spec("spec/shard_merge_cli_spec.rb",
                                           "reruns a merged baseline if an added test changes a retained Ruby dependency")
   WORKER_LOAD_CACHE_SPEC = focused_spec("spec/cache_cli_spec.rb",
@@ -334,6 +335,7 @@ module SelfMutateEngine
     return [*SUITES.fetch(file), PROBE_PROFILE_SPEC] if subject == "Ripr::Engine::Scheduler#classify"
     return [*SUITES.fetch(file), SHARD_BASELINE_SPEC] if subject == "Ripr::Engine::Scheduler#shard_costs"
     return [*SUITES.fetch(file), VERIFY_REPLAY_SPEC] if subject == "Ripr::Engine::Scheduler#verify_kills"
+    return [*SUITES.fetch(file), VERIFY_ALONE_SPEC] if subject == "Ripr::Engine::Scheduler#rerun_alone"
     return SUITES.fetch("shard_report.rb") if file == "result_cache.rb" && RESULT_CACHE_SHARD_METHODS.include?(subject)
     return [*SUITES.fetch(file), SHARD_CACHE_REFRESH_SPEC] if subject == "Ripr::Engine::ResultCache#test_load_inputs_changed?"
 

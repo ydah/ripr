@@ -31,6 +31,7 @@
 - Fail when no source file matches instead of reporting a score of 100, and warn about each path that matches nothing.
 - Keep half of `--time-budget` for `--verify-killed`, which otherwise recorded no kills.
 - Repeat a `--verify-killed` replay that times out, so load on the machine no longer turns kills into errors.
+- Repeat failed `--verify-killed` replays while no other tests run, so tests that share files no longer turn kills into errors, and suggest `--jobs 1`.
 - Hide the options of ripr from tests that read `ARGV`.
 - Find Minitest files named `test_*.rb` or `spec_*.rb` and Minitest specs in `spec/` without configuration.
 - Say that test-unit is not supported, and suggest `--jobs 1` when tests that run in parallel may share files.
