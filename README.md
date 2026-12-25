@@ -29,7 +29,7 @@
 ripr requires CRuby 3.3 or later on Linux or macOS and a Minitest or RSpec suite. Add ripr to your project's Gemfile.
 
 ```ruby
-gem "ripr", "~> 0.3", group: :test, require: false
+gem "ripr", "~> 0.4", group: :test, require: false
 ```
 
 ## Quick start
