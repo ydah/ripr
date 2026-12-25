@@ -220,6 +220,33 @@ module Ripr
         [MIN_EVALUATIONS, limit].max
       end
 
+      # Counts the evaluations of each test and stops the worker in an endless loop. One heavy test makes the limit useless for
+      # the others, so a test that also passes its own deadline stops early, and confirm_timeouts repeats the mutation.
+      def evaluation_guard(repeated)
+        test = started = spent = nil
+        limits = lambda do |id|
+          test = id
+          started = monotonic
+          spent = evaluation_limit(id, true)
+        end
+        exceeded = lambda do
+          runaway = spent >= evaluation_limit(test, repeated)
+          if runaway || (monotonic - started) * 1000 >= test_deadline(test)
+            graph = @cache&.graph
+            outcome = { "status" => "timeout", "dependency_hashes" => graph&.signature(graph.traced) }
+            Child.finish(runaway ? outcome.merge("runaway" => true) : outcome)
+          end
+          spent += MIN_EVALUATIONS
+          MIN_EVALUATIONS
+        end
+        [limits, exceeded]
+      end
+
+      def test_deadline(test)
+        @config[:timeout].fetch("base_ms") +
+          (@config[:timeout].fetch("factor") * @baseline.fetch("tests").fetch(test).fetch("duration_ms"))
+      end
+
       def record_results(completed, originals, diagnoses)
         completed.map do |mutant, outcome|
           status = outcome["status"] || (outcome["success"] ? "not_detected" : "killed")
@@ -319,11 +346,8 @@ module Ripr
             reached = {} if track_reach
             unless original
               site = mutant.fetch("site")
-              limits = ->(test) { evaluation_limit(test, repeated) } unless targets
-              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:) do
-                graph = @cache&.graph
-                Child.finish("status" => "timeout", "runaway" => true, "dependency_hashes" => graph&.signature(graph.traced))
-              end
+              limits, exceeded = evaluation_guard(repeated) unless targets
+              R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:, &exceeded)
             end
             outcome =
               if targets

@@ -588,7 +588,7 @@ module Ripr
         return unless @remaining
 
         @remaining -= 1
-        @runaway.call if @remaining.negative?
+        @remaining = @runaway.call if @remaining.negative?
       end
     end
   end

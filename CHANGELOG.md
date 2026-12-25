@@ -19,6 +19,7 @@
 - Kill mutations faster by not formatting RSpec failures and by loading failure support once before workers start.
 - Do not report surviving mutations as endless loops when the project does one-time work, such as loading a table, in the first test.
 - Repeat endless loops for less time in projects with a heavy test.
+- Stop endless loops earlier when a heavy test also covers the mutation.
 - Run the baseline faster in suites with many tests or hot loops.
 - Count a mutation as detected when the exception that fails the test cannot produce its message.
 - Do not run the tests again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.

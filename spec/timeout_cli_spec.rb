@@ -96,4 +96,23 @@ RSpec.describe "Mutation timeouts" do
     expect(report.fetch("summary")).to include("timeout" => 0, "survived" => 1)
     expect(profile.fetch("verification").fetch("attempted")).to eq(1)
   end
+
+  it "stops an endless loop in a light test before the deadline that a heavy test extends" do
+    report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "arithmetic", "--timeout-factor", "500")
+      module Sample
+        def self.countdown(value)
+          value = value - 1 while value > 0
+          value
+        end
+      end
+    RUBY
+      class SampleTest < Minitest::Test
+        def test_light = assert_equal(0, Sample.countdown(3))
+        def test_heavy = assert_equal(0, Sample.countdown(1_000_000))
+      end
+    TESTS
+
+    expect(report.fetch("summary")).to include("timeout" => 1, "survived" => 0)
+    expect(profile.fetch("verification").fetch("attempted")).to eq(1)
+  end
 end
