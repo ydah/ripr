@@ -41,6 +41,18 @@ RSpec.describe "source instrumentation" do
     expect(scope.adult?(18)).to be(false)
   end
 
+  it "does not build strings in files without the frozen_string_literal comment" do
+    source = "def self.adult?(age)\n  if age >= 18\n    1\n  end\nend\n"
+    scope, = evaluate(source, operators: %w[condition_negation return_nil])
+    scope.adult?(20)
+    GC.disable
+    before = GC.stat(:total_allocated_objects)
+    100.times { scope.adult?(20) }
+    expect(GC.stat(:total_allocated_objects) - before).to be < 100
+  ensure
+    GC.enable
+  end
+
   it "switches opt-in Ruby operators without calling replacements during the baseline" do
     source = <<~RUBY
       def self.feature(store, events)

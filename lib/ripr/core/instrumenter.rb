@@ -82,7 +82,7 @@ module Ripr
 
       def wrap(site, node, text, rendered, definition)
         @emitted[site[:key]] = true
-        key = site[:key].dump
+        key = literal(site)
         case definition.instrument_template
         when :binary
           binary(site, node, rendered, definition.comparator)
@@ -106,6 +106,11 @@ module Ripr
         end
       end
 
+      # Without freeze, a file that lacks the frozen_string_literal comment builds a string at every evaluation.
+      def literal(site)
+        "#{site[:key].dump}.freeze"
+      end
+
       def binary(site, node, rendered, comparator)
         left = node.receiver
         right = node.arguments.arguments.first
@@ -117,7 +122,7 @@ module Ripr
           expression = "#{kvar} == #{index} ? #{lvar} #{expressions[index]} #{rvar} : (#{expression})"
         end
         array_copy = ",true" if comparator == :native_array_copy && expressions.all? { |op| %w[+ -].include?(op) }
-        "::Ripr::R.bin(#{site[:key].dump},(#{rendered.fetch(left.node_id)}),#{gap}(#{rewrite(right)}),#{site[:pure]}#{array_copy}) " \
+        "::Ripr::R.bin(#{literal(site)},(#{rendered.fetch(left.node_id)}),#{gap}(#{rewrite(right)}),#{site[:pure]}#{array_copy}) " \
           "{ |#{lvar},#{rvar},#{kvar}| #{expression} }"
       end
     end

@@ -23,6 +23,7 @@
 - Count a mutation as detected when the exception that fails the test cannot produce its message.
 - Do not run the tests again at exit when the `boot` file requires `minitest/autorun` or `rspec/autorun`.
 - Run the class-level hooks of minitest-hooks, such as `before_all` and `around_all`.
+- Run instrumented code faster in files that lack the `frozen_string_literal` comment.
 - Use far less memory and time on large suites. Test data is shared between mutants, so each fork stays fast, and slow forks no longer count as timeouts.
 - Name the missing gem when Minitest or RSpec cannot load one of its dependencies.
 - Run on projects whose gemspec loads the library before ripr starts.
