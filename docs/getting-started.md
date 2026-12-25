@@ -13,7 +13,7 @@ ripr runs on CRuby 3.3 or later on Linux or macOS. Your project needs a Minitest
 Add ripr to your project's Gemfile and run `bundle install`.
 
 ```ruby
-gem "ripr", "~> 0.4", group: :test, require: false
+gem "ripr", "~> 0.5", group: :test, require: false
 ```
 
 ## Your first run
