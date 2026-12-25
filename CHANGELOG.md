@@ -9,6 +9,10 @@
 - Surviving mutations are diagnosed faster when many or slow tests cover them.
 - The baseline is faster when tests evaluate the same comparisons and calculations many times.
 
+### Fixed
+
+- Cached results are reused in a new terminal or agent session, after a `cd`, and in later runs of the GitHub action. Environment variables such as `OLDPWD` and `GITHUB_RUN_ID` used to discard them.
+
 ## 0.4.0 — 2026-12-25
 
 ### Added
