@@ -348,6 +348,7 @@ RSpec.describe "ripr command" do
       expect(status.exitstatus).to eq(4)
       expect(output).to be_empty
       expect(error).to include("ripr: baseline failed:", "cannot load such file -- missing_dependency")
+      expect(error).not_to include("Skip a test")
       expect(error).not_to include("no tests were discovered")
     end
   end

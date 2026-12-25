@@ -4,6 +4,7 @@
 
 ### Changed
 
+- A failed baseline reports each failing test on its own line, at most 10 of them, and tells how to skip a test in ripr.
 - Surviving mutations are diagnosed faster when many or slow tests cover them.
 - The baseline is faster when tests evaluate the same comparisons and calculations many times.
 

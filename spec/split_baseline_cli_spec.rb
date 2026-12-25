@@ -92,6 +92,23 @@ RSpec.describe "Baseline split across workers" do
     end
   end
 
+  it "limits the reported failures and tells how to skip a test" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        12.times { |index| define_method(format("test_%02d", index)) { assert(Sample.adult?(17), "wrong") } }
+      end
+    RUBY
+      _, error, status = run_ripr(directory, "--jobs", "1")
+      expect(status.exitstatus).to eq(4)
+      expect(error.lines.grep(/SampleTest#/).length).to eq(10)
+      expect(error).to end_with(<<~TEXT)
+        SampleTest#test_09: wrong
+        and 2 more
+        Skip a test that only fails in ripr with: skip "reason" if defined?(Ripr)
+      TEXT
+    end
+  end
+
   it "stops at a timeout without repeating the tests in one process" do
     with_project(<<~RUBY) do |directory|
       Process.singleton_class.prepend(Module.new do

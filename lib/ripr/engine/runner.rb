@@ -31,9 +31,10 @@ module Ripr
         end
       end
       BASELINE_SLICES_PER_JOB = 2
+      MAX_BASELINE_FAILURES = 10
       # The first pattern that matches gives the default Minitest files.
       MINITEST_FILES = ["test/**/*_test.rb", "test/**/{test,spec}_*.rb", "spec/**/*_spec.rb"].freeze
-      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MINITEST_FILES
+      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MINITEST_FILES
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
@@ -922,7 +923,12 @@ module Ripr
         messages = failures.map do |failure|
           failure.is_a?(Hash) ? failure.values_at("id", "message").compact.join(": ") : failure
         end
-        raise BaselineFailure, "baseline failed: #{messages.join('; ')}"
+        hidden = messages.length - MAX_BASELINE_FAILURES
+        lines = messages.first(MAX_BASELINE_FAILURES)
+        lines << "and #{hidden} more" if hidden.positive?
+        in_tests = failures.any? { |failure| failure.is_a?(Hash) && failure["id"] }
+        lines << 'Skip a test that only fails in ripr with: skip "reason" if defined?(Ripr)' if in_tests
+        raise BaselineFailure, "baseline failed: #{lines.join("\n")}"
       end
 
       def run_baseline_tests(adapter, test_ids, record_outcomes: false)
