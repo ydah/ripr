@@ -9,7 +9,8 @@ module Ripr
     YAML_KEYS = %w[include exclude critical framework tests scope jobs operators arid_callees thresholds timeout samples
                    boot rails static typecheck skip_failing_tests].freeze
     DEFAULTS = {
-      include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb"], critical: [], framework: "auto", tests: nil,
+      include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb", "lib/generators/**/templates/**/*"], critical: [],
+      framework: "auto", tests: nil,
       scope: "node", jobs: "auto", operators: Core::Operators::NAMES,
       arid_callees: %w[logger.* puts pp warn], thresholds: { "high" => 80, "low" => 60, "break" => nil },
       timeout: { "factor" => 2.0, "base_ms" => 1000 }, samples: true,

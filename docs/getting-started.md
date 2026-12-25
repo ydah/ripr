@@ -44,7 +44,7 @@ Run `bundle exec ripr init` to generate `.ripr.yml`. ripr looks for source under
 
 ```yaml
 include: [lib/**/*.rb]
-exclude: [lib/**/version.rb]
+exclude: [lib/**/version.rb, lib/generators/**/templates/**/*]
 framework: rspec
 tests: "spec/**/*_spec.rb"
 jobs: auto

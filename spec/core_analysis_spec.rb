@@ -20,7 +20,7 @@ RSpec.describe "Core source analysis" do
     expect(result.fetch(:sites)).to be_empty
     expect(result.fetch(:mutants)).to be_empty
     expect(result.fetch(:static)).to eq(0)
-    expect(result.fetch(:warnings).join).to include("lib/example.rb")
+    expect(result.fetch(:warnings)).to contain_exactly(a_string_starting_with("lib/example.rb:2: skipped a file with a syntax error: "))
     expect(skipped).not_to be_empty
     expect(skipped).to all(match(["lib/example.rb", a_kind_of(Integer), a_kind_of(Integer), a_string_starting_with("parse error: ")]))
   end

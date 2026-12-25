@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Templates of Rails generators in `lib/generators` are excluded by default.
+- A source file with a syntax error is reported with the line of the first error instead of every parser message.
+
 ## 0.5.0 — 2026-12-26
 
 ### Added

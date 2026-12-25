@@ -40,7 +40,8 @@ module Ripr
         parsed = Prism.parse(@source)
         @source = parsed.source.source
         if parsed.failure?
-          @warnings << "#{@path}: #{parsed.errors.map(&:message).join('; ')}"
+          error = parsed.errors.first
+          @warnings << "#{@path}:#{error.location.start_line}: skipped a file with a syntax error: #{error.message}"
           parsed.errors.each { |error| skip(error.location, "parse error: #{error.message}") } if @skipped
         else
           code = @source.b

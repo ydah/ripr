@@ -224,7 +224,7 @@ module Ripr
     def init
       raise ArgumentError, ".ripr.yml already exists" if File.exist?(".ripr.yml")
 
-      File.write(".ripr.yml", { "include" => ["lib/**/*.rb"], "exclude" => ["lib/**/version.rb"],
+      File.write(".ripr.yml", { "include" => ["lib/**/*.rb"], "exclude" => Config::DEFAULTS.fetch(:exclude),
                                 "framework" => "auto", "scope" => "node", "jobs" => "auto", "operators" => "default",
                                 "samples" => true }.to_yaml)
       @stdout.puts "Created .ripr.yml"

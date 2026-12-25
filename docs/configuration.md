@@ -8,7 +8,7 @@ ripr reads `.ripr.yml` from the project root. Every key is optional, and command
 
 ```yaml
 include: [lib/**/*.rb]
-exclude: [lib/**/version.rb]
+exclude: [lib/**/version.rb, lib/generators/**/templates/**/*]
 framework: auto
 tests: "spec/**/*_spec.rb"
 scope: node
@@ -30,7 +30,7 @@ samples: true
 | Key | Default | Description |
 | --- | --- | --- |
 | `include` | `[lib/**/*.rb]` | Source globs to mutate. With `rails: true` and no `include`, `app/**/*.rb` is added. |
-| `exclude` | `[lib/**/version.rb]` | Source globs to skip. |
+| `exclude` | `[lib/**/version.rb, lib/generators/**/templates/**/*]` | Source globs to skip. |
 | `critical` | none | Source globs where every mutation must be detected or accepted. Same as `--critical`. See [Critical files](ci.md#critical-files). |
 | `framework` | `auto` | `auto`, `minitest`, or `rspec`. `auto` chooses RSpec when `spec/**/*_spec.rb` files exist and `rspec-core` is available. |
 | `tests` | detected | A test glob or a list of globs. RSpec defaults to `spec/**/*_spec.rb`. Minitest uses the first of `test/**/*_test.rb`, `test/**/{test,spec}_*.rb`, and `spec/**/*_spec.rb` that matches. |

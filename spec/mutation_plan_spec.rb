@@ -28,6 +28,24 @@ RSpec.describe "mutation planning" do
     end
   end
 
+  it "does not analyze the templates of generators by default" do
+    require "ripr/engine/runner"
+
+    Dir.mktmpdir("ripr-plan-templates") do |directory|
+      Dir.chdir(directory) do
+        FileUtils.mkdir_p("lib/generators/sample/templates/models")
+        File.write("lib/threshold.rb", "def threshold?(value); value >= 2; end\n")
+        File.write("lib/generators/sample/sample_generator.rb", "def sample?(value); value >= 3; end\n")
+        File.write("lib/generators/sample/templates/migration.rb", "class Create<%= name %>\nend\n")
+        File.write("lib/generators/sample/templates/models/model.rb", "class <%= name %>\nend\n")
+        runner = Ripr::Engine::Runner.new(Ripr::Config.load({ dry_run: true }), [])
+        runner.plan
+
+        expect(runner.sources.keys).to contain_exactly("lib/threshold.rb", "lib/generators/sample/sample_generator.rb")
+      end
+    end
+  end
+
   it "keeps mutation definitions immutable and exports the existing record fields" do
     require "ripr/engine/runner"
 
