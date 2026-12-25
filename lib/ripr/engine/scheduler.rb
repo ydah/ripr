@@ -139,6 +139,7 @@ module Ripr
         covering = Hash.new { |lists, ids| lists[ids] = ids.filter_map { |id| coverage[id] }.freeze }.compare_by_identity
         test_order = Hash.new { |order, id| order[id] = [tests.fetch(id).fetch("duration_ms"), id] }
         sorted = Hash.new { |lists, ids| lists[ids] = ids.sort_by { |id| test_order[id] }.freeze }
+        load_only = probe.fetch("load_only", []).to_h { |site| [site, true] }
         ready = []
         results = selected.filter_map do |mutant|
           reach = probe.fetch("reach").fetch(mutant.site, [])
@@ -163,7 +164,7 @@ module Ripr
             @profile&.skip_mutation(status)
             data.merge("status" => status)
           else
-            ids = if unknown_reach
+            ids = if unknown_reach && (mutant.static || !load_only.key?(mutant.site))
                     @baseline.fetch("tests").keys
                   else
                     (mutant.mode == "value" ? infect : reach)

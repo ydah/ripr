@@ -21,8 +21,12 @@ module Ripr
 
       def combine(fresh, load_reached: [])
         fresh ||= { "tests" => {}, "probe" => Probe.empty_snapshot }
-        probe = Probe.merge(retained_probe, fresh.fetch("probe"))
+        retained = retained_probe
+        probe = Probe.merge(retained, fresh.fetch("probe"))
+        # Workers start after the project has loaded, so these sites affect only the tests that reach them.
+        load_only = load_reached - (retained.fetch("load_reached") - retained.fetch("load_only", [])) - fresh.dig("probe", "load_reached")
         probe["load_reached"] |= load_reached
+        probe["load_only"] = load_only unless load_only.empty?
         { "success" => true, "failures" => [], "tests" => @retained.merge(fresh.fetch("tests")), "probe" => probe,
           "env_hash" => @env_hash, "source_hash" => @source_hash, "test_hashes" => @test_hashes }
       end
@@ -57,6 +61,8 @@ module Ripr
 
         probe = data["probe"]
         return false unless probe.is_a?(Hash) && probe["load_reached"].is_a?(Array) && probe["load_reached"].all?(String)
+        return false unless probe.fetch("load_only", []).is_a?(Array)
+
         return false unless %w[reach infect].all? do |key|
           probe[key].is_a?(Hash) && probe[key].all? do |site, ids|
             site.is_a?(String) && ids.is_a?(Array) && ids.all? { |id| id.is_a?(String) && data["tests"].key?(id) }

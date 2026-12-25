@@ -968,6 +968,35 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "runs all tests for a site that ran during load only if it also runs outside the tests" do
+    Dir.mktmpdir("ripr-load-tests") do |dir|
+      FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(dir, path) })
+      File.write(File.join(dir, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.loaded(age) = age >= 18
+          def self.prepared(age) = age >= 18
+          LIMITS = [loaded(20), prepared(20)].freeze
+        end
+      RUBY
+      File.write(File.join(dir, "spec/sample_spec.rb"), <<~RUBY)
+        require_relative "../lib/sample"
+        RSpec.describe Sample do
+          before(:context) { @prepared = Sample.prepared(18) }
+          it("reaches both") { [Sample.loaded(18), Sample.prepared(18)] }
+          it("uses the prepared value") { expect(@prepared).to be(true) }
+          it("is unrelated") { expect(Sample::LIMITS).to eq([true, true]) }
+        end
+      RUBY
+      output, stderr, status = command("--reporter", "agent", "--operators", "comparison", "--full", "--profile", directory: dir)
+      expect(status.exitstatus).to eq(0), stderr
+      report = JSON.parse(output)
+      expect(report.fetch("summary")).to include("killed" => 1, "survived" => 1)
+      expect(report.fetch("gaps").first).to include("subject" => "Sample.loaded", "load_reached" => true)
+      attempts = JSON.parse(File.read(File.join(dir, ".ripr/report/profile.json"))).fetch("mutations").fetch("attempts")
+      expect(attempts.find { |attempt| attempt["id"] == report.fetch("gaps").first["id"] }).to include("tests_run" => 1)
+    end
+  end
+
   it "accepts equivalent mutants and invalidates the acceptance after source changes" do
     Dir.mktmpdir("ripr-accept") do |dir|
       FileUtils.cp_r(File.join(fixture, "."), dir)

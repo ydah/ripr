@@ -44,9 +44,22 @@ RSpec.describe Ripr::Engine::BaselineCache do
       "success" => true, "failures" => [], "tests" => { "a" => tests.first, "b" => updated },
       "probe" => { "reach" => { "a" => %w[a b], "shared" => ["a"] }, "infect" => { "mutant" => %w[a b] },
                    "samples" => { "a" => [[true, false], [nil, 0], ["x", 2]] }, "evaluations" => { "a" => 5, "b" => 2 },
-                   "load_reached" => %w[fresh current] },
+                   "load_reached" => %w[fresh current], "load_only" => ["current"] },
       "env_hash" => "environment", "source_hash" => "source", "test_hashes" => changed_hashes
     )
+  end
+
+  it "keeps sites apart that also ran outside the tests after loading" do
+    fresh = { "tests" => tests.to_h { |test| [test.fetch("id"), test] },
+              "probe" => previous.fetch("probe").merge("load_reached" => ["both"]) }
+    combined = cache(full: true).combine(fresh, load_reached: %w[both loaded])
+    expect(combined.fetch("probe")).to include("load_reached" => %w[both loaded], "load_only" => ["loaded"])
+
+    reused = cache(combined).combine(nil, load_reached: %w[both loaded])
+    expect(reused.fetch("probe")).to include("load_reached" => %w[both loaded], "load_only" => ["loaded"])
+
+    combined.fetch("probe")["load_only"] = nil
+    expect(cache(combined).reused_count).to eq(0)
   end
 
   it "requires a complete baseline when changed tests shared load-time observations" do

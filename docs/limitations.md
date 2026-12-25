@@ -16,7 +16,7 @@ Use `--static` when a mutation must affect a value computed during loading. ripr
 
 ## Test suites
 
-Use deterministic, independent tests. Shared state, time, and thread ordering can invalidate cached observations. If a mutation site runs outside a tracked test, ripr conservatively selects all tests. Use `--full` to bypass cached results, especially after changing external test data.
+Use deterministic, independent tests. Shared state, time, and thread ordering can invalidate cached observations. If a mutation site runs outside a tracked test after the project has loaded, such as in `before(:context)` or a background thread, ripr conservatively selects all tests. Use `--full` to bypass cached results, especially after changing external test data.
 
 Instrumented code allocates more objects and runs more slowly. A test that counts allocations or measures time can fail in the baseline. Skip it in ripr with `skip "counts allocations" if defined?(Ripr)`.
 
