@@ -174,27 +174,30 @@ module Ripr
         record
       end
 
-      def self.capture_test_load_inputs(sources:, root: Dir.pwd, &)
+      # Yields a callable that returns the inputs loaded so far, for a worker that ends before the block returns.
+      def self.capture_test_load_inputs(sources:, root: Dir.pwd)
         previously_loaded = $LOADED_FEATURES.dup
         installed = nil
         fingerprint = lambda do |path|
           installed ||= installed_feature_prefixes
           test_load_inputs([path], root:, sources:, installed:)
         end
-        result, compiled = capture_compiled_inputs(root:, fingerprint:, &)
-        return [result, {}] if compiled.empty? && $LOADED_FEATURES == previously_loaded
+        compiled = {}
+        loaded = lambda do
+          next {} if compiled.empty? && $LOADED_FEATURES == previously_loaded
 
-        features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
-        current = test_load_inputs(features, root:, sources:, installed:)
-        inputs = (current.keys | compiled.keys).to_h do |path|
-          checksum = current[path]
-          [path, checksum == compiled[path] ? checksum : nil]
+          features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
+          current = test_load_inputs(features, root:, sources:, installed:)
+          (current.keys | compiled.keys).to_h do |path|
+            checksum = current[path]
+            [path, checksum == compiled[path] ? checksum : nil]
+          end
         end
-        [result, inputs]
+        result, = capture_compiled_inputs(root:, fingerprint:, compiled:) { yield loaded }
+        [result, loaded.call]
       end
 
-      def self.capture_compiled_inputs(fingerprint:, root: Dir.pwd, &)
-        compiled = {}
+      def self.capture_compiled_inputs(fingerprint:, root: Dir.pwd, compiled: {}, &)
         trace = TracePoint.new(:script_compiled) do |event|
           next if event.eval_script
 
@@ -323,7 +326,7 @@ module Ripr
       def reusable_graph?(record, mutant, probe)
         return false unless @graph && probe && record.is_a?(Hash) && record["graph_context"] == @graph_context
         return false unless record["status"] == "killed" || Core::Classifier::PROPAGATION.include?(record["status"]) ||
-                            record["status"] == "not_detected" || Core::ReusePlanner.endless_loop?(record)
+                            record["status"] == "not_detected" || Core::ReusePlanner.reported_timeout?(record)
         return false unless record["full_id"] == mutant["full_id"] && record["method_hash"] == mutant["method_hash"]
         return false if probe.fetch("load_reached").include?(mutant.fetch("site"))
 

@@ -97,6 +97,29 @@ RSpec.describe "Mutation timeouts" do
     expect(profile.fetch("verification").fetch("attempted")).to eq(1)
   end
 
+  it "reuses a timeout that a longer deadline confirmed" do
+    Dir.mktmpdir("ripr-timeout-reuse") do |directory|
+      %w[lib test].each { |name| Dir.mkdir(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample\n  def self.pause(age) = age >= 18 ? 0 : 60\nend\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_pause = assert_equal(0, sleep(Sample.pause(18)))
+        end
+      RUBY
+      reports = Array.new(2) do
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison",
+                                               "--timeout-base", "300", "--reporter", "agent-v2", chdir: directory)
+        expect(status).to be_success, error
+        JSON.parse(output)
+      end
+
+      expect(reports.map { |report| report.fetch("summary").fetch("timeout") }).to eq([1, 1])
+      expect(reports.map { |report| report.dig("run", "metrics", "reused") }).to eq([0, 1])
+    end
+  end
+
   it "stops an endless loop in a light test before the deadline that a heavy test extends" do
     report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "arithmetic", "--timeout-factor", "500")
       module Sample

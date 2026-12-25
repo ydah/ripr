@@ -1152,6 +1152,42 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "retries a mutation in an endless loop when its Ruby helper changes" do
+    with_project do |directory|
+      helper = File.join(directory, "support/fallback.rb")
+      FileUtils.mkdir_p(File.dirname(helper))
+      File.write(helper, "LOOP_FALLBACK = true\n")
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.adult?(age); age >= 18; end
+          def self.spin(on); nil while on == true; end
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          def test_adult
+            return if Sample.adult?(18)
+
+            require_relative "../support/fallback"
+            Sample.spin(LOOP_FALLBACK)
+          end
+        end
+      RUBY
+      looped, = command(directory)
+      expect(looped.fetch("summary")).to include("timeout" => 1)
+      cached, = command(directory)
+      expect(cached.fetch("summary")).to eq(looped.fetch("summary"))
+      expect(cached.dig("run", "metrics", "reused")).to be_positive
+
+      File.write(helper, "LOOP_FALLBACK = false\n")
+      updated, = command(directory)
+      expect(updated.fetch("summary")).to include("timeout" => 0)
+    end
+  end
+
   it "rebuilds the baseline after auxiliary test data changes" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "test/fixtures"))

@@ -4,8 +4,13 @@
 
 ### Changed
 
+- Most mutations that time out, such as those that wait forever, are no longer tested again in every run.
 - Templates of Rails generators in `lib/generators` are excluded by default.
 - A source file with a syntax error is reported with the line of the first error instead of every parser message.
+
+### Fixed
+
+- A mutation in an endless loop is tested again after a change to a file that only the mutated code loads.
 
 ## 0.5.0 — 2026-12-26
 

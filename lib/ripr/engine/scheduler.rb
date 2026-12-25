@@ -14,7 +14,8 @@ module Ripr
       MIN_EVALUATIONS = 100_000
       EVALUATIONS_FACTOR = 100
       TIMEOUT_RETRY_FACTOR = 3
-      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR
+      REPORT_MS = 500
+      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS
       attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -235,7 +236,7 @@ module Ripr
           if runaway || (monotonic - started) * 1000 >= test_deadline(test)
             graph = @cache&.graph
             outcome = { "status" => "timeout", "dependency_hashes" => graph&.signature(graph.traced) }
-            Child.finish(runaway ? outcome.merge("runaway" => true) : outcome)
+            Child.finish_early(runaway ? outcome.merge("runaway" => true) : outcome)
           end
           spent += MIN_EVALUATIONS
           MIN_EVALUATIONS
@@ -270,7 +271,7 @@ module Ripr
                                                                           "error" => error)
           killers = outcome.fetch("failures", []).map { |entry| entry["id"] if entry.is_a?(Hash) } if @config[:kill_matrix]
           result["killers"] = killers if status == "killed" && killers&.all?
-          result["runaway"] = true if status == "timeout" && outcome["runaway"]
+          result["reported"] = true if status == "timeout" && outcome["reported"]
           result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
@@ -552,17 +553,27 @@ module Ripr
         end
         return Child.batch(tasks, stop:, **, &work) if @metrics["baseline_reach_map"]
 
-        completed = Child.batch(tasks, stop:, **) do |task, slot|
-          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { work.call(task, slot) }
-          next result if inputs.empty?
-
-          ResultCache.merge_load_inputs!(inputs, result.fetch("worker_load_inputs", {}))
-          result.merge("worker_load_inputs" => inputs)
+        completed = Child.batch(tasks, stop:, report_ms: REPORT_MS, **) do |task, slot|
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do |loaded|
+            # A static mutation runs in another process, and nothing is known about its files until it completes.
+            unless task.is_a?(Hash) && task["static"]
+              Child.on_early_finish { |outcome| with_load_inputs(outcome, loaded.call).merge("reported" => true) }
+            end
+            work.call(task, slot)
+          end
+          with_load_inputs(result, inputs)
         end
         completed.each do |pair|
           ResultCache.merge_load_inputs!(@worker_load_inputs, pair.last.fetch("worker_load_inputs", {}))
         end
         completed
+      end
+
+      def with_load_inputs(result, inputs)
+        return result if inputs.empty?
+
+        ResultCache.merge_load_inputs!(inputs, result.fetch("worker_load_inputs", {}))
+        result.merge("worker_load_inputs" => inputs)
       end
     end
   end

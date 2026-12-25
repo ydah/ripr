@@ -9,7 +9,7 @@ module Ripr
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
       end
 
-      def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, on_complete: nil, on_result: nil, &)
+      def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, report_ms: 0, on_complete: nil, on_result: nil, &)
         pending = tasks.dup
         active = {}
         completed = []
@@ -32,6 +32,7 @@ module Ripr
             state[:wait_status] ||= Process.waitpid2(state.fetch(:pid), Process::WNOHANG)&.last
             expired = monotonic >= state.fetch(:deadline)
             next unless expired || state[:wait_status]
+            next if !state[:wait_status] && report_ms.positive? && request_report(state, report_ms)
 
             drain(state) if state[:wait_status] && !state[:eof]
             payload = state[:wait_status] ? decode(state.fetch(:buffer)) : { "status" => "timeout" }
@@ -66,7 +67,7 @@ module Ripr
           Process.setpgid(0, 0)
           $stdout.reopen(File::NULL, "w")
           $stderr.reopen(File::NULL, "w")
-          @worker = [Process.pid, writer]
+          @worker = [Process.pid, writer, Mutex.new]
           payload = begin
             yield(task, slot)
           rescue Exception => e # rubocop:disable Lint/RescueException -- Test code may raise SystemExit or a framework Exception subclass.
@@ -80,11 +81,35 @@ module Ripr
         reader&.close unless pid
       end
 
+      # Lets a worker that passed its deadline end by itself, once. A worker without on_early_finish ignores the signal.
+      def self.request_report(state, report_ms)
+        return false if state[:report_requested]
+
+        state[:report_requested] = true
+        state[:deadline] = monotonic + (report_ms / 1000.0)
+        Process.kill("URG", state.fetch(:pid))
+        true
+      rescue Errno::ESRCH, Errno::EPERM
+        false
+      end
+
+      # Completes the result of a worker that ends before its block returns. A thread does the work, because a trap cannot lock.
+      def self.on_early_finish(&block)
+        @early = block
+        trap("URG") { Thread.new { finish_early("status" => "timeout") } }
+      end
+
+      def self.finish_early(payload)
+        finish(@early ? @early.call(payload) : payload)
+      end
+
       # Ends the worker with this result. Does nothing in a process that the tests forked.
       def self.finish(payload)
-        pid, writer = @worker
+        pid, writer, lock = @worker
         return unless pid == Process.pid
 
+        # Another thread is already writing its result and ends the process.
+        Thread.stop unless lock.try_lock
         writer.write(encode(payload))
         writer.close
         exit! 0

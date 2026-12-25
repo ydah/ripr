@@ -480,7 +480,7 @@ module Ripr
         previous_ripr = ENV.fetch("RIPR", nil)
         ENV["RIPR"] = "1"
         load = -> { observer ? observer.capture { load_project(probe, active) } : load_project(probe, active) }
-        adapter, inputs = track_cache_inputs ? ResultCache.capture_test_load_inputs(sources: @sources, &load) : [load.call, {}]
+        adapter, inputs = track_cache_inputs ? ResultCache.capture_test_load_inputs(sources: @sources) { load.call } : [load.call, {}]
         yield adapter, inputs
       ensure
         @loader&.uninstall
@@ -900,7 +900,7 @@ module Ripr
         elsif @sharding
           result = run.call
         else
-          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources, &run)
+          result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) { run.call }
           result["test_load_inputs"] = inputs
         end
         result.merge("probe" => Probe.pack(probe.snapshot))

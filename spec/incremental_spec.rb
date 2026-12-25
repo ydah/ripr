@@ -205,6 +205,7 @@ RSpec.describe "incremental mutation results" do
     record = mutant.merge("env_hash" => "environment", "status" => "killed", "tests" => { "test/a_test.rb" => "test-one" })
     options = { env_hash: "environment", test_hashes: { "test/a_test.rb" => "test-one" } }
     expect(Ripr::Core::ReusePlanner.reusable?(record, mutant, **options)).to be(true)
+    expect(Ripr::Core::ReusePlanner.reusable?(record.merge("status" => "timeout", "reported" => true), mutant, **options)).to be(true)
     %w[full_id method_hash env_hash].each do |key|
       expect(Ripr::Core::ReusePlanner.reusable?(record.merge(key => "changed"), mutant, **options)).to be(false)
     end
