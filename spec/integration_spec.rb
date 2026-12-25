@@ -179,6 +179,39 @@ RSpec.describe "test framework adapters" do
     expect(lookups).to eq(0)
   end
 
+  it "skips the remaining tests on request and still cleans up" do
+    minitest = isolated_adapter("minitest", <<~RUBY, <<~BODY)
+      require "minitest/autorun"
+      class StopTest < Minitest::Test
+        def teardown = ($cleaned = true)
+        def test_a = assert(true)
+        def test_b = flunk
+      end
+    RUBY
+      result = Ripr::Integration::Minitest.new([file]).load.run(stop: -> { true })
+      puts JSON.generate([result, $cleaned])
+    BODY
+    rspec = isolated_adapter("rspec", <<~RUBY, <<~BODY)
+      RSpec.describe "stop" do
+        after(:context) { $cleaned = true }
+        it("passes") { expect(true).to be(true) }
+        it("fails") { expect(true).to be(false) }
+      end
+      RSpec.describe("other") { it("fails") { expect(true).to be(false) } }
+    RUBY
+      adapter = Ripr::Integration::RSpec.new([file]).load
+      result = adapter.run(stop: -> { true })
+      puts JSON.generate([result, $cleaned, adapter.run])
+    BODY
+    [minitest, rspec].each do |result, cleaned|
+      expect(result).to include("success" => true, "stopped" => true, "failures" => [])
+      expect(result.fetch("tests").size).to eq(1)
+      expect(cleaned).to be(true)
+    end
+    expect(rspec.last).to include("success" => false)
+    expect(rspec.last.fetch("tests").size).to eq(3)
+  end
+
   it "runs the class hooks of minitest-hooks around each test and attributes their work to it" do
     source = <<~RUBY
       require "minitest/autorun"

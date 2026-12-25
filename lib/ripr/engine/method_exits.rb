@@ -198,16 +198,28 @@ module Ripr
         @mutex = Mutex.new
       end
 
-      def observe(&)
+      def observe
         traces = @subjects.values.filter_map { |subject| attach(subject) }
         value = if traces.empty?
-                  yield
+                  yield self
                 else
-                  TracePoint.new(:raise, :rescue) { |event| @mutex.synchronize { observe_exception(event) } }.enable(&)
+                  TracePoint.new(:raise, :rescue) { |event| @mutex.synchronize { observe_exception(event) } }.enable { yield self }
                 end
         [value, observations]
       ensure
         traces&.reverse_each(&:disable)
+      end
+
+      # Later tests add no observations.
+      def exhausted?
+        @calls_remaining.zero? || @subjects.each_value.all? { |subject| subject.stopped || !subject.calls }
+      end
+
+      # The current test shows an exit that differs from the original code.
+      def revealed?(originals)
+        @subjects.any? do |name, subject|
+          self.class.compare(originals[name], subject.calls, [R.current_test])&.fetch("status") == "not_revealed"
+        end
       end
 
       private

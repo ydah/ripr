@@ -72,7 +72,8 @@ module Ripr
         @examples.map(&:id)
       end
 
-      def run(ids = nil, fail_fast: false, record_outcomes: false)
+      # Skips the remaining tests when stop returns true after a passing test.
+      def run(ids = nil, fail_fast: false, record_outcomes: false, stop: nil)
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => @load_error }] } if @load_error
 
         ids ||= run_order
@@ -81,6 +82,8 @@ module Ripr
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => "No tests selected" }] } if ids.empty?
 
         @executed = {}
+        @stop = stop
+        @stopped = false
         ::RSpec.configuration.fail_fast = fail_fast
         ::RSpec.world.wants_to_quit = false
         ::RSpec.world.non_example_failure = false
@@ -103,11 +106,14 @@ module Ripr
 
           { "id" => example.id, "message" => message(example.execution_result.exception) }
         end
+        # RSpec reports a failure when it skips examples.
+        status = 0 if @stopped && failures.empty? && !::RSpec.world.non_example_failure
         if !status.zero? && (failures.empty? || (record_outcomes && ::RSpec.world.non_example_failure))
           failures << { "message" => @output.string }
         end
         result = { "success" => status.zero?, "tests" => @executed, "failures" => failures }
         result["outcomes"] = @outcomes if record_outcomes
+        result["stopped"] = true if @stopped
         result
       end
 
@@ -120,6 +126,7 @@ module Ripr
         R.current_test = example.id
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         example.run
+        ::RSpec.world.wants_to_quit = @stopped = true if !example.exception && @stop&.call
       ensure
         @executed[example.id] = { "file" => File.expand_path(example.metadata.fetch(:file_path)),
                                   "line" => example.metadata.fetch(:line_number),

@@ -48,6 +48,25 @@ RSpec.describe Ripr::Engine::MethodExits do
     Ripr::R.current_test = nil
   end
 
+  it "tells when later tests cannot change the diagnosis" do
+    targets = { "Sample#compute" => subject_class.instance_method(:compute) }
+    _, original = described_class.observe(targets) { as_test("first") { subject_class.new.compute(0) } }
+    described_class.observe(targets) do |observer|
+      as_test("first") do
+        subject_class.new.compute(0)
+        expect(observer).not_to be_revealed(original)
+      end
+      as_test("second") do
+        subject_class.new.compute(1)
+        expect(observer).not_to be_revealed(original)
+        expect(observer).to be_revealed({ "Sample#compute" => { "second" => [["return", %w[Other value]]] } })
+      end
+      expect(observer).not_to be_exhausted
+      20.times { |index| as_test("test #{index}") { 20.times { subject_class.new.compute(0) } } }
+      expect(observer).to be_exhausted
+    end
+  end
+
   def returned(value)
     ["return", Ripr::Value.snapshot(value)]
   end

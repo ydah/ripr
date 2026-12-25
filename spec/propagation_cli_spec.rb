@@ -312,7 +312,7 @@ RSpec.describe "method-exit mutation diagnosis" do
         "Sample.covered" => "not_revealed"
       )
       profile = JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))
-      expect(profile.fetch("diagnosis")).to include("attempted" => 9, "tests_run" => 12)
+      expect(profile.fetch("diagnosis")).to include("attempted" => 9, "tests_run" => 11)
     end
   end
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Surviving mutations are diagnosed faster when many or slow tests cover them.
+
 ## 0.4.0 — 2026-12-25
 
 ### Added

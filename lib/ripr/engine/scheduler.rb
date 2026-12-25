@@ -333,7 +333,7 @@ module Ripr
         "could not verify kill #{mutant.fetch('id')} on original code#{" (#{detail})" if detail}"
       end
 
-      def execute(mutant, slot, adapter, original: false, repeated: false, targets: nil, return_sites: [])
+      def execute(mutant, slot, adapter, original: false, repeated: false, targets: nil, return_sites: [], baseline: nil)
         tests = mutant.fetch("test_ids")
         verification = mutant["verification_status"]
         track_reach = !original && (@verify_killed || !verification.nil?)
@@ -352,7 +352,12 @@ module Ripr
             outcome =
               if targets
                 (result, exits), returns = ImplicitReturns.observe(return_sites, tests) do
-                  MethodExits.observe(targets) { adapter.run(tests, fail_fast: true) }
+                  MethodExits.observe(targets) do |observer|
+                    decided = lambda do
+                      (return_sites.empty? && observer.exhausted?) || (baseline && observer.revealed?(baseline.fetch("exits")))
+                    end
+                    adapter.run(tests, fail_fast: true, stop: observer && decided)
+                  end
                 end
                 result.merge("exits" => exits, "implicit_returns" => returns)
               elsif @cache&.graph && !original
@@ -427,11 +432,12 @@ module Ripr
           return_sites = baseline.fetch("implicit_returns").key?(site) ? [site] : []
           Trial.new(mutant, method_targets, return_sites) unless method_targets.empty? && return_sites.empty?
         end
-        diagnoses = observe_trials(trials, adapter, original: false).each_with_object({}) do |(trial, outcome), diagnoses|
+        outcomes = observe_trials(trials, adapter, original: false, baselines: originals)
+        diagnoses = outcomes.each_with_object({}) do |(trial, outcome), diagnoses|
           mutant = trial.mutant
           ids = mutant.fetch("test_ids")
           baseline = originals.fetch(ids)
-          next unless outcome["success"] && outcome.fetch("tests").keys == baseline.fetch("order")
+          next unless outcome["success"] && same_order?(outcome.fetch("tests").keys, baseline.fetch("order"))
 
           subject = mutant.fetch("subject")
           diagnosis = MethodExits.compare(baseline.fetch("exits")[subject], outcome.fetch("exits")[subject], ids)
@@ -442,6 +448,12 @@ module Ripr
         end
         undecided = survivors.reject { |mutant| diagnoses.key?(mutant.fetch("full_id")) }
         diagnoses.merge(diagnose_products(undecided, adapter))
+      end
+
+      # Either run can stop before the other one.
+      def same_order?(first, second)
+        shared = [first.length, second.length].min
+        first.first(shared) == second.first(shared)
       end
 
       def diagnose_products(survivors, adapter)
@@ -502,7 +514,8 @@ module Ripr
         first = observe_trials(trials, adapter, original: true, products:).to_h
         repeated = trials.select do |trial|
           outcome = first[trial]
-          outcome && outcome["success"] && outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort
+          outcome && outcome["success"] &&
+            (outcome["stopped"] || outcome.fetch("tests").keys.sort == trial.mutant.fetch("test_ids").sort)
         end
         observe_trials(repeated, adapter, original: true, products:).each_with_object({}) do |(trial, outcome), stable|
           before = first.fetch(trial)
@@ -513,7 +526,7 @@ module Ripr
         end
       end
 
-      def observe_trials(trials, adapter, original:, products: false)
+      def observe_trials(trials, adapter, original:, products: false, baselines: {})
         # Rails exposes the slot to tests through TEST_ENV_NUMBER. Product proofs need the baseline's slot, and method exits
         # are comparable only between trials that ran in the same slot.
         jobs = @rails && products ? 1 : @config[:jobs]
@@ -524,7 +537,8 @@ module Ripr
           if products
             execute_product(trial, slot, adapter, original: original)
           else
-            execute(trial.mutant, slot, adapter, original: original, targets: trial.targets, return_sites: trial.return_sites)
+            execute(trial.mutant, slot, adapter, original: original, targets: trial.targets, return_sites: trial.return_sites,
+                                                 baseline: baselines[trial.mutant.fetch("test_ids")])
           end
         end
       end

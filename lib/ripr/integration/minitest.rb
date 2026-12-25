@@ -67,7 +67,8 @@ module Ripr
         @cases.keys.sort
       end
 
-      def run(ids = nil, fail_fast: false, record_outcomes: false)
+      # Skips the remaining tests when stop returns true after a passing test.
+      def run(ids = nil, fail_fast: false, record_outcomes: false, stop: nil)
         ids ||= run_order
         unknown = ids.reject { |id| @cases.key?(id) }
         raise ArgumentError, "unknown test IDs: #{unknown.join(', ')}" unless unknown.empty?
@@ -84,7 +85,12 @@ module Ripr
           duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
           result["tests"][id] = { "file" => file.dup, "line" => line, "duration_ms" => duration }
           outcomes[id] = outcome(test) if outcomes
-          next if test.passed? || test.skipped?
+          if test.passed? || test.skipped?
+            next unless stop&.call
+
+            result["stopped"] = true
+            break
+          end
 
           result["success"] = false
           result["failures"] << { "id" => id, "message" => test.failures.map { |error| message(error) }.join("\n") }
