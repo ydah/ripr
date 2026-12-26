@@ -631,6 +631,13 @@ module Ripr
         end
       end
 
+      # A Rakefile can add directories such as test/core to the load path, which ripr does not read.
+      def helper_outside_load_path(error)
+        return if error.path.nil? || File.absolute_path?(error.path)
+
+        Dir.glob("{test,spec}/**/#{error.path.delete_suffix('.rb')}.rb").min_by(&:length)
+      end
+
       def load_tests
         %w[lib test spec].reverse_each { |directory| $LOAD_PATH.unshift(File.expand_path(directory)) }
         @framework = test_framework
@@ -661,6 +668,10 @@ module Ripr
             adapter.load
             @load_dependencies = [] if @boot_context
           end
+        rescue LoadError => e
+          raise unless (helper = helper_outside_load_path(e))
+
+          raise LoadError, "#{e.message}. Found #{helper}; add its directory to the load path with RUBYLIB=#{File.dirname(helper)}"
         end
         if adapter.tests.empty?
           raise BaselineFailure, adapter.load_error ? "baseline failed: #{adapter.load_error}" : "no tests were discovered"

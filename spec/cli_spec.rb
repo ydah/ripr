@@ -241,6 +241,22 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "names the directory of a test helper that is not on the load path" do
+    Dir.mktmpdir("ripr-load-path") do |directory|
+      %w[lib test/core].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age); age >= 18; end\n")
+      File.write(File.join(directory, "test/core/helper.rb"), "require 'sample'\n")
+      File.write(File.join(directory, "test/core/sample_test.rb"),
+                 "require 'helper'\nclass SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end\n")
+
+      _, error, status = command("--full", "--operators", "comparison", directory: directory)
+      expect(status.exitstatus).to eq(3)
+      expect(error).to include("cannot load such file -- helper", "Found test/core/helper.rb", "RUBYLIB=test/core")
+      _, error, status = command("--full", "--operators", "comparison", directory: directory, env: { "RUBYLIB" => "test/core" })
+      expect(status).to be_success, error
+    end
+  end
+
   it "reports each cause once when spec files fail to load" do
     Dir.mktmpdir("ripr-load-errors") do |directory|
       %w[lib spec].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }

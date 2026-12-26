@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- When a test requires a helper that is not on the load path, the error names the directory to add with `RUBYLIB`.
+
 ## 0.6.0 — 2026-12-26
 
 ### Added
