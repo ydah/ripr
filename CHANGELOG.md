@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `--rails` and `--boot` start the application faster. ripr spends less time on the calls that it observes during the start.
+
 ## 0.6.2 — 2026-12-26
 
 ### Changed

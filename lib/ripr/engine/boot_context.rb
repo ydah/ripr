@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "digest/sha2"
+require "prism"
 require "rbconfig"
 require "securerandom"
 require_relative "../snapshot"
@@ -12,7 +13,8 @@ module Ripr
       READS = %i[read binread readlines readline gets getc getbyte readchar readbyte readpartial read_nonblock sysread pread].freeze
       FILE_QUERIES = %i[exist? exists? file? directory? symlink? readable? writable? executable? size size? empty? realpath readlink].freeze
       DIRECTORY_QUERIES = %i[glob [] entries children pwd getwd].freeze
-      FILESYSTEM = [File, IO, Dir, FileTest, File::Stat].flat_map { |type| [type, type.singleton_class] }.freeze
+      FILESYSTEM = [File, IO, Dir, FileTest, File::Stat].flat_map { |type| [type, type.singleton_class] }
+                                                        .to_h { |type| [type, true] }.compare_by_identity.freeze
       FILE_HANDLES = %i[absolute_path absolute_path? expand_path dirname basename split join extname fnmatch fnmatch? path open close
                         closed? binmode set_encoding external_encoding internal_encoding].freeze
       SAFE_FILESYSTEM = (READS + FILE_QUERIES + DIRECTORY_QUERIES + FILE_HANDLES).freeze
@@ -26,6 +28,9 @@ module Ripr
                    gethostbyname send recv].freeze
       ISEQ = RubyVM::InstructionSequence
       INSTRUCTION_READS = %i[disasm disassemble to_binary to_a].freeze
+      # A boot makes hundreds of thousands of calls. Only these and the calls to FILESYSTEM can make it opaque.
+      WATCHED = (PROCESSES + NETWORK + RUNTIME_EFFECTS + INSTRUCTION_READS + Prism.singleton_methods.grep(/_file\z/) +
+                 %i[open of parse_file set_trace_func add_trace_func enable disable]).to_h { |call| [call, true] }.freeze
       CLASS_OF = Object.instance_method(:class)
       IS_A = Object.instance_method(:is_a?)
       MODULE_SUBCLASS = Module.instance_method(:<=)
@@ -42,6 +47,7 @@ module Ripr
         @used_sources = {}
         @scripts = {}
         @inputs = Digest::SHA256.new
+        @project_paths = {}
         @runtime_prefixes = (RbConfig::CONFIG.values_at(*RUNTIME_DIRS) + [File.expand_path("../..", __dir__)]).filter_map do |path|
           "#{File.realpath(path)}/" if path && File.directory?(path)
         end
@@ -146,7 +152,7 @@ module Ripr
       end
 
       def observe_input(event)
-        return unless FILESYSTEM.include?(event.defined_class)
+        return unless FILESYSTEM.key?(event.defined_class)
 
         call = event.method_id
         receiver = event.self
@@ -188,11 +194,13 @@ module Ripr
       def opaque_event?(event)
         call = event.method_id
         owner = event.defined_class
+        return false unless WATCHED.key?(call) || FILESYSTEM.key?(owner)
+
         receiver = event.self
         return true if PROCESSES.include?(call) && PROCESS_OWNERS.include?(owner)
         return true if defined?(::Socket) && NETWORK.include?(call) && socket?(receiver)
         return true if source_inspection?(event, owner, call)
-        if (FILESYSTEM.include?(owner) && !SAFE_FILESYSTEM.include?(call)) || (owner == Kernel && call == :open)
+        if (FILESYSTEM.key?(owner) && !SAFE_FILESYSTEM.include?(call)) || (owner == Kernel && call == :open)
           return !!project_invocation?(event.path)
         end
         return false unless RUNTIME_EFFECTS.include?(call) && project_invocation?(event.path) && !simplecov?(event.path)
@@ -250,7 +258,11 @@ module Ripr
       end
 
       def project_path?(path)
-        path && !path.start_with?("<", "(") && File.expand_path(path, @root).start_with?("#{@root}/")
+        return false unless path
+
+        @project_paths.fetch(path) do
+          @project_paths[path] = !path.start_with?("<", "(") && File.expand_path(path, @root).start_with?("#{@root}/")
+        end
       end
 
       def known_script?(path)
