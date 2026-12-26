@@ -494,7 +494,7 @@ RSpec.describe "ripr shared shard plan" do
 
       File.write(File.join(directory, ".ripr/dependency"), "3")
       _, error = command(directory, "--shard", "1/2", exit_code: 1)
-      expect(error).to include("shard plan does not match the tests whose inputs ripr cannot track")
+      expect(error).to match(/shard plan does not match these tests, .+ in this job: SubjectTest#test_hidden_input$/)
 
       File.write(File.join(directory, ".ripr/dependency"), "7")
       _, error = command(directory, "--shard", "1/2", exit_code: 4)

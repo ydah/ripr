@@ -222,9 +222,18 @@ module Ripr
       end
 
       def validate_opaque_replay!(replay)
-        return if @document.data.fetch("identity")["opaque_replay"] == replay
+        expected = @document.data.fetch("identity")["opaque_replay"]
+        return if expected == replay
 
-        raise ArgumentError, "shard plan does not match the tests whose inputs ripr cannot track"
+        changed = replay.fetch("tests").select do |id|
+          [expected, replay].map do |run|
+            [run.dig("outcomes", id), run.fetch("reach", {}).filter_map { |site, ids| site if ids.include?(id) }.sort]
+          end.uniq.length > 1
+        end
+        names = changed.first(5)
+        names << "and #{changed.length - 5} more" if changed.length > 5
+        raise ArgumentError, "shard plan does not match these tests, whose inputs ripr cannot track; they had another outcome or " \
+                             "reached other code in this job: #{names.join(', ')}"
       end
 
       def select(selected)
