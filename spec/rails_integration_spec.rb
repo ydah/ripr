@@ -19,9 +19,9 @@ if ENV["RIPR_TEST_RAILS"]
       end
     end
 
-    def cache_snapshot(directory, *options)
+    def cache_snapshot(directory, *options, url: nil)
       environment = { "RAILS_ENV" => nil, "RACK_ENV" => nil, "DISABLE_SPRING" => nil, "DATABASE_URL" => nil,
-                      "PRIMARY_DATABASE_URL" => nil, "RIPR_TEST_DATABASE_URL" => nil, "RIPR_BOOT_SECRET" => "test secret value" }
+                      "PRIMARY_DATABASE_URL" => nil, "RIPR_TEST_DATABASE_URL" => url, "RIPR_BOOT_SECRET" => "test secret value" }
       output, error, status = Open3.capture3(environment, RbConfig.ruby, executable, *options, "--rails", "--jobs", "1",
                                              "--operators", "comparison", "--reporter", "agent", chdir: directory)
       expect(status.success?).to be(true), "#{output}\n#{error}"
@@ -734,6 +734,39 @@ if ENV["RIPR_TEST_RAILS"]
     end
 
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
+      it "reuses results for an equal PostgreSQL database and compares its data and extensions" do
+        require "pg"
+        require "securerandom"
+
+        name = "ripr_reuse_#{SecureRandom.hex(8)}_test"
+        url = postgresql_url.sub(%r{/[^/]+\z}, "/#{name}")
+        PG.connect(postgresql_url) do |admin|
+          with_rails_project do |directory|
+            reused = lambda do |time, statement = nil|
+              admin.exec("DROP DATABASE IF EXISTS #{name}")
+              admin.exec("CREATE DATABASE #{name}")
+              PG.connect(url) do |session|
+                session.exec("CREATE TABLE ar_internal_metadata (key varchar PRIMARY KEY, value varchar, " \
+                             "created_at timestamp(6) NOT NULL, updated_at timestamp(6) NOT NULL)")
+                session.exec_params("INSERT INTO ar_internal_metadata VALUES ('environment', 'test', $1, $1)", [time])
+                session.exec(statement) if statement
+              end
+              cache_snapshot(directory, url: url).fetch("metrics").fetch("reused")
+            end
+
+            reused.call("2026-01-01") # fills the Bootsnap cache
+            expect(reused.call("2026-01-02")).to eq(0)
+            expect(reused.call("2026-01-03")).to eq(1)
+            ["UPDATE ar_internal_metadata SET value = 'other'", "CREATE EXTENSION citext"].each do |change|
+              expect(reused.call("2026-01-03", change)).to eq(0)
+              reused.call("2026-01-03")
+            end
+          end
+        ensure
+          admin.exec("DROP DATABASE IF EXISTS #{name}")
+        end
+      end
+
       it "clones disconnected PostgreSQL snapshots and falls back to the same captured data" do
         results = run_fixture(<<~'RUBY', url: postgresql_url)
           require "json"
@@ -1054,7 +1087,7 @@ if ENV["RIPR_TEST_RAILS"]
         expect(fresh).to eq([first.first, 1])
         expect(source_unchanged).to be(true)
         expect(spring).to eq("0")
-        expect(cacheable_database).to eq(adapter == "sqlite" ? true : nil)
+        expect(cacheable_database).to eq(adapter == "mysql" ? nil : true)
       end
     end
   end

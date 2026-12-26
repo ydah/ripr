@@ -68,9 +68,10 @@ module Ripr
       end
 
       def cache_snapshot_paths
-        return if @inherited || @databases.values.any?(&:server?)
+        return if @inherited
 
-        @databases.values.flat_map(&:snapshot_paths)
+        paths = @databases.values.uniq.flat_map(&:snapshot_paths)
+        paths if paths.all?
       end
 
       def with_worker(slot, fresh_boot: false)

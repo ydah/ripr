@@ -31,6 +31,7 @@ module Ripr
       # A boot makes hundreds of thousands of calls. Only these and the calls to FILESYSTEM can make it opaque.
       WATCHED = (PROCESSES + NETWORK + RUNTIME_EFFECTS + INSTRUCTION_READS + Prism.singleton_methods.grep(/_file\z/) +
                  %i[open of parse_file set_trace_func add_trace_func enable disable]).to_h { |call| [call, true] }.freeze
+      DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
       CLASS_OF = Object.instance_method(:class)
       IS_A = Object.instance_method(:is_a?)
       MODULE_SUBCLASS = Module.instance_method(:<=)
@@ -123,7 +124,7 @@ module Ripr
           observe_query(event) if project_invocation?(event.path)
         else
           observe_source(event) unless event.event == :c_call
-          @opaque = opaque_event?(event)
+          @opaque = opaque_event?(event) && !test_database?
         end
       rescue SystemCallError, IOError, TypeError
         @opaque = true
@@ -247,6 +248,19 @@ module Ripr
       def simplecov?(path)
         gem = Gem.loaded_specs["simplecov"] if defined?(Gem)
         gem && path.start_with?("#{gem.full_gem_path}/")
+      end
+
+      # With --rails, ripr copies the test databases during the boot and lets Active Record connect only to the copies.
+      # Their contents are compared separately.
+      def test_database?
+        return false unless @rails
+
+        gem = Gem.loaded_specs["activerecord"] if defined?(Gem)
+        adapter = File.join(gem.full_gem_path, "lib/active_record/connection_adapters/postgresql") if gem
+        caller_locations(2, 24).any? do |frame|
+          path = frame.absolute_path
+          path && (path == DATABASE_COPY || (adapter && path.start_with?(adapter)))
+        end
       end
 
       def project_invocation?(path)

@@ -180,7 +180,7 @@ module Ripr
       def boot_identity(framework, paths, tests, rails, load_reached)
         observations = @capture.observations
         database = @capture.database_inputs(rails)
-        raise ArgumentError, "shard plan requires a readable SQLite snapshot for Rails" unless database
+        raise ArgumentError, "shard plan requires a readable SQLite or PostgreSQL snapshot for Rails" unless database
         raise ArgumentError, "shard plan cannot verify boot or test loading" if observations.fetch("opaque_load")
 
         @loaded_paths = paths + tests.map { |test| test.fetch("file") }

@@ -221,6 +221,22 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  it "allows the PostgreSQL connections of Active Record only when Rails isolates them" do
+    Dir.mktmpdir do |dependency|
+      dependency = File.realpath(dependency)
+      gem_spec = Gem::Specification.new("activerecord", "1.0.0")
+      gem_spec.full_gem_path = dependency
+      allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("activerecord" => gem_spec))
+      fingerprints = %w[postgresql_adapter other].map do |name|
+        script = File.join(dependency, "lib/active_record/connection_adapters/#{name}.rb")
+        write(script, "Process.pid\n")
+        write("setup.rb", "load #{script.dump}\n")
+        [fingerprint(rails: true, snapshots: []), fingerprint]
+      end
+      expect(fingerprints).to match([[a_string_matching(/\A[a-f0-9]{64}\z/), nil], [nil, nil]])
+    end
+  end
+
   it "leaves scripts outside a loaded gem's Ruby require paths, app, and config directories opaque" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)

@@ -31,6 +31,6 @@ PostgreSQL keeps a sealed `ripr_test_cache_*` database for each test database, p
 
 ## Caching
 
-`--boot` and `--rails` reuse cached results when observed startup inputs match. Rails can reuse results with isolated SQLite snapshots or with no database. External boot scripts, untracked startup operations, and server-backed databases require a fresh run.
+`--boot` and `--rails` reuse cached results when observed startup inputs match. Rails can reuse results with SQLite, with PostgreSQL, or with no database. ripr compares the contents of the test database, but not the time when Rails created it. For PostgreSQL, it also compares the server settings and the versions of the extensions. External boot scripts, untracked startup operations, connections that do not use Active Record, and MySQL require a fresh run.
 
 `--baseline-runs` and sharding use one worker in Rails to keep the test database and worker identity consistent.

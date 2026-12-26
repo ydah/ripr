@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `--rails` reuses results of applications that use PostgreSQL. ripr compares the contents of the test database, the server settings, and the extensions.
+
 ## 0.6.3 — 2026-12-26
 
 ### Changed

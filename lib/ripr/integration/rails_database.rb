@@ -148,6 +148,11 @@ module Ripr
           end
         end
 
+        # The contents of a server database are unknown unless its adapter can compare them.
+        def snapshot_paths
+          [nil]
+        end
+
         private
 
         def source(database, _root)
@@ -207,6 +212,12 @@ module Ripr
 
       class PostgreSQL < Server
         TEMPLATE_REJECTION = /\b(?:3D000|42501|55006):/
+        SERVER_STATE = <<~SQL
+          SELECT 'setting', name, setting FROM pg_catalog.pg_settings
+          UNION ALL SELECT 'extension', extname, extversion FROM pg_catalog.pg_extension
+          ORDER BY 1, 2
+        SQL
+        METADATA_COPY = /\ACOPY \S*\bar_internal_metadata"? \((.*)\) FROM stdin;$/
         CONNECTION_ENV = {
           host: "PGHOST", port: "PGPORT", user: "PGUSER", password: "PGPASSWORD", sslmode: "PGSSLMODE", connect_timeout: "PGCONNECT_TIMEOUT"
         }.freeze
@@ -256,6 +267,11 @@ module Ripr
           target
         end
 
+        def snapshot_paths
+          state = cache_connection(@parent) { |session| session.exec(SERVER_STATE).values }
+          [@pristine, @ready].map { |archive| comparable(archive, state) if state }
+        end
+
         def close
           release_template_lease
         ensure
@@ -263,6 +279,32 @@ module Ripr
         end
 
         private
+
+        # The SQL of an archive differs between equal databases in the key of \restrict and the time that Rails created them.
+        def comparable(archive, state)
+          path = "#{archive}-comparable"
+          File.open(path, "wb", 0o600) do |file|
+            file.puts(state.inspect)
+            times = nil
+            Open3.popen2("pg_restore", "--file=-", archive, err: File::NULL) do |input, output, process|
+              input.close
+              output.binmode
+              output.each_line do |line|
+                next if line.match?(/\A\\(?:un)?restrict \w+$/)
+
+                line = line.split("\t").reject.with_index { |_, index| times.include?(index) }.join("\t") if times
+                if (columns = line[METADATA_COPY, 1]&.split(", "))
+                  times = columns.each_index.select { |index| %w[created_at updated_at].include?(columns[index]) }
+                end
+                times = nil if line == "\\.\n"
+                file.write(line)
+              end
+              path if process.value.success?
+            end
+          end
+        rescue Errno::ENOENT
+          nil
+        end
 
         def with_template_cache(shared: false, retain: false)
           return unless @cache_scope
