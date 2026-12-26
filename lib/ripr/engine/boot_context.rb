@@ -31,6 +31,10 @@ module Ripr
       # A boot makes hundreds of thousands of calls. Only these and the calls to FILESYSTEM can make it opaque.
       WATCHED = (PROCESSES + NETWORK + RUNTIME_EFFECTS + INSTRUCTION_READS + Prism.singleton_methods.grep(/_file\z/) +
                  %i[open of parse_file set_trace_func add_trace_func enable disable]).to_h { |call| [call, true] }.freeze
+      # The standard library generates a method for each delegator. It inspects and evaluates only its own scripts.
+      FORWARDABLE = %w[forwardable.rb forwardable/impl.rb].map { |path| File.join(RbConfig::CONFIG["rubylibdir"], path) }.freeze
+      # Ruby loads its encodings when a string first needs them, such as when Bootsnap has no cache and parses the files.
+      ENCODINGS = File.join(RbConfig::CONFIG["rubyarchdir"], "enc/")
       DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
       CLASS_OF = Object.instance_method(:class)
       IS_A = Object.instance_method(:is_a?)
@@ -89,7 +93,7 @@ module Ripr
         boot = real_file(@boot)
         return unless project_path?(boot) && @scripts.keys.all? { |path| File.file?(path) }
 
-        features = ($LOADED_FEATURES - @initial_features).filter_map { |path| real_file(path) }
+        features = ($LOADED_FEATURES - @initial_features).filter_map { |path| real_file(path) unless path.start_with?(ENCODINGS) }
         return unless features.all? { |path| known_script?(path) }
 
         files = input_files(boot, features).map do |path|
@@ -133,9 +137,12 @@ module Ripr
       def observe_script(event)
         if (script = event.eval_script)
           # Gems define methods with class_eval and module_eval. The digest of the script is enough for these.
-          # Their order follows the method table of a class, which can differ between processes.
-          @opaque = project_path?(event.path) || (%i[eval instance_eval].include?(event.method_id) && !!project_invocation?(event.path))
-          @evaluated << digest(script)
+          # Their order, and the order of the methods in one script, follows the method table of a class, which can differ
+          # between processes.
+          @opaque = project_path?(event.path) || (%i[eval instance_eval].include?(event.method_id) &&
+                                                  !FORWARDABLE.include?(event.path) && event.path != erb_path &&
+                                                  !!project_invocation?(event.path))
+          @evaluated << digest(script.b.split(/;?(?=\bdef )/n).sort)
         else
           iseq = event.instruction_sequence
           path = real_file(iseq.absolute_path || iseq.path)
@@ -217,11 +224,11 @@ module Ripr
 
       def source_inspection?(event, owner, call)
         return true if %i[set_trace_func add_trace_func].include?(call)
-        return true if owner == TracePoint && %i[enable disable].include?(call)
+        return !debugger? if owner == TracePoint && %i[enable disable].include?(call)
         return true if owner == ISEQ.singleton_class && call == :of
         return true if owner == RubyVM::AbstractSyntaxTree.singleton_class && %i[of parse_file].include?(call)
         return true if defined?(Prism) && owner == Prism.singleton_class && call.to_s.end_with?("_file")
-        return false unless owner == ISEQ && INSTRUCTION_READS.include?(call)
+        return false unless owner == ISEQ && INSTRUCTION_READS.include?(call) && !FORWARDABLE.include?(event.path)
 
         bootsnap = Gem.loaded_specs["bootsnap"] if defined?(Gem)
         call != :to_binary || !bootsnap || event.path != File.join(bootsnap.full_gem_path, "lib/bootsnap/compile_cache/iseq.rb")
@@ -263,12 +270,25 @@ module Ripr
         end
       end
 
+      # The debug gem starts its own tracers when an application loads it.
+      def debugger?
+        gem = Gem.loaded_specs["debug"] if defined?(Gem)
+        location = caller_locations(2, 10).find { |frame| frame.absolute_path && frame.absolute_path != __FILE__ }
+        gem && location&.absolute_path&.start_with?("#{gem.full_gem_path}/lib/")
+      end
+
+      # The caller of a template, not ERB, decides whether the operations of the template belong to the project.
+      def erb_path
+        @erb_path ||= (::ERB.instance_method(:result).source_location&.first if defined?(::ERB) && ::ERB.method_defined?(:result))
+      end
+
       def project_invocation?(path)
         return true if project_path?(path)
 
         location = caller_locations(2, 10).find do |frame|
           candidate = frame.absolute_path || frame.path
-          candidate != __FILE__ && candidate != path && !candidate.start_with?("<internal:")
+          candidate != __FILE__ && candidate != path && candidate != erb_path && candidate != "(erb)" &&
+            !candidate.start_with?("<internal:")
         end
         location && project_path?(location.absolute_path || location.path)
       end

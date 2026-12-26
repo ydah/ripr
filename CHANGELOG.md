@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `--rails` and `--boot` reuse results of applications that load `Forwardable` or the `debug` gem, or that evaluate ERB templates in their configuration. They repeated every mutation before.
+- `--rails` reuses results whether or not the Bootsnap cache exists.
+
 ## 0.7.0 — 2026-12-27
 
 ### Added

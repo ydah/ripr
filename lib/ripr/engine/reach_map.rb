@@ -8,6 +8,7 @@ require "rbconfig"
 require_relative "../core/call_graph"
 require_relative "../snapshot"
 require_relative "../version"
+require_relative "boot_context"
 require_relative "result_cache"
 
 module Ripr
@@ -531,7 +532,7 @@ module Ripr
         owner = event.defined_class
         return !database_copy? if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
         return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && !loading
-        return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
+        return !BootContext::FORWARDABLE.include?(event.path) && project_invocation?(event.path) if INSPECTIONS[owner]&.include?(name)
         return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
 
         relevant = %i[set_trace_func add_trace_func].include?(name) ||

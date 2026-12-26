@@ -221,6 +221,83 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  it "ignores the tracers that the debug gem starts, but not those of other gems" do
+    Dir.mktmpdir do |dependency|
+      dependency = File.realpath(dependency)
+      library = File.join(dependency, "lib", "library.rb")
+      write(library, "TracePoint.new(:raise) {}.enable {}\n")
+      write("setup.rb", "load #{library.dump}\n")
+      loaded_specs = Gem.loaded_specs
+      fingerprints = %w[debug another-gem].map do |name|
+        gem_spec = Gem::Specification.new(name, "1.0.0")
+        gem_spec.full_gem_path = dependency
+        allow(Gem).to receive(:loaded_specs).and_return(loaded_specs.except("debug").merge(name => gem_spec))
+        fingerprint
+      end
+      expect(fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/), nil])
+    end
+  end
+
+  it "keeps a boot eligible that delegates methods with Forwardable" do
+    write("setup.rb", "require 'forwardable'\nClass.new { extend Forwardable; def_delegators :@items, :size, :first }\n")
+    expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+  end
+
+  it "ignores the encodings that Ruby loads on demand, but not other extensions" do
+    write("setup.rb", "$LOADED_FEATURES.concat(Thread.current[:ripr_features])\n")
+    loaded = $LOADED_FEATURES.dup
+    extensions = Dir.glob("#{RbConfig::CONFIG['rubyarchdir']}/**/*.#{RbConfig::CONFIG['DLEXT']}") - loaded
+    encodings, others = extensions.partition { |path| path.include?("/enc/") }
+    without, encoding, other = [[], encodings.first(1), others.first(1)].map do |features|
+      Thread.current[:ripr_features] = features
+      fingerprint.tap { $LOADED_FEATURES.replace(loaded) }
+    end
+    expect(encoding).to eq(without)
+    expect(other).not_to eq(without)
+  ensure
+    Thread.current[:ripr_features] = nil
+  end
+
+  it "compares the code of ERB templates and declines reuse when they read the time or the process" do
+    Dir.mktmpdir do |dependency|
+      dependency = File.realpath(dependency)
+      library = File.join(dependency, "lib", "library.rb")
+      write(library, "module RiprTemplateProcess; def self.read = Process.pid; end\n")
+      gem_spec = Gem::Specification.new("template-process", "1.0.0")
+      gem_spec.full_gem_path = dependency
+      allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("template-process" => gem_spec))
+      fingerprints = ["<%= 1 %>", "<%= 2 %>", "<%= Time.now %>", "<%= Process.pid %>", "<%= RiprTemplateProcess.read %>"].map do |template|
+        write("setup.rb", "require 'erb'\nload #{library.dump}\nERB.new(File.read('template.erb')).result\n")
+        write("template.erb", template)
+        fingerprint
+      end
+      expect(fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/), a_string_matching(/\A[a-f0-9]{64}\z/), nil, nil, nil])
+      expect(fingerprints[0]).not_to eq(fingerprints[1])
+    end
+  end
+
+  it "ignores the order of the methods that a gem defines in one script, but not their contents" do
+    Dir.mktmpdir do |dependency|
+      dependency = File.realpath(dependency)
+      library = File.join(dependency, "lib", "library.rb")
+      write(library, "Module.new.module_eval(Thread.current[:ripr_methods].join(';'))\n")
+      write("setup.rb", "load #{library.dump}\n")
+      gem_spec = Gem::Specification.new("delegating-gem", "1.0.0")
+      gem_spec.full_gem_path = dependency
+      allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("delegating-gem" => gem_spec))
+      first, reordered, changed = [["def a();  1;end", "def b();  2;end"], ["def b();  2;end", "def a();  1;end"],
+                                   ["def a();  2;end", "def b();  1;end"]].map do |methods|
+        Thread.current[:ripr_methods] = methods
+        fingerprint
+      end
+      expect(first).to match(/\A[a-f0-9]{64}\z/)
+      expect(reordered).to eq(first)
+      expect(changed).not_to eq(first)
+    ensure
+      Thread.current[:ripr_methods] = nil
+    end
+  end
+
   it "allows the PostgreSQL connections of Active Record only when Rails isolates them" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)

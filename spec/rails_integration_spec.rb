@@ -798,9 +798,9 @@ if ENV["RIPR_TEST_RAILS"]
               cache_snapshot(directory, url: url).fetch("metrics").fetch("reused")
             end
 
-            reused.call("2026-01-01") # fills the Bootsnap cache
-            expect(reused.call("2026-01-02")).to eq(0)
-            expect(reused.call("2026-01-03")).to eq(1)
+            # The first run also fills the Bootsnap cache.
+            expect(reused.call("2026-01-01")).to eq(0)
+            expect(reused.call("2026-01-02")).to eq(1)
             ["UPDATE ar_internal_metadata SET value = 'other'", "CREATE EXTENSION citext"].each do |change|
               expect(reused.call("2026-01-03", change)).to eq(0)
               reused.call("2026-01-03")
