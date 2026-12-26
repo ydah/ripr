@@ -1,15 +1,20 @@
 # frozen_string_literal: true
 
 require "json"
+require_relative "worker_memory"
 
 module Ripr
   module Engine
     module Child
+      MEMORY_CHECK_SECONDS = 0.5
+      private_constant :MEMORY_CHECK_SECONDS
+
       def self.call(timeout_ms:, &block)
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
       end
 
-      def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, report_ms: 0, on_complete: nil, on_result: nil, &)
+      def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, report_ms: 0, memory: nil, on_complete: nil, on_result: nil,
+                     &)
         pending = tasks.dup
         active = {}
         completed = []
@@ -24,18 +29,23 @@ module Ripr
             started = monotonic if on_result
             state = spawn_child(task, timeout.call(task), slot, &)
             state[:started] = started if on_result
+            state[:check_memory_at] = monotonic + MEMORY_CHECK_SECONDS if memory
             active[state.fetch(:reader)] = state
           end
+          check_memory(active.each_value, memory) if memory
           ready = IO.select(active.keys, nil, nil, 0.01)&.first || []
           ready.each { |reader| drain(active.fetch(reader)) }
           active.each_value.to_a.each do |state|
             state[:wait_status] ||= Process.waitpid2(state.fetch(:pid), Process::WNOHANG)&.last
-            expired = monotonic >= state.fetch(:deadline)
+            expired = state[:oversized] || monotonic >= state.fetch(:deadline)
             next unless expired || state[:wait_status]
-            next if !state[:wait_status] && report_ms.positive? && request_report(state, report_ms)
+            next if !state[:wait_status] && !state[:oversized] && report_ms.positive? && request_report(state, report_ms)
 
             drain(state) if state[:wait_status] && !state[:eof]
-            payload = state[:wait_status] ? decode(state.fetch(:buffer)) : { "status" => "timeout" }
+            payload = if state[:wait_status] then decode(state.fetch(:buffer))
+                      elsif state[:oversized] then { "status" => "timeout", "oversized" => true }
+                      else { "status" => "timeout" }
+                      end
             stop(state)
             Process.waitpid(state.fetch(:pid)) unless state[:wait_status]
             completed << [state.fetch(:task), payload]
@@ -79,6 +89,19 @@ module Ripr
       ensure
         writer&.close
         reader&.close unless pid
+      end
+
+      # Marks workers that use more bytes than allowed. All of them are measured at once, because that starts a process on macOS.
+      def self.check_memory(states, memory)
+        now = monotonic
+        due = states.select { |state| now >= state.fetch(:check_memory_at) }
+        return if due.empty? || !(bytes = memory.call)
+
+        usage = WorkerMemory.usage(due.map { |state| state.fetch(:pid) })
+        due.each do |state|
+          state[:oversized] = usage.fetch(state.fetch(:pid), 0) > bytes
+          state[:check_memory_at] = now + MEMORY_CHECK_SECONDS
+        end
       end
 
       # Lets a worker that passed its deadline end by itself, once. A worker without on_early_finish ignores the signal.

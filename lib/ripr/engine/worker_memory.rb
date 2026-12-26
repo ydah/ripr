@@ -8,11 +8,31 @@ module Ripr
       module_function
 
       def limit
-        available, rss = case RUBY_PLATFORM
-                         when /linux/ then linux_memory
-                         when /darwin/ then mac_memory
-                         end
+        available, rss = memory
         [available / rss, 1].max if available && rss&.positive?
+      end
+
+      # The bytes that one worker may use. A worker alone gets half of the available memory, and one of several gets less.
+      def budget(jobs)
+        available, = memory
+        available / [jobs + 1, 4].min if available
+      end
+
+      def usage(pids)
+        case RUBY_PLATFORM
+        when /linux/ then pids.to_h { |pid| [pid, number(read("/proc/#{pid}/status"), /^VmRSS:\s+(\d+) kB$/).to_i * 1024] }
+        when /darwin/
+          rows = command("/bin/ps", "-o", "pid=,rss=", "-p", pids.join(",")).to_s.lines
+          rows.to_h { |row| row.split.map(&:to_i) }.transform_values { |kilobytes| kilobytes * 1024 }
+        else {}
+        end
+      end
+
+      def memory
+        case RUBY_PLATFORM
+        when /linux/ then linux_memory
+        when /darwin/ then mac_memory
+        end
       end
 
       def linux_memory

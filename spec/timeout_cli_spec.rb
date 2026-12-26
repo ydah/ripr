@@ -8,14 +8,15 @@ require "tmpdir"
 RSpec.describe "Mutation timeouts" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
 
-  def run_ripr(source, tests, *arguments)
+  def run_ripr(source, tests, *arguments, preload: nil)
     Dir.mktmpdir("ripr-timeout") do |directory|
       Dir.mkdir(File.join(directory, "lib"))
       Dir.mkdir(File.join(directory, "test"))
       File.write(File.join(directory, "lib/sample.rb"), source)
       File.write(File.join(directory, "test/sample_test.rb"), "require \"minitest/autorun\"\nrequire \"sample\"\n#{tests}")
-      output, error, status = Open3.capture3(RbConfig.ruby, executable, "--full", "--jobs", "1", "--profile", "--reporter", "agent-v2",
-                                             *arguments, chdir: directory)
+      options = preload ? ["-I", File.expand_path("../lib", __dir__), "-r", preload] : []
+      output, error, status = Open3.capture3(RbConfig.ruby, *options, executable, "--full", "--jobs", "1", "--profile",
+                                             "--reporter", "agent-v2", *arguments, chdir: directory)
       expect(status).to be_success, error
       [JSON.parse(output), JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json")))]
     end
@@ -117,6 +118,31 @@ RSpec.describe "Mutation timeouts" do
 
       expect(reports.map { |report| report.fetch("summary").fetch("timeout") }).to eq([1, 1])
       expect(reports.map { |report| report.dig("run", "metrics", "reused") }).to eq([0, 1])
+    end
+  end
+
+  it "stops a mutation that uses too much memory, unless the tests need it on the original code" do
+    growth = "(@kept ||= []) << (\"x\" * 100_000_000) while true"
+    source = "module Sample\n  def self.adult?(age) = age >= 18\nend\n"
+    [["#{growth} unless Sample.adult?(18)", { "timeout" => 1, "survived" => 0 }, be < 10_000],
+     ["@kept = \"x\" * 400_000_000; Sample.adult?(18); sleep 0.8", { "timeout" => 0, "survived" => 1 }, be_positive]]
+      .each do |body, summary, duration|
+      Dir.mktmpdir("ripr-memory") do |directory|
+        preload = File.join(directory, "budget.rb")
+        File.write(preload, <<~RUBY)
+          require "ripr/engine/worker_memory"
+          Ripr::Engine::WorkerMemory.define_singleton_method(:budget) { |_jobs| 300_000_000 }
+        RUBY
+        report, profile = run_ripr(source, <<~TESTS, "--operators", "comparison", "--timeout-base", "20000", preload:)
+          class SampleTest < Minitest::Test
+            def test_adult
+              #{body}
+            end
+          end
+        TESTS
+        expect(report.fetch("summary")).to include(summary)
+        expect(profile.fetch("phases_ms").fetch("mutation")).to duration
+      end
     end
   end
 

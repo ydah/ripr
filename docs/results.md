@@ -21,7 +21,7 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 | Verdict | Meaning | Score |
 | --- | --- | --- |
 | `killed` | A test failed with the mutation active. | Detected |
-| `timeout` | The tests kept looping or exceeded the timeout with the mutation active. | Detected |
+| `timeout` | The tests kept looping, exceeded the timeout, or used too much memory with the mutation active. | Detected |
 | `error` | The run failed for a reason other than a test failure, such as a crash while loading. | Counted, not detected |
 | `accepted` | The mutation is recorded as equivalent in `ripr.accepted.yml`. | Excluded |
 | `static` | A load-time mutation that ripr did not run. Use `--static` to run supported ones. | Excluded |
@@ -31,6 +31,8 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 The mutation score is the share of detected mutations among the counted ones. With `pending` mutations, the score and `--threshold` cover only the mutations that were tested.
 
 ripr stops a test that evaluates at least 100,000 instrumented expressions and 100 times as many as any baseline test. A test that evaluates fewer but still far more expressions than usual, and also exceeds a time limit based on its own duration, times out early. ripr repeats this and any other timeout once with three times the time limit, so that a busy machine does not count as a detected mutation. The repeated test stops early after 100 times its own baseline count plus twice the count of the heaviest baseline test.
+
+ripr also stops a mutation when its worker uses more than a quarter of the memory that was available, or up to half with fewer than three workers. If the same tests use that much on the original code, ripr lifts this limit and repeats the mutation.
 
 ## Interrupting a run
 

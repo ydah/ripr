@@ -200,7 +200,10 @@ module Ripr
       # Load on the machine can push a correct run past its deadline, which would count as a detected mutation
       # or, on original code, as a failed verification.
       def confirm_timeouts(completed, adapter, original: false)
-        expired = completed.filter_map { |mutant, outcome| mutant if outcome["status"] == "timeout" && !outcome["runaway"] }
+        lift_memory_limit(completed, adapter)
+        expired = completed.filter_map do |mutant, outcome|
+          mutant if outcome["status"] == "timeout" && !outcome["runaway"] && (@memory_unlimited || !outcome["oversized"])
+        end
         return completed if expired.empty?
 
         repeated = run_workers(expired, jobs: @config[:jobs], timeout: ->(mutant) { TIMEOUT_RETRY_FACTOR * deadline(mutant) },
@@ -209,6 +212,21 @@ module Ripr
         end.to_h
         confirmed = completed.reject { |mutant, _outcome| expired.include?(mutant) && !repeated.key?(mutant) }
         confirmed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
+      end
+
+      # Memory says nothing about a mutation if its tests also exceed the limit on the original code.
+      def lift_memory_limit(completed, adapter)
+        oversized = completed.filter_map { |mutant, outcome| mutant if outcome["oversized"] }
+        return if oversized.empty? || @memory_unlimited
+
+        originals = run_workers(oversized, jobs: @config[:jobs], timeout: method(:deadline)) do |mutant, slot|
+          execute(mutant, slot, adapter, original: true)
+        end
+        @memory_unlimited = originals.size < oversized.size || originals.any? { |_mutant, outcome| outcome["status"] }
+      end
+
+      def worker_budget
+        @worker_budget ||= WorkerMemory.budget(@config[:jobs]) unless @memory_unlimited
       end
 
       # A test that evaluates far more expressions than any baseline test is taken for an endless loop. Its own baseline count
@@ -553,7 +571,7 @@ module Ripr
         end
         return Child.batch(tasks, stop:, **, &work) if @metrics["baseline_reach_map"]
 
-        completed = Child.batch(tasks, stop:, report_ms: REPORT_MS, **) do |task, slot|
+        completed = Child.batch(tasks, stop:, report_ms: REPORT_MS, memory: method(:worker_budget), **) do |task, slot|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do |loaded|
             # A static mutation runs in another process, and nothing is known about its files until it completes.
             unless task.is_a?(Hash) && task["static"]

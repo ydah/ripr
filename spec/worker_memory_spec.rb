@@ -21,6 +21,17 @@ RSpec.describe Ripr::Engine::WorkerMemory do
       expect(described_class.limit).to eq(3)
     end
 
+    it "allows one worker a part of the available memory" do
+      expect([1, 2, 3, 12].map { |jobs| described_class.budget(jobs) }).to eq([3_072_000, 2_048_000, 1_536_000, 1_536_000])
+    end
+
+    it "reads the memory of several workers and takes a finished one for empty" do
+      allow(File).to receive(:binread).with("/proc/11/status").and_return("VmRSS: 3 kB\n")
+      allow(File).to receive(:binread).with("/proc/12/status").and_raise(Errno::ENOENT)
+
+      expect(described_class.usage([11, 12])).to eq(11 => 3072, 12 => 0)
+    end
+
     it "uses the tighter nested quota beneath an unlimited cgroup" do
       allow(File).to receive(:binread).with("/sys/fs/cgroup/memory.current").and_return("1024000\n")
       allow(File).to receive(:binread).with("/sys/fs/cgroup/parent/test/memory.max").and_return("4096000\n")
