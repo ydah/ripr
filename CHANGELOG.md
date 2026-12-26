@@ -6,9 +6,11 @@
 
 - When a test requires a helper that is not on the load path, the error names the directory to add with `RUBYLIB`.
 - The warning about tests that pass only in one process names the first tests that failed.
+- RSpec suites take less time. A run of a few examples no longer visits every example group.
 
 ### Fixed
 
+- RSpec runs the examples that are most likely to detect a mutation first, also when they are in different groups. It used to run the groups in the order of the files.
 - The GitHub action keeps the results of a run that fails a quality gate and of a second run on the same commit. The next run used to test every mutation again.
 
 ## 0.6.0 — 2026-12-26

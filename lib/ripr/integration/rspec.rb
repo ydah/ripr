@@ -48,8 +48,11 @@ module Ripr
         @runner.setup(@output, @output)
         world = ::RSpec.world
         @load_error = summarize(@output.string) if world.wants_to_quit || world.non_example_failure
-        @groups = world.all_example_groups
-        @examples = @groups.flat_map { |group| world.filtered_examples[group] }
+        groups = world.all_example_groups
+        @examples = groups.flat_map { |group| world.filtered_examples[group] }.to_h { |example| [example.id, example] }
+        # Each run selects its examples again.
+        groups.each { |group| world.filtered_examples[group] = [] }
+        @selected = {}
         @loaded = true
         self
       end
@@ -80,14 +83,14 @@ module Ripr
       end
 
       def tests
-        @examples.map do |example|
-          { "id" => example.id, "file" => File.expand_path(example.metadata.fetch(:file_path)),
+        @examples.map do |id, example|
+          { "id" => id, "file" => File.expand_path(example.metadata.fetch(:file_path)),
             "line" => example.metadata.fetch(:line_number) }
         end
       end
 
       def run_order
-        @examples.map(&:id)
+        @examples.keys
       end
 
       # Skips the remaining tests when stop returns true after a passing test.
@@ -95,7 +98,7 @@ module Ripr
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => @load_error }] } if @load_error
 
         ids ||= run_order
-        unknown = ids - @examples.map(&:id)
+        unknown = ids.reject { |id| @examples.key?(id) }
         raise ArgumentError, "unknown test IDs: #{unknown.join(', ')}" unless unknown.empty?
         return { "success" => false, "tests" => {}, "failures" => [{ "message" => "No tests selected" }] } if ids.empty?
 
@@ -105,24 +108,17 @@ module Ripr
         ::RSpec.configuration.fail_fast = fail_fast
         ::RSpec.world.wants_to_quit = false
         ::RSpec.world.non_example_failure = false
-        ranks = ids.each_with_index.to_h
-        selected = @examples.select { |example| ranks.key?(example.id) }.group_by(&:example_group)
-        @groups.each { |group| ::RSpec.world.filtered_examples[group] = selected.fetch(group, []) }
-        ordering = lambda do |items|
-          items.sort_by do |item|
-            examples = item.respond_to?(:id) ? [item] : item.descendant_filtered_examples
-            examples.map { |example| ranks.fetch(example.id, ids.length) }.min || ids.length
-          end
-        end
+        ranks = select_examples(ids)
+        # Most workers run a few examples. Leaving out the groups without them saves RSpec a visit to every group of the suite.
+        ordering = ->(items) { items.select { |item| ranks.key?(item) }.sort_by { |item| ranks.fetch(item) } }
         ::RSpec.configuration.ordering_registry.register(:global, ::RSpec::Core::Ordering::Custom.new(ordering))
         @outcomes = record_outcomes ? {} : nil
         ::RSpec.configuration.reporter.register_listener(self, :example_finished) if record_outcomes
         srand(@seed) if @seed_random
         status = @runner.run_specs(::RSpec.world.ordered_example_groups)
-        failures = @examples.filter_map do |example|
-          next unless (@outcomes || @executed).key?(example.id) && example.execution_result.status == :failed
-
-          { "id" => example.id, "message" => message(example.execution_result.exception) }
+        failures = (@outcomes || @executed).keys.filter_map do |id|
+          result = @examples.fetch(id).execution_result
+          { "id" => id, "message" => message(result.exception) } if result.status == :failed
         end
         # RSpec reports a failure when it skips examples.
         status = 0 if @stopped && failures.empty? && !::RSpec.world.non_example_failure
@@ -158,6 +154,19 @@ module Ripr
       end
 
       private
+
+      # Returns the position of each selected example and, for a group, the position of its first one.
+      def select_examples(ids)
+        ranks = {}.compare_by_identity
+        selected = ids.map { |id| @examples.fetch(id) }
+        selected.each_with_index do |example, index|
+          [example, *example.example_group.parent_groups].each { |item| ranks[item] ||= index }
+        end
+        @selected.each_key { |group| ::RSpec.world.filtered_examples[group] = [] }
+        @selected = selected.group_by(&:example_group)
+        ::RSpec.world.filtered_examples.update(@selected)
+        ranks
+      end
 
       # A mutation can break the message of an exception that the project defines.
       def message(exception)

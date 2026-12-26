@@ -278,6 +278,30 @@ RSpec.describe "test framework adapters" do
     expect(run.fetch("failures")).to match([{ "id" => "BrokenTest#test_fail", "message" => include("NoMethodError") }])
   end
 
+  it "runs RSpec groups in the order of the requested examples and leaves out the others" do
+    source = <<~RUBY
+      $hooks = []
+      %w[first second third].each do |name|
+        RSpec.describe(name) do
+          before(:context) { $hooks << name }
+          it("a") { expect(true).to be(true) }
+          context("nested") { it("b") { expect(true).to be(true) } }
+          context("other") { it("c") { expect(true).to be(true) } }
+        end
+      end
+    RUBY
+    runs = isolated_adapter("rspec", source, <<~RUBY)
+      adapter = Ripr::Integration::RSpec.new([file]).load
+      names = adapter.run_order.to_h { |id| [id.split("[").last.chomp("]"), id] }
+      runs = [%w[3:3:1 3:2:1 1:1], %w[2:2:1]].map do |selected|
+        result = adapter.run(names.values_at(*selected))
+        [names.invert.values_at(*result.fetch("tests").keys), $hooks.slice!(0..)]
+      end
+      puts JSON.generate(runs)
+    RUBY
+    expect(runs).to eq([[%w[3:3:1 3:2:1 1:1], %w[third first]], [%w[2:2:1], %w[second]]])
+  end
+
   it "returns the diagnostic for an RSpec suite hook failure" do
     source = <<~RUBY
       RSpec.configure { |config| config.before(:suite) { raise "suite boot failure" } }
