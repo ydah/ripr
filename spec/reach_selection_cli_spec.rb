@@ -1359,8 +1359,8 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
-  { "the test thread" => ["ScriptRunner.run", 2],
-    "a background thread" => ["Thread.new { ScriptRunner.run }.value", 3] }.each do |thread, (execution, count)|
+  { "the test thread" => "ScriptRunner.run",
+    "a background thread" => "Thread.new { ScriptRunner.run }.value" }.each do |thread, execution|
     it "keeps tests that execute an untracked Ruby file through a library on #{thread}" do
       tests = minitest.sub("assert(Sample.positive?)", "assert(#{execution})")
                       .sub("  def test_positive", "  def test_unrelated = assert(Sample.positive?)\n  def test_positive")
@@ -1374,7 +1374,7 @@ RSpec.describe "ripr reach-map selection" do
         with_project(files) do |directory|
           base = capture(directory, environment:)
           write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
-          expect(baseline_count(select_report(directory, base, environment:))).to eq(count)
+          expect(baseline_count(select_report(directory, base, environment:))).to eq(2)
 
           write(directory, "fixtures/check.rb", "raise 'changed check'\n")
 

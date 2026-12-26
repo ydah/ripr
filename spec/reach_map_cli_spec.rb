@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 13
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 14
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -215,6 +215,45 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "attributes the file reads of a thread to the test that started it and to the test that runs meanwhile" do
+    tests = <<~RUBY
+      require "minitest/autorun"
+      require_relative "../lib/sample"
+
+      class SampleTest < Minitest::Test
+        i_suck_and_my_tests_are_order_dependent!
+
+        def test_a_thread = Thread.new { File.read(".ripr/input") }.join
+        def test_b_nested = Thread.new { Thread.start { File.read(".ripr/input") }.join }.join
+        def test_c_pure = assert_equal(3, Sample.calculate)
+
+        def test_d_starts
+          started = Queue.new
+          $gate = Queue.new
+          $reader = Thread.new { started << true; $gate.pop; File.read(".ripr/input") }
+          started.pop
+        end
+
+        def test_e_meanwhile
+          $gate << true
+          $reader.join
+        end
+
+        def test_f_after = assert_equal(3, Sample.calculate)
+      end
+    RUBY
+    with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
+      FileUtils.mkdir_p(File.join(directory, ".ripr"))
+      File.write(File.join(directory, ".ripr/input"), "input")
+      _, error, status = capture(directory)
+      expect(status.exitstatus).to eq(0), error
+      expect(JSON.parse(File.read(artifact(directory)))).to include(
+        "opaque_load" => false,
+        "opaque_tests" => %w[a_thread b_nested d_starts e_meanwhile].map { |name| "SampleTest#test_#{name}" }
+      )
+    end
+  end
+
   it "runs a test that enables an execution tracer again in each shard" do
     tests = test_code.sub("assert_equal(3, Sample.calculate)", "TracePoint.new(:call) {}.enable { assert_equal(3, Sample.calculate) }")
     with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
@@ -290,7 +329,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 12
+      map.fetch("runtime")["reach_observer"] = 13
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 

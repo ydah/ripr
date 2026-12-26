@@ -53,7 +53,8 @@ module Ripr
         RubyVM::AbstractSyntaxTree.singleton_class => %i[of parse_file],
         Prism.singleton_class => Prism.singleton_methods.grep(/_file\z/)
       }.freeze
-      EFFECT_NAMES = (FILE_METHODS + REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten +
+      THREAD_STARTS = %i[new start fork].freeze
+      EFFECT_NAMES = (FILE_METHODS + REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten + THREAD_STARTS +
                        %i[enable disable set_trace_func add_trace_func]).to_h { |name| [name, true] }.freeze
       DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
       LOADER_PATH = File.expand_path("../loader.rb", __dir__)
@@ -84,13 +85,14 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 13, "environment_hash" => Snapshot.environment_hash,
+                     "ripr" => Ripr::VERSION, "reach_observer" => 14, "environment_hash" => Snapshot.environment_hash,
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
         @reach = Hash.new { |hash, id| hash[id] = {} }
         @unattributed = {}
         @opaque_tests = {}
+        @thread_tests = {}.compare_by_identity
         @template_inputs = {}
         @compiled_ruby_inputs = {}
         @opaque_load = false
@@ -101,6 +103,7 @@ module Ripr
       end
 
       def capture(loading: true, methods: true, &)
+        @test_thread = Thread.current unless loading
         directory_returns = start_directory_return_traces(loading)
         template_traces = start_template_traces unless loading
         if !loading && @settings["rails"]
@@ -325,11 +328,26 @@ module Ripr
       end
 
       def record_opaque
-        test = R.current_test
-        if test
-          @opaque_tests[test] = true
-        else
-          @opaque_load = true
+        test = running_test
+        return @opaque_load = true unless test
+
+        @opaque_tests[test] = true
+        # A thread can outlive the test that started it and affect the test that runs now.
+        current = @test_thread&.thread_variable_get(:ripr_current_test)
+        @opaque_tests[current] = true if current
+      end
+
+      # A thread belongs to the test that started it. It can run before Thread.new returns it to that test.
+      def running_test
+        R.current_test || @thread_tests[Thread.current] || (@starting_test unless Thread.current.equal?(@test_thread))
+      end
+
+      def observe_thread(event)
+        if event.event == :c_call
+          @starting_test = running_test
+        elsif event.event == :c_return
+          @thread_tests[event.return_value] = @starting_test if @starting_test
+          @starting_test = nil
         end
       end
 
@@ -448,6 +466,8 @@ module Ripr
            @template_reader_paths.include?(event.path)
           return
         end
+
+        return observe_thread(event) if !loading && event.defined_class == Thread.singleton_class && THREAD_STARTS.include?(name)
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
           indirect_read = CONTENT_READS.include?(name)
