@@ -1,12 +1,14 @@
 # frozen_string_literal: true
 
+require "objspace"
+
 module Ripr
   module Value
     TYPES = [Integer, Float, Rational, String, Symbol, NilClass, TrueClass, FalseClass].freeze
-    # Only values of these scalar types can have methods of their own.
-    SINGLETON_TYPES = [Rational, String].freeze
     PROBE_METHODS = %i[>= > <= < <=> == != + - * / % coerce method_missing ! encoding [] encode to_s].freeze
     CLASS_OF = Object.instance_method(:class)
+    # Returns the singleton class of a value that has one. It is faster than CLASS_OF, which also allocates objects.
+    INTERNAL_CLASS_OF = ObjectSpace.method(:internal_class_of)
     SINGLETON_CLASS = Object.instance_method(:singleton_class)
     SINGLETON_METHODS = Object.instance_method(:singleton_methods)
     PRIVATE_METHODS = Object.instance_method(:private_methods)
@@ -59,11 +61,18 @@ module Ripr
 
     # Skips the core operators of the classes in intact, and adds each class that it checks.
     def scalar?(value, intact = {})
-      klass = CLASS_OF.bind_call(value)
-      return false unless TYPES.include?(klass)
-      return false if SINGLETON_TYPES.include?(klass) && !plain_operators?(value)
+      klass = INTERNAL_CLASS_OF.call(value)
+      unless TYPES.include?(klass)
+        klass = CLASS_OF.bind_call(value)
+        return false unless TYPES.include?(klass) && plain_operators?(value)
+      end
 
       intact[klass] ||= core_ops_intact?(klass)
+    end
+
+    def class_of(value)
+      klass = INTERNAL_CLASS_OF.call(value)
+      TYPES.include?(klass) ? klass : CLASS_OF.bind_call(value)
     end
 
     def plain_operators?(value)
@@ -92,9 +101,9 @@ module Ripr
     end
 
     def same_scalar?(left, right, intact = {})
-      klass = CLASS_OF.bind_call(left)
+      klass = class_of(left)
       return IDENTITY.bind_call(left, right) if [TrueClass, FalseClass].include?(klass)
-      return false unless IDENTITY.bind_call(klass, CLASS_OF.bind_call(right)) && scalar?(left, intact) && scalar?(right, intact)
+      return false unless IDENTITY.bind_call(klass, class_of(right)) && scalar?(left, intact) && scalar?(right, intact)
       return ARRAY_PACK.bind_call([left], "G") == ARRAY_PACK.bind_call([right], "G") if klass == Float
       return left.encoding == right.encoding && left == right if klass == String
 
@@ -156,7 +165,7 @@ module Ripr
     private_class_method :same_token?
 
     def sample(value)
-      case NAME.bind_call(CLASS_OF.bind_call(value))
+      case NAME.bind_call(class_of(value))
       when "String" then value[0, 32].encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
       when "Symbol", "Rational" then value.to_s
       when "Float" then value < Float::INFINITY && value > -Float::INFINITY ? value : value.to_s
@@ -413,13 +422,13 @@ module Ripr
         end
         return unless test
 
-        variants.each.with_index(1) do |id, variant|
+        variants.each_with_index do |id, index|
           next if @infect[id]&.key?(test)
 
           safe_operands = Value.scalar?(left, intact) && Value.scalar?(right, intact) if pure && safe_operands.nil?
           same = pure && begin
             if safe_operands
-              Value.same_scalar?(original, yield(variant), intact)
+              Value.same_scalar?(original, yield(index + 1), intact)
             elsif array_copy
               Value.empty_array_copy?(left, right, original)
             end
@@ -439,7 +448,7 @@ module Ripr
 
       @mutex.synchronize do
         record_reach(site, test)
-        record_infection(site, test) if test && Value::CLASS_OF.bind_call(value) != NilClass
+        record_infection(site, test) if test && Value.class_of(value) != NilClass
       end
     end
 
