@@ -20,6 +20,7 @@
 - A mutation that makes a test exit with a failure counts as detected instead of as an error.
 - Exit hooks of the tests, such as those of SimpleCov, no longer change the exit code of ripr or add text to its report.
 - Tests that mock `nil.respond_to?` pass in ripr.
+- Tests that count allocated objects fail less often in ripr, which allocated objects around literals and return values.
 - A mutation in an endless loop is tested again after a change to a file that only the mutated code loads.
 
 ## 0.5.0 — 2026-12-26
