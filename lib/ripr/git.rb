@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "open3"
 require_relative "../ripr"
 
@@ -38,6 +39,16 @@ module Ripr
 
     def files
       path_entries("ls-files", "--cached", "--others", "--exclude-standard", "-z")
+    end
+
+    # The tracked files of the project with uncommitted changes, and a digest of each. Returns nil outside a repository.
+    def modified_files
+      path_entries("diff", "--relative", "--name-only", "-z").uniq.to_h do |path|
+        absolute = File.join(@root, path)
+        [path, File.file?(absolute) ? Digest::SHA256.file(absolute).hexdigest : "deleted"]
+      end
+    rescue Error, SystemCallError
+      nil
     end
 
     def content(base, path)

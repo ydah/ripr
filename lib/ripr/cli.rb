@@ -10,6 +10,9 @@ require_relative "snapshot"
 
 module Ripr
   class CLI
+    MAX_CHANGED_FILES = 10
+    private_constant :MAX_CHANGED_FILES
+
     def self.start(arguments = ARGV, stdout: $stdout, stderr: $stderr, retry_full_suite: false, &restart)
       new(arguments.dup, stdout, stderr, retry_full_suite: retry_full_suite, &restart).call
     end
@@ -158,8 +161,10 @@ module Ripr
       return list_skipped(runner) if @list_skipped
 
       runner.plan
-      results = runner.call do |done, total|
-        @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}" if @stderr.tty?
+      results = warn_changed_files(runs_tests: !config[:dry_run]) do
+        runner.call do |done, total|
+          @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}" if @stderr.tty?
+        end
       end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
       report_started = runner.profile&.now
@@ -172,6 +177,22 @@ module Ripr
       return 0 if config[:shard]
 
       quality_exit(config, summary)
+    end
+
+    # Tests that run in parallel or stop early can leave fixtures changed, and a failing baseline can be the result.
+    def warn_changed_files(runs_tests:)
+      git = Git.new
+      before = git.modified_files if runs_tests
+      yield
+    ensure
+      after = git.modified_files if before
+      changed = after ? (before.keys | after.keys).reject { |path| before[path] == after[path] } : []
+      unless changed.empty?
+        names = changed.first(MAX_CHANGED_FILES).join(", ")
+        names += ", and #{changed.size - MAX_CHANGED_FILES} more" if changed.size > MAX_CHANGED_FILES
+        @stderr.puts "ripr: #{changed.size} tracked files changed during the run: #{names}"
+        @stderr.puts "Check them before you commit. Tests that share files can leave such changes; try --jobs 1"
+      end
     end
 
     def watch(command, config)

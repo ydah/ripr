@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- ripr warns when tracked files changed during the run, for example fixtures that several tests write at the same time.
+
 ### Changed
 
 - Most mutations that time out, such as those that wait forever, are no longer tested again in every run.

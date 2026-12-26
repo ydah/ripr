@@ -170,6 +170,40 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "warns about tracked files that the tests leave changed, also when the baseline fails" do
+    Dir.mktmpdir("ripr-changed-files") do |directory|
+      %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age); age >= 18; end\n")
+      %w[draft.txt kept.txt result.txt].each { |name| File.write(File.join(directory, name), "original\n") }
+      write_test = lambda do |expected|
+        File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require "sample"
+          class SampleTest < Minitest::Test
+            def test_adult
+              File.write("result.txt", "changed", mode: "a")
+              File.write("untracked.txt", "new")
+              assert_equal #{expected}, adult?(18)
+            end
+          end
+        RUBY
+      end
+      write_test.call(true)
+      git = ["git", "-C", directory, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+      system(*git, "init", "-q", exception: true)
+      system(*git, "add", ".", exception: true)
+      system(*git, "commit", "-qm", "init", exception: true)
+      File.write(File.join(directory, "draft.txt"), "edited before the run\n")
+
+      [[true, 0], [false, 4]].each do |expected, code|
+        write_test.call(expected)
+        _, error, status = command("--full", "--operators", "comparison", directory: directory)
+        expect(status.exitstatus).to eq(code), error
+        expect(error).to include("ripr: 1 tracked files changed during the run: result.txt")
+      end
+    end
+  end
+
   it "keeps the report and the exit code when the tests register exit hooks" do
     Dir.mktmpdir("ripr-exit-hooks") do |directory|
       %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
