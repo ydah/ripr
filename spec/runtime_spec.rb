@@ -777,4 +777,16 @@ RSpec.describe "mutation runtime" do
       "evaluations" => { "one" => 3, "two" => 1, "three" => 2 }, "load_reached" => %w[x y]
     )
   end
+
+  it "calls no method of nil while no mutation is active, so that tests can mock nil" do
+    Ripr::R.configure({})
+    calls = []
+    NilClass.define_method(:respond_to?) { |name, *| calls << name }
+    Ripr::R.on?("site")
+    Ripr::R.cond("site", true)
+    expect(calls).to be_empty
+  ensure
+    NilClass.remove_method(:respond_to?)
+    Ripr::R.reset
+  end
 end

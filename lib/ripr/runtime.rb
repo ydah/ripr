@@ -509,7 +509,8 @@ module Ripr
       end
 
       def reset
-        @active_site = nil
+        # Comparing a string with nil calls nil.respond_to?, which is slow and which tests can mock.
+        @active_site = ""
         @active_variant = 0
         @active_reach = nil
         @limits = nil

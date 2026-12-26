@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Tests that mock `nil.respond_to?` pass in ripr.
 - A mutation in an endless loop is tested again after a change to a file that only the mutated code loads.
 
 ## 0.5.0 — 2026-12-26
