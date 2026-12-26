@@ -12,6 +12,7 @@
 - A file that `--boot` loads can require files in `lib`, `test`, and `spec`, as test files can.
 - `--boot` and `--rails` reuse cached results across CI runs. Variables such as `GITHUB_RUN_ID` have a new value in each run, and ripr used to test every mutation again. Reach maps ignore these variables too.
 - `--boot` and `--rails` reuse cached results when the tests use `describe` from Minitest, or when the startup code calls `class_eval` with a block or reads `Thread.current`.
+- `--boot` and `--rails` reuse cached results when the test helper starts SimpleCov.
 
 ## 0.6.1 — 2026-12-26
 

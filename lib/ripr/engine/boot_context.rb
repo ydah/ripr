@@ -195,7 +195,7 @@ module Ripr
         if (FILESYSTEM.include?(owner) && !SAFE_FILESYSTEM.include?(call)) || (owner == Kernel && call == :open)
           return !!project_invocation?(event.path)
         end
-        return false unless RUNTIME_EFFECTS.include?(call) && project_invocation?(event.path)
+        return false unless RUNTIME_EFFECTS.include?(call) && project_invocation?(event.path) && !simplecov?(event.path)
 
         [Time, Process, Random, ::SecureRandom].any? { |type| SAME.bind_call(type, receiver) } ||
           (call != :current && SAME.bind_call(Thread, receiver)) ||
@@ -231,6 +231,12 @@ module Ripr
 
         store = File.join(gem.full_gem_path, "lib/bootsnap/load_path_cache/store.rb")
         caller_locations(2, 12).any? { |frame| frame.absolute_path == store && frame.base_label == "load_data" }
+      end
+
+      # SimpleCov records the process and the time for its report, which tests do not read.
+      def simplecov?(path)
+        gem = Gem.loaded_specs["simplecov"] if defined?(Gem)
+        gem && path.start_with?("#{gem.full_gem_path}/")
       end
 
       def project_invocation?(path)

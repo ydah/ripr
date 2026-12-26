@@ -204,6 +204,23 @@ RSpec.describe Ripr::Engine::BootContext do
     expect(context.fingerprint).to be_nil
   end
 
+  it "ignores the process and the time that SimpleCov records, but not those of other gems" do
+    Dir.mktmpdir do |dependency|
+      dependency = File.realpath(dependency)
+      library = File.join(dependency, "lib", "library.rb")
+      write(library, "[Process.pid, Time.now]\n")
+      write("setup.rb", "load #{library.dump}\n")
+      loaded_specs = Gem.loaded_specs
+      fingerprints = %w[simplecov another-gem].map do |name|
+        gem_spec = Gem::Specification.new(name, "1.0.0")
+        gem_spec.full_gem_path = dependency
+        allow(Gem).to receive(:loaded_specs).and_return(loaded_specs.except("simplecov").merge(name => gem_spec))
+        fingerprint
+      end
+      expect(fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/), nil])
+    end
+  end
+
   it "leaves scripts outside a loaded gem's Ruby require paths opaque" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)
