@@ -31,7 +31,7 @@ module Ripr
       CONTENT_READS = %i[read binread readlines].freeze
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
-      end.freeze
+      end.compare_by_identity.freeze
       FILE_PATH = File.instance_method(:path)
       FILE_FLAGS = IO.instance_method(:fcntl)
       INSTANCE_OF = Object.instance_method(:instance_of?)
@@ -54,8 +54,10 @@ module Ripr
         Prism.singleton_class => Prism.singleton_methods.grep(/_file\z/)
       }.freeze
       THREAD_STARTS = %i[new start fork].freeze
-      EFFECT_NAMES = (FILE_METHODS + REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten + THREAD_STARTS +
-                       %i[enable disable set_trace_func add_trace_func]).to_h { |name| [name, true] }.freeze
+      # Arrays, hashes, and strings share most names of the file methods, so those count only for the owners of files.
+      EFFECT_NAMES = (REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten +
+                      %i[enable disable set_trace_func add_trace_func]).to_h { |name| [name, true] }.freeze
+      EFFECT_OWNERS = FILE_OWNERS.merge(Thread.singleton_class => true).compare_by_identity.freeze
       DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
       LOADER_PATH = File.expand_path("../loader.rb", __dir__)
       MAX_LOAD_INPUTS = 100_000
@@ -110,20 +112,15 @@ module Ripr
           require_relative "storage_upload_reads"
           @storage_upload_reads = StorageUploadReads.start(@root, @sources) { record_opaque }
         end
-        events = directory_returns ? %i[c_call c_return] : %i[return c_call c_return]
-        events.unshift(:call) if methods
-        trace = TracePoint.new(*events) do |event|
-          observe_effect(event, loading)
-          record(event) if methods && event.event == :call
-        end
+        traces = effect_traces(loading, methods:, returns: !directory_returns)
         if methods
           result, compiled = capture_ruby_inputs do
-            trace.enable(target_thread: (Thread.current if loading), &)
+            enable_traces(traces, (Thread.current if loading), &)
           end
           ResultCache.merge_load_inputs!(@compiled_ruby_inputs, compiled)
           result
         else
-          capture_tracepoint_calls(trace, loading, &)
+          capture_tracepoint_calls(traces, loading, &)
         end
       ensure
         @storage_upload_reads&.close
@@ -370,7 +367,40 @@ module Ripr
         nil
       end
 
-      def capture_tracepoint_calls(primary_trace, loading)
+      # A test run makes tens of millions of calls, and almost none of them is an effect. Each trace drops the others
+      # without calling a method.
+      def effect_traces(loading, methods:, returns:)
+        traces = [
+          TracePoint.new(:c_return) do |event|
+            owner = event.defined_class
+            observe_effect(event, loading) if EFFECT_OWNERS[owner] || (defined?(::Pathname) && ::Pathname.equal?(owner))
+          end,
+          TracePoint.new(:c_call) do |event|
+            owner = event.defined_class
+            observe_effect(event, loading) if EFFECT_OWNERS[owner] || EFFECT_NAMES[event.method_id] ||
+                                              (defined?(::Pathname) && ::Pathname.equal?(owner))
+          end
+        ]
+        traces << TracePoint.new(:return) { |event| observe_effect(event, loading) if EFFECT_OWNERS[event.defined_class] } if returns
+        return traces unless methods
+
+        # This trace also sees when a tracer starts, so it starts last.
+        traces << TracePoint.new(:call) do |event|
+          owner = event.defined_class
+          observe_effect(event, loading) if EFFECT_OWNERS[owner] || EFFECT_NAMES[event.method_id] ||
+                                            (defined?(::Pathname) && ::Pathname.equal?(owner))
+          record(event) if @graph.source_path(event.path)
+        end
+      end
+
+      def enable_traces(traces, thread, &block)
+        trace, *rest = traces
+        return trace.enable(target_thread: thread, &block) if rest.empty?
+
+        trace.enable(target_thread: thread) { enable_traces(rest, thread, &block) }
+      end
+
+      def capture_tracepoint_calls(effect_traces, loading)
         observing = false
         traces = []
         %i[enable disable].each do |name|
@@ -381,7 +411,7 @@ module Ripr
           traces << trace
           trace.enable(target:)
         end
-        primary_trace.enable(target_thread: (Thread.current if loading)) do
+        enable_traces(effect_traces, (Thread.current if loading)) do
           observing = true
           yield
         ensure
@@ -460,7 +490,6 @@ module Ripr
 
       def observe_effect(event, loading)
         name = event.method_id
-        return unless EFFECT_NAMES[name]
         # The targeted Rails trace verifies the actual contents returned by this read.
         if %i[read binread].include?(name) && @template_readers&.key?(Thread.current) && event.self.equal?(File) &&
            @template_reader_paths.include?(event.path)
