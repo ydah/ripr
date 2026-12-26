@@ -459,6 +459,22 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "names the helper to load first when a Minitest spec file does not require it" do
+    Dir.mktmpdir("ripr-unloaded-helper") do |directory|
+      FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age) = age >= 18\n")
+      File.write(File.join(directory, "spec/spec_helper.rb"), "require \"minitest/spec\"\nrequire \"sample\"\n")
+      File.write(File.join(directory, "spec/sample_spec.rb"), "describe(\"adult\") { it(\"18\") { assert adult?(18) } }\n")
+      arguments = %w[--full --operators comparison --framework minitest]
+
+      _, error, status = command(*arguments, directory: directory)
+      expect(status).not_to be_success
+      expect(error).to include("undefined method 'describe'", "load that file first with --boot spec/spec_helper.rb")
+      _, error, status = command(*arguments, "--boot", "spec/spec_helper.rb", directory: directory)
+      expect(status).to be_success, error
+    end
+  end
+
   it "shows the error when RSpec cannot load any spec file" do
     Dir.mktmpdir("ripr-load-error") do |directory|
       FileUtils.mkdir_p(%w[lib spec].map { |path| File.join(directory, path) })

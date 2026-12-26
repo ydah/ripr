@@ -5,6 +5,11 @@
 ### Changed
 
 - When ripr finds no tests, the error names the first file that it loaded and the option that selects other files.
+- When a Minitest spec file uses `describe` before its helper is loaded, the error names the helper to load with `--boot`.
+
+### Fixed
+
+- A file that `--boot` loads can require files in `lib`, `test`, and `spec`, as test files can.
 
 ## 0.6.1 — 2026-12-26
 

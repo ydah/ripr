@@ -513,10 +513,14 @@ module Ripr
         R.activate(*active) if active
         if @rails
           capture_load_output { observe_boot { @rails.boot } }
-        elsif (boot = @config[:boot])
-          raise ArgumentError, "boot file does not exist: #{boot}" unless File.file?(boot)
+          observe_boot { add_load_path }
+        else
+          observe_boot { add_load_path }
+          if (boot = @config[:boot])
+            raise ArgumentError, "boot file does not exist: #{boot}" unless File.file?(boot)
 
-          capture_load_output { observe_boot { require File.expand_path(boot) } }
+            capture_load_output { observe_boot { require File.expand_path(boot) } }
+          end
         end
         observe_boot { load_tests }
       end
@@ -640,8 +644,11 @@ module Ripr
         Dir.glob("{test,spec}/**/#{error.path.delete_suffix('.rb')}.rb").min_by(&:length)
       end
 
-      def load_tests
+      def add_load_path
         %w[lib test spec].reverse_each { |directory| $LOAD_PATH.unshift(File.expand_path(directory)) }
+      end
+
+      def load_tests
         @framework = test_framework
         @test_files = test_file_paths(@framework)
         if @planned_test_discovery && @planned_test_discovery != [@framework, @test_files]
@@ -674,6 +681,12 @@ module Ripr
           raise unless (helper = helper_outside_load_path(e))
 
           raise LoadError, "#{e.message}. Found #{helper}; add its directory to the load path with RUBYLIB=#{File.dirname(helper)}"
+        rescue NoMethodError => e
+          # A Rakefile can load the helper with "ruby -r", which ripr does not read.
+          helper = Dir.glob("{test,spec}/{test,spec}_helper.rb").first if e.name == :describe
+          raise unless helper
+
+          raise NoMethodError, "#{e.message}. If #{helper} defines it, load that file first with --boot #{helper}"
         end
         if adapter.tests.empty?
           raise BaselineFailure, "baseline failed: #{adapter.load_error}" if adapter.load_error
