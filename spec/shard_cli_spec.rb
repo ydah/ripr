@@ -466,7 +466,7 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
-  it "declines to publish a baseline that used an ignored file outside the verified test fixtures" do
+  it "runs the tests that read an ignored file again in each shard" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, ".ripr"))
       File.write(File.join(directory, ".ripr/dependency"), "5")
@@ -474,15 +474,31 @@ RSpec.describe "ripr shared shard plan" do
         file.write(<<~SOURCE)
           class SubjectTest
             def test_hidden_input
-              assert_equal false, Subject.low?(File.read(".ripr/dependency").to_i)
+              value = File.read(".ripr/dependency").to_i
+              refute_equal 7, value
+              assert_equal false, value < 5 ? Subject.high?(value) : Subject.low?(value)
             end
           end
         SOURCE
       end
       commit(directory)
-      _, error = command(directory, "shard-plan", "2", exit_code: 4)
-      expect(error).to include("shard plan cannot verify test inputs")
-      expect(File.exist?(File.join(directory, ".ripr/shard-plan.json"))).to be(false)
+      command(directory, "shard-plan", "2")
+      expect(json(directory, ".ripr/shard-plan.json").dig("identity", "opaque_replay", "tests")).to eq(["SubjectTest#test_hidden_input"])
+      command(directory, "--shard", "1/2", "--report-dir", ".ripr/shard-1")
+      command(directory, "--shard", "2/2", "--report-dir", ".ripr/shard-2")
+      merged, = command(directory, "merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json", "--reporter", "agent")
+      full, = command(directory, "--full", "--reporter", "agent")
+      statuses = [merged, full].map { |report| JSON.parse(report).fetch("summary").slice("killed", "survived", "no_coverage", "error") }
+      expect(statuses.uniq.length).to eq(1)
+      expect(statuses.first.fetch("killed")).to be_positive
+
+      File.write(File.join(directory, ".ripr/dependency"), "3")
+      _, error = command(directory, "--shard", "1/2", exit_code: 1)
+      expect(error).to include("shard plan does not match the tests whose inputs ripr cannot track")
+
+      File.write(File.join(directory, ".ripr/dependency"), "7")
+      _, error = command(directory, "--shard", "1/2", exit_code: 4)
+      expect(error).to include("baseline failed: SubjectTest#test_hidden_input")
     end
   end
 

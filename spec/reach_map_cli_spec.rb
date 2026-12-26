@@ -215,13 +215,15 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
-  it "declines a shared shard plan when a test enables an execution tracer" do
+  it "runs a test that enables an execution tracer again in each shard" do
     tests = test_code.sub("assert_equal(3, Sample.calculate)", "TracePoint.new(:call) {}.enable { assert_equal(3, Sample.calculate) }")
     with_project("lib/sample.rb" => source, "test/sample_test.rb" => tests) do |directory|
       _, error, status = capture(directory, "2", command: "shard-plan")
-      expect(status.exitstatus).to eq(4), error
-      expect(error).to include("shard plan cannot verify test inputs")
-      expect(File).not_to exist(File.join(directory, ".ripr/shard-plan.json"))
+      expect(status.exitstatus).to eq(0), error
+      plan = JSON.parse(File.read(File.join(directory, ".ripr/shard-plan.json")))
+      expect(plan.dig("identity", "opaque_replay", "outcomes")).to eq("SampleTest#test_calculate" => "passed")
+      _, error, status = capture(directory, "1/2", command: "--shard")
+      expect(status.exitstatus).to eq(0), error
     end
   end
 

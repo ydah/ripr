@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `shard-plan` accepts tests that read files outside the fixtures or start other processes. Each shard runs these tests again without mutations, and stops when their results differ from the plan. `shard-plan` stopped before.
+
 ### Fixed
 
 - `--rails` and `--boot` reuse results of applications that load `Forwardable` or the `debug` gem, or that evaluate ERB templates in their configuration. They repeated every mutation before.

@@ -166,7 +166,7 @@ module Ripr
           @capture.capture(loading: false, methods: false, &)
         end
         observations = @capture.observations
-        if observations.fetch("opaque_load") || !observations.fetch("opaque_tests").empty?
+        if observations.fetch("opaque_load")
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
         end
 
@@ -174,7 +174,7 @@ module Ripr
         inputs = self.class.feature_inputs(features, observed: @capture.template_inputs)
         raise ArgumentError, "shard plan Ruby dependencies changed during baseline" unless compiled <= inputs
 
-        result.merge("test_load_inputs" => inputs)
+        result.merge("test_load_inputs" => inputs, "opaque_tests" => observations.fetch("opaque_tests"))
       end
 
       def boot_identity(framework, paths, tests, rails, load_reached)
@@ -219,6 +219,12 @@ module Ripr
         end
 
         @test_load_inputs = inputs
+      end
+
+      def validate_opaque_replay!(replay)
+        return if @document.data.fetch("identity")["opaque_replay"] == replay
+
+        raise ArgumentError, "shard plan does not match the tests whose inputs ripr cannot track"
       end
 
       def select(selected)

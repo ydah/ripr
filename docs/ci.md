@@ -96,6 +96,8 @@ bundle exec ripr --shard 2/2 --no-samples --report-dir .ripr/shard-2
 
 Use the same options, clean Git checkout, absolute project path, runtime, and test inputs for every job. Share plans from trusted runs. `--no-samples` keeps sampled application operands out of CI artifacts. Rails requires a matching SQLite or PostgreSQL database and uses one worker per shard. Collect each report directory's `shard.json` for aggregation.
 
+ripr cannot track some inputs of a test, such as a file outside the fixtures or another process. Each shard job runs these tests again without mutations, and stops when a test fails or reaches other code than in the plan.
+
 Download the plan and all result fragments in the merge job. Use `--threshold` or `--fail-on-survived` on `merge` to gate the combined result.
 
 ```sh

@@ -751,7 +751,7 @@ module Ripr
         context = { env_hash: @cache.baseline_env_hash, source_hash: @cache.source_hash, test_hashes: @cache.test_hashes, tests: tests }
         cache = BaselineCache.new(@cache.previous["baseline"], **context, full: @config[:full] || @config[:reach_map])
         if @sharding&.document
-          use_shard_baseline(cache, tests, probe_table)
+          use_shard_baseline(adapter, cache, tests, probe_table)
           return
         elsif @config[:baseline_runs] > 1
           require_relative "baseline_stability"
@@ -784,6 +784,7 @@ module Ripr
         @shard_boot["test_load_inputs"] = fresh.fetch("test_load_inputs")
         @sharding.validate_test_load_inputs!(@shard_boot.fetch("test_load_inputs"))
         validate_shard_baseline(cache, tests, probe_table)
+        @shard_boot["opaque_replay"] = replay_opaque_tests(adapter, probe_table, fresh.fetch("opaque_tests"))
       end
 
       def discovered_tests(adapter)
@@ -805,13 +806,30 @@ module Ripr
         baseline.merge("tests" => tests)
       end
 
-      def use_shard_baseline(cache, tests, probe_table)
+      # Files and processes that ripr cannot track can differ between jobs, so each job runs these tests without mutations.
+      # The plan records the same run, because a test can reach other code when fewer tests run before it.
+      def replay_opaque_tests(adapter, probe_table, ids)
+        return { "tests" => ids } if ids.empty?
+
+        require_relative "baseline_stability"
+        result = probe_baseline(adapter, probe_table, ids, record_outcomes: true)
+        reach = result.fetch("probe").fetch("reach").transform_values(&:sort)
+        { "tests" => ids, "outcomes" => result.fetch("outcomes"), "reach" => reach }
+      end
+
+      def use_shard_baseline(adapter, cache, tests, probe_table)
         data = @sharding.document.data
         raise ArgumentError, "shard plan does not match the cache inputs" unless data["cache"] == cache_metadata
 
         @sharding.validate_test_load_inputs!(data.fetch("identity")["test_load_inputs"])
         @baseline = data.fetch("baseline")
         validate_shard_baseline(cache, tests, probe_table)
+        opaque_tests = data.fetch("identity").dig("opaque_replay", "tests")
+        unless opaque_tests.is_a?(Array) && (opaque_tests - @baseline.fetch("outcomes").keys).empty?
+          raise ArgumentError, "shard plan has invalid tests or probe observations"
+        end
+
+        @sharding.validate_opaque_replay!(replay_opaque_tests(adapter, probe_table, opaque_tests))
         @metrics["baseline_reused"] = true
         @profile&.baseline_tests_reused = @baseline.fetch("tests").length
       end
