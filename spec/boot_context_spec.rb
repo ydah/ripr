@@ -204,11 +204,11 @@ RSpec.describe Ripr::Engine::BootContext do
     expect(context.fingerprint).to be_nil
   end
 
-  it "ignores the process and the time that SimpleCov records, but not those of other gems" do
+  it "ignores the time that SimpleCov records, but not that of other gems" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)
       library = File.join(dependency, "lib", "library.rb")
-      write(library, "[Process.pid, Time.now]\n")
+      write(library, "[Process.clock_gettime(Process::CLOCK_REALTIME), Time.now]\n")
       write("setup.rb", "load #{library.dump}\n")
       loaded_specs = Gem.loaded_specs
       fingerprints = %w[simplecov another-gem].map do |name|
@@ -238,6 +238,11 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  it "keeps a boot eligible that stores the process ID to notice a fork" do
+    write("setup.rb", "BOOT_PROCESS = Process.pid unless defined?(BOOT_PROCESS)\nProcess.pid == BOOT_PROCESS\n")
+    expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+  end
+
   it "keeps a boot eligible that delegates methods with Forwardable" do
     write("setup.rb", "require 'forwardable'\nClass.new { extend Forwardable; def_delegators :@items, :size, :first }\n")
     expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
@@ -258,15 +263,15 @@ RSpec.describe Ripr::Engine::BootContext do
     Thread.current[:ripr_features] = nil
   end
 
-  it "compares the code of ERB templates and declines reuse when they read the time or the process" do
+  it "compares the code of ERB templates and declines reuse when they read the time or random values" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)
       library = File.join(dependency, "lib", "library.rb")
-      write(library, "module RiprTemplateProcess; def self.read = Process.pid; end\n")
-      gem_spec = Gem::Specification.new("template-process", "1.0.0")
+      write(library, "module RiprTemplateRandom; def self.read = Random.rand; end\n")
+      gem_spec = Gem::Specification.new("template-random", "1.0.0")
       gem_spec.full_gem_path = dependency
-      allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("template-process" => gem_spec))
-      fingerprints = ["<%= 1 %>", "<%= 2 %>", "<%= Time.now %>", "<%= Process.pid %>", "<%= RiprTemplateProcess.read %>"].map do |template|
+      allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("template-random" => gem_spec))
+      fingerprints = ["<%= 1 %>", "<%= 2 %>", "<%= Time.now %>", "<%= Random.rand %>", "<%= RiprTemplateRandom.read %>"].map do |template|
         write("setup.rb", "require 'erb'\nload #{library.dump}\nERB.new(File.read('template.erb')).result\n")
         write("template.erb", template)
         fingerprint
@@ -306,7 +311,7 @@ RSpec.describe Ripr::Engine::BootContext do
       allow(Gem).to receive(:loaded_specs).and_return(Gem.loaded_specs.merge("activerecord" => gem_spec))
       fingerprints = %w[postgresql_adapter other].map do |name|
         script = File.join(dependency, "lib/active_record/connection_adapters/#{name}.rb")
-        write(script, "Process.pid\n")
+        write(script, "Random.rand\n")
         write("setup.rb", "load #{script.dump}\n")
         [fingerprint(rails: true, snapshots: []), fingerprint]
       end

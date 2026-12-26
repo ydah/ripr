@@ -22,8 +22,9 @@ module Ripr
       PROCESS_OWNERS = [Kernel, Kernel.singleton_class, Process.singleton_class, IO.singleton_class].freeze
       KERNEL_RANDOM_OWNERS = [Kernel, Kernel.singleton_class].freeze
       ARRAY_RANDOM = %i[sample shuffle shuffle!].freeze
+      # The process ID is not one of these: applications store it to notice a fork, and ripr forks for each mutation anyway.
       RUNTIME_EFFECTS = (%i[now current today new at clock_gettime random_number rand srand
-                            uuid hex bytes urandom pid ppid] + ARRAY_RANDOM).freeze
+                            uuid hex bytes urandom] + ARRAY_RANDOM).freeze
       NETWORK = %i[new open start connect connect_nonblock bind listen accept accept_nonblock tcp udp getaddrinfo
                    gethostbyname send recv].freeze
       ISEQ = RubyVM::InstructionSequence
