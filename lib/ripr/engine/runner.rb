@@ -385,6 +385,9 @@ module Ripr
           end
           verify_reach_setup_inputs!(inputs)
           boot_digest = @boot_context&.fingerprint(sqlite_snapshots: @rails&.cache_snapshot_paths)
+          if !@sharding && (obstacle = @boot_context&.obstacle)
+            @warnings << "results of this run cannot be reused: #{obstacle}"
+          end
           @profile&.phase("boot", started)
           baseline_started = @profile&.now
           build_cache = lambda do

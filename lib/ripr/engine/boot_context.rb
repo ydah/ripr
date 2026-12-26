@@ -45,6 +45,9 @@ module Ripr
       SCALARS = [NilClass, TrueClass, FalseClass, Integer].freeze
       RUNTIME_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
 
+      # The operation that prevents the reuse of results.
+      attr_reader :obstacle
+
       def initialize(boot:, rails:, source_paths: [], root: Dir.pwd)
         @root = File.realpath(root)
         @boot = File.expand_path(boot || "config/environment.rb", @root)
@@ -63,6 +66,7 @@ module Ripr
         @before_environment = Snapshot.environment_hash
         @observed = false
         @opaque = !project_path?(@boot)
+        @obstacle = "the boot file is outside the project" if @opaque
       end
 
       def observe(&)
@@ -111,7 +115,10 @@ module Ripr
       end
 
       def fingerprint(sqlite_snapshots: nil)
-        return unless @observed && !@opaque && (!@rails || sqlite_snapshots)
+        return unless @observed && !@opaque
+
+        @obstacle = ("ripr cannot compare the contents of the test database" if @rails && !sqlite_snapshots)
+        return if @obstacle
 
         boot = real_file(@boot)
         return unless project_path?(boot) && @scripts.keys.all? { |path| File.file?(path) }
@@ -155,6 +162,23 @@ module Ripr
         end
       rescue SystemCallError, IOError, TypeError
         @opaque = true
+      ensure
+        @obstacle ||= describe(event) if @opaque
+      end
+
+      def describe(event)
+        operation = if event.event != :script_compiled
+                      receiver = event.self
+                      IS_A.bind_call(receiver, Module) ? "#{receiver}.#{event.method_id}" : "#{event.defined_class}##{event.method_id}"
+                    elsif event.eval_script
+                      "eval"
+                    else
+                      "loading #{event.instruction_sequence.path}"
+                    end
+        frame = caller_locations.find { |location| project_path?(location.absolute_path || location.path) }
+        return operation unless frame
+
+        "#{operation} at #{File.expand_path(frame.absolute_path || frame.path, @root).delete_prefix("#{@root}/")}:#{frame.lineno}"
       end
 
       def observe_script(event)

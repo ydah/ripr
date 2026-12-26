@@ -54,6 +54,19 @@ RSpec.describe Ripr::Engine::BootContext do
     ENV.delete("RIPR_BOOT_SECRET")
   end
 
+  it "names the operation that prevents the reuse of results and its place in the project" do
+    write("clock.rb", "# frozen_string_literal: true\n\nBOOT_TIMES = [Time.now].freeze unless defined?(BOOT_TIMES)\n")
+    write("setup.rb", "require_relative 'clock'\nRandom.rand\n")
+    write("pure.rb", "1\n")
+    contexts = %w[setup.rb pure.rb].map do |boot|
+      described_class.new(boot:, rails: false).tap do |context|
+        context.observe { load File.expand_path(boot) }
+        context.fingerprint
+      end
+    end
+    expect(contexts.map(&:obstacle)).to eq(["Time.now at clock.rb:3", nil])
+  end
+
   it "keeps a boot eligible that evaluates blocks and reads the current thread" do
     write("setup.rb", "Class.new.class_eval { def value = 1 }\n''.instance_eval { size }\nThread.current[:ripr_boot] = nil\n")
     expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)

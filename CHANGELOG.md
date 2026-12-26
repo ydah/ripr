@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `--rails` and `--boot` name the operation that prevents the reuse of results, with its file and line.
+
 ### Changed
 
 - `shard-plan` accepts tests that read files outside the fixtures or start other processes. Each shard runs these tests again without mutations, and stops when their results differ from the plan. `shard-plan` stopped before.
