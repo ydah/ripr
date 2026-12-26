@@ -221,7 +221,7 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
-  it "leaves scripts outside a loaded gem's Ruby require paths opaque" do
+  it "leaves scripts outside a loaded gem's Ruby require paths and app directory opaque" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)
       gem_spec = Gem::Specification.new("boot-dependency", "1.0.0")
@@ -233,6 +233,16 @@ RSpec.describe Ripr::Engine::BootContext do
       write("setup.rb", "load #{library.dump}\n")
       expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
 
+      engine_helper = File.join(dependency, "app", "helpers", "boot_helper.rb")
+      engine_fingerprints = %w[true false].map do |body|
+        write(engine_helper, "#{body}\n")
+        write("setup.rb", "load #{engine_helper.dump}\n")
+        fingerprint
+      end
+      expect(engine_fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
+      expect(engine_fingerprints.uniq.size).to eq(2)
+
+      write("setup.rb", "load #{library.dump}\n")
       write(library, "Class.new.class_eval($ripr_boot_script)\n")
       definitions = ["def value = 1", "def value = 2"].map do |script|
         $ripr_boot_script = script # rubocop:disable Style/GlobalVars

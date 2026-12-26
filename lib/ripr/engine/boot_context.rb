@@ -257,7 +257,10 @@ module Ripr
         return true if project_path?(path) || path.start_with?(*@runtime_prefixes)
         return false unless defined?(Gem)
 
-        Gem.loaded_specs.each_value.any? { |spec| spec.full_require_paths.any? { |root| path.start_with?("#{root}/") } }
+        specs = Gem.loaded_specs.values
+        specs.any? { |spec| spec.full_require_paths.any? { |root| path.start_with?("#{root}/") } } ||
+          # Rails engines load helpers and models from app.
+          specs.any? { |spec| path.start_with?("#{spec.full_gem_path}/app/") }
       end
 
       def input_files(boot, features)
