@@ -7,6 +7,10 @@
 - When a test requires a helper that is not on the load path, the error names the directory to add with `RUBYLIB`.
 - The warning about tests that pass only in one process names the first tests that failed.
 
+### Fixed
+
+- The GitHub action keeps the results of a run that fails a quality gate and of a second run on the same commit. The next run used to test every mutation again.
+
 ## 0.6.0 — 2026-12-26
 
 ### Added

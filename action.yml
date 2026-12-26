@@ -29,14 +29,20 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    # Results of another Ruby cannot be reused.
+    - id: cache-key
+      if: inputs.reach-map == ''
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      run: echo "prefix=$RUNNER_OS-ripr-$(ruby -e 'print RUBY_ENGINE, RUBY_VERSION, "-", RUBY_PLATFORM')" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.reach-map == ''
       with:
         path: ${{ inputs.path }}/.ripr/snapshot.json
-        key: ${{ runner.os }}-ripr-${{ github.ref_name }}-${{ github.sha }}
+        key: ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          ${{ runner.os }}-ripr-${{ github.ref_name }}-
-          ${{ runner.os }}-ripr-
+          ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-
+          ${{ steps.cache-key.outputs.prefix }}-
     - shell: bash
       if: inputs.reach-map == ''
       working-directory: ${{ inputs.path }}
@@ -55,6 +61,12 @@ runs:
           args+=("${extra[@]}")
         fi
         bundle exec ripr "${args[@]}"
+    # The results are also useful to the next run when a quality gate fails this one.
+    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: ${{ !cancelled() && inputs.reach-map == '' }}
+      with:
+        path: ${{ inputs.path }}/.ripr/snapshot.json
+        key: ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     - id: reach-map
       if: inputs.reach-map != ''
       shell: bash
