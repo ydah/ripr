@@ -369,6 +369,7 @@ RSpec.describe "ripr reach-map" do
     with_project("boot.rb" => "File.stat('lib/sample.rb')\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code) do |directory|
       _, error, status = capture(directory, "--boot", "boot.rb")
       expect(status.exitstatus).to eq(0), error
+      expect(error).to match(/this map cannot select tests, .+: File\.stat at boot\.rb:1$/)
       expect(JSON.parse(File.read(artifact(directory))).fetch("opaque_load")).to be(true)
     end
   end

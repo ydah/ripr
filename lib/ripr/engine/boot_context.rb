@@ -48,6 +48,26 @@ module Ripr
       # The operation that prevents the reuse of results.
       attr_reader :obstacle
 
+      # Names the operation of an event and the nearest line of the project that led to it.
+      def self.describe(event, root)
+        operation = if event.event != :script_compiled
+                      receiver = event.self
+                      IS_A.bind_call(receiver, Module) ? "#{receiver}.#{event.method_id}" : "#{event.defined_class}##{event.method_id}"
+                    elsif event.eval_script
+                      "eval"
+                    else
+                      "loading #{event.instruction_sequence.path}"
+                    end
+        caller_locations.each do |frame|
+          path = frame.absolute_path || frame.path
+          next if path.start_with?("<", "(")
+
+          file = File.expand_path(path, root)
+          return "#{operation} at #{file.delete_prefix("#{root}/")}:#{frame.lineno}" if file.start_with?("#{root}/")
+        end
+        operation
+      end
+
       def initialize(boot:, rails:, source_paths: [], root: Dir.pwd)
         @root = File.realpath(root)
         @boot = File.expand_path(boot || "config/environment.rb", @root)
@@ -163,22 +183,7 @@ module Ripr
       rescue SystemCallError, IOError, TypeError
         @opaque = true
       ensure
-        @obstacle ||= describe(event) if @opaque
-      end
-
-      def describe(event)
-        operation = if event.event != :script_compiled
-                      receiver = event.self
-                      IS_A.bind_call(receiver, Module) ? "#{receiver}.#{event.method_id}" : "#{event.defined_class}##{event.method_id}"
-                    elsif event.eval_script
-                      "eval"
-                    else
-                      "loading #{event.instruction_sequence.path}"
-                    end
-        frame = caller_locations.find { |location| project_path?(location.absolute_path || location.path) }
-        return operation unless frame
-
-        "#{operation} at #{File.expand_path(frame.absolute_path || frame.path, @root).delete_prefix("#{@root}/")}:#{frame.lineno}"
+        @obstacle ||= self.class.describe(event, @root) if @opaque
       end
 
       def observe_script(event)

@@ -167,7 +167,7 @@ module Ripr
         end
         observations = @capture.observations
         if observations.fetch("opaque_load")
-          raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state"
+          raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state#{obstacle}"
         end
 
         features = ($LOADED_FEATURES - existing) | compiled.keys
@@ -181,7 +181,7 @@ module Ripr
         observations = @capture.observations
         database = @capture.database_inputs(rails)
         raise ArgumentError, "shard plan requires a readable SQLite or PostgreSQL snapshot for Rails" unless database
-        raise ArgumentError, "shard plan cannot verify boot or test loading" if observations.fetch("opaque_load")
+        raise ArgumentError, "shard plan cannot verify boot or test loading#{obstacle}" if observations.fetch("opaque_load")
 
         @loaded_paths = paths + tests.map { |test| test.fetch("file") }
         @loaded_inputs = @capture.test_inputs(@loaded_paths)
@@ -266,6 +266,10 @@ module Ripr
       end
 
       private
+
+      def obstacle
+        ": #{@capture.obstacle}" if @capture.obstacle
+      end
 
       def capture_compiled_features(&)
         fingerprint = lambda do |path|

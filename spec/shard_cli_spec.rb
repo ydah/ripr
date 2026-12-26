@@ -508,7 +508,7 @@ RSpec.describe "ripr shared shard plan" do
       commit(directory)
 
       _, error = command(directory, "shard-plan", "2", exit_code: 1)
-      expect(error).to include("shard plan cannot verify boot or test loading")
+      expect(error).to match(%r{shard plan cannot verify boot or test loading: File\.stat at test/subject_test\.rb:\d+$})
       expect(File.exist?(File.join(directory, ".ripr/shard-plan.json"))).to be(false)
     end
   end

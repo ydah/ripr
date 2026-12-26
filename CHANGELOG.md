@@ -5,6 +5,7 @@
 ### Added
 
 - `--rails` and `--boot` name the operation that prevents the reuse of results, with its file and line.
+- `shard-plan` and `reach-map` name the operation outside the tests that ripr cannot track, with its file and line.
 
 ### Changed
 

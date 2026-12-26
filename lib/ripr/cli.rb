@@ -212,7 +212,9 @@ module Ripr
     end
 
     def record_reach_map(config)
-      path = Engine::Runner.new(config, @arguments).record_reach_map
+      runner = Engine::Runner.new(config, @arguments)
+      path = runner.record_reach_map
+      runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
       @stdout.puts "Wrote #{path}"
       0
     end

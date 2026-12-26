@@ -64,7 +64,7 @@ module Ripr
       MAX_LOAD_STRING_BYTES = 2 * 1024 * 1024
       MAX_LOAD_BYTES = 16 * 1024 * 1024
 
-      attr_reader :template_inputs
+      attr_reader :template_inputs, :obstacle
 
       def self.external_fingerprints
         config_home = File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config"))
@@ -324,14 +324,19 @@ module Ripr
           observations.fetch("opaque_tests").all? { |id| tests.key?(id) }
       end
 
-      def record_opaque
+      def record_opaque(event = nil)
         test = running_test
-        return @opaque_load = true unless test
+        return record_opaque_load(event) unless test
 
         @opaque_tests[test] = true
         # A thread can outlive the test that started it and affect the test that runs now.
         current = @test_thread&.thread_variable_get(:ripr_current_test)
         @opaque_tests[current] = true if current
+      end
+
+      def record_opaque_load(event)
+        @opaque_load = true
+        @obstacle ||= BootContext.describe(event, @root) if event
       end
 
       # A thread belongs to the test that started it. It can run before Thread.new returns it to that test.
@@ -506,13 +511,13 @@ module Ripr
 
           if %i[call return].include?(event.event) && builtin_directory_query?(event)
             if event.event == :return
-              loading ? record_load_read(event) : record_opaque
+              loading ? record_load_read(event) : record_opaque(event)
             end
           elsif event.event != :return
             observe_file(event, loading)
           end
         elsif %i[call c_call].include?(event.event) && opaque_call?(event, loading:)
-          record_opaque
+          record_opaque(event)
         end
       end
 
@@ -528,9 +533,9 @@ module Ripr
         if loading && FILE_READS[name] && event.event != :call
           record_load_read(event) if returning
         elsif name == :open && event.event != :call
-          record_opaque if returning && !unchanged_fixture?(event.return_value, opened: true)
+          record_opaque(event) if returning && !unchanged_fixture?(event.return_value, opened: true)
         elsif !returning && (FILE_WRITES.include?(name) || !unchanged_fixture?(event.self))
-          record_opaque
+          record_opaque(event)
         end
       end
 
@@ -538,14 +543,14 @@ module Ripr
         value = event.return_value
         @load_read_count += 1
         if @load_read_count > MAX_LOAD_INPUTS || !scalar_file_value?(value) || (event.method_id == :glob && !value.is_a?(Array))
-          @opaque_load = true
+          record_opaque_load(event)
           return
         end
 
         input = Marshal.dump([event.path.delete_prefix("#{@root}/"), event.method_id, value])
         @load_bytes += input.bytesize
         if @load_bytes > MAX_LOAD_BYTES
-          @opaque_load = true
+          record_opaque_load(event)
         else
           @load_reads << input
         end

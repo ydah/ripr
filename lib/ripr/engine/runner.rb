@@ -175,9 +175,13 @@ module Ripr
           tests = adapter.tests
           result = run_baseline do
             baseline = reach_map.capture(loading: false) { run_baseline_tests(adapter, nil) }
-            baseline.merge(reach_map.recorded_inputs, "observations" => reach_map.observations)
+            baseline.merge(reach_map.recorded_inputs, "observations" => reach_map.observations, "obstacle" => reach_map.obstacle)
           end
           [result, tests, database_inputs]
+        end
+        if result.dig("observations", "opaque_load")
+          @warnings << "this map cannot select tests, because ripr cannot track an operation outside the tests" \
+                       "#{": #{result['obstacle']}" if result['obstacle']}"
         end
         reach_map.write(result, tests, @test_files, @framework, base, git, database_inputs: database_inputs)
       end
