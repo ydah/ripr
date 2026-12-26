@@ -142,13 +142,13 @@ RSpec.describe "ripr command" do
       output, error, status = command(*arguments, directory: directory)
       expect(status.exitstatus).to eq(1)
       expect(output).to be_empty
-      expect(error).to include("no test files found")
+      expect(error).to include("no test files found; name them with --tests GLOB")
 
       File.write(File.join(directory, "test/empty_test.rb"), "require 'minitest/autorun'\n")
       output, error, status = command(*arguments, directory: directory)
       expect(status.exitstatus).to eq(4)
       expect(output).to be_empty
-      expect(error).to include("no tests were discovered")
+      expect(error).to include("no tests were discovered in test/empty_test.rb; name the test files with --tests GLOB")
     end
   end
 

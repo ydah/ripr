@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- When ripr finds no tests, the error names the first file that it loaded and the option that selects other files.
+
 ## 0.6.1 — 2026-12-26
 
 ### Changed

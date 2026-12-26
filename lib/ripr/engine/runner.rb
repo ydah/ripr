@@ -647,7 +647,7 @@ module Ripr
         if @planned_test_discovery && @planned_test_discovery != [@framework, @test_files]
           raise RetryFull, "test file discovery changed during boot"
         end
-        raise ArgumentError, "no test files found" if @test_files.empty?
+        raise ArgumentError, "no test files found; name them with --tests GLOB" if @test_files.empty?
 
         begin
           require_relative "../integration/#{@framework}"
@@ -676,7 +676,11 @@ module Ripr
           raise LoadError, "#{e.message}. Found #{helper}; add its directory to the load path with RUBYLIB=#{File.dirname(helper)}"
         end
         if adapter.tests.empty?
-          raise BaselineFailure, adapter.load_error ? "baseline failed: #{adapter.load_error}" : "no tests were discovered"
+          raise BaselineFailure, "baseline failed: #{adapter.load_error}" if adapter.load_error
+
+          others = files.length - 1
+          raise BaselineFailure, "no tests were discovered in #{files.first}#{" and #{others} more files" if others.positive?}; " \
+                                 "name the test files with --tests GLOB"
         end
 
         adapter
