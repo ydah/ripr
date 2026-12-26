@@ -6,6 +6,11 @@
 
 - `--rails` and `--boot` start the application faster. ripr spends less time on the calls that it observes during the start.
 
+### Fixed
+
+- `--rails` reuses results when `CI` is set and a gem such as Action Mailbox or Devise loads its routes during the start.
+- `--rails` and `--boot` reuse results when a gem defines the same methods in a different order in each run, as Capybara does.
+
 ## 0.6.2 — 2026-12-26
 
 ### Changed

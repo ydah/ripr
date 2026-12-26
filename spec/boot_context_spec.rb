@@ -221,7 +221,7 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
-  it "leaves scripts outside a loaded gem's Ruby require paths and app directory opaque" do
+  it "leaves scripts outside a loaded gem's Ruby require paths, app, and config directories opaque" do
     Dir.mktmpdir do |dependency|
       dependency = File.realpath(dependency)
       gem_spec = Gem::Specification.new("boot-dependency", "1.0.0")
@@ -233,14 +233,16 @@ RSpec.describe Ripr::Engine::BootContext do
       write("setup.rb", "load #{library.dump}\n")
       expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
 
-      engine_helper = File.join(dependency, "app", "helpers", "boot_helper.rb")
-      engine_fingerprints = %w[true false].map do |body|
-        write(engine_helper, "#{body}\n")
-        write("setup.rb", "load #{engine_helper.dump}\n")
-        fingerprint
+      %w[app/helpers/boot_helper.rb config/routes.rb].each do |name|
+        engine_script = File.join(dependency, name)
+        engine_fingerprints = %w[true false].map do |body|
+          write(engine_script, "#{body}\n")
+          write("setup.rb", "load #{engine_script.dump}\n")
+          fingerprint
+        end
+        expect(engine_fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
+        expect(engine_fingerprints.uniq.size).to eq(2)
       end
-      expect(engine_fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
-      expect(engine_fingerprints.uniq.size).to eq(2)
 
       write("setup.rb", "load #{library.dump}\n")
       write(library, "Class.new.class_eval($ripr_boot_script)\n")
@@ -250,6 +252,13 @@ RSpec.describe Ripr::Engine::BootContext do
       end
       expect(definitions).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
       expect(definitions.uniq.size).to eq(2)
+      write(library, "$ripr_boot_script.each { |script| Class.new.class_eval(script) }\n")
+      orders = [["def one = 1", "def two = 2"], ["def two = 2", "def one = 1"]].map do |scripts|
+        $ripr_boot_script = scripts # rubocop:disable Style/GlobalVars
+        fingerprint
+      end
+      expect(orders).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
+      expect(orders.uniq.size).to eq(1)
       write(library, "eval('true')\n")
       expect(fingerprint).to be_nil
 

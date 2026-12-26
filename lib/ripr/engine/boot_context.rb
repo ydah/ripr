@@ -47,6 +47,7 @@ module Ripr
         @used_sources = {}
         @scripts = {}
         @inputs = Digest::SHA256.new
+        @evaluated = []
         @project_paths = {}
         @runtime_prefixes = (RbConfig::CONFIG.values_at(*RUNTIME_DIRS) + [File.expand_path("../..", __dir__)]).filter_map do |path|
           "#{File.realpath(path)}/" if path && File.directory?(path)
@@ -104,7 +105,7 @@ module Ripr
         return unless files
 
         database = sqlite_snapshots&.map { |path| digest_file(path) }
-        digest([@root, @rails, boot, files, @inputs.hexdigest, @before_environment, Snapshot.environment_hash, database,
+        digest([@root, @rails, boot, files, @inputs.hexdigest, @evaluated.sort, @before_environment, Snapshot.environment_hash, database,
                 $LOAD_PATH.map(&:dup)])
       rescue SystemCallError, IOError, TypeError
         nil
@@ -131,8 +132,9 @@ module Ripr
       def observe_script(event)
         if (script = event.eval_script)
           # Gems define methods with class_eval and module_eval. The digest of the script is enough for these.
+          # Their order follows the method table of a class, which can differ between processes.
           @opaque = project_path?(event.path) || (%i[eval instance_eval].include?(event.method_id) && !!project_invocation?(event.path))
-          @inputs << digest(script)
+          @evaluated << digest(script)
         else
           iseq = event.instruction_sequence
           path = real_file(iseq.absolute_path || iseq.path)
@@ -271,8 +273,8 @@ module Ripr
 
         specs = Gem.loaded_specs.values
         specs.any? { |spec| spec.full_require_paths.any? { |root| path.start_with?("#{root}/") } } ||
-          # Rails engines load helpers and models from app.
-          specs.any? { |spec| path.start_with?("#{spec.full_gem_path}/app/") }
+          # Rails engines load helpers and models from app, and routes from config.
+          specs.any? { |spec| path.start_with?("#{spec.full_gem_path}/app/", "#{spec.full_gem_path}/config/") }
       end
 
       def input_files(boot, features)
