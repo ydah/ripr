@@ -425,6 +425,36 @@ if ENV["RIPR_TEST_RAILS"]
       expect(original_database).to be(false)
     end
 
+    it "plans shards for tests that read assets through Propshaft and rejects a changed asset" do
+      with_rails_project do |directory|
+        File.write(File.join(directory, ".gitignore"), "/tmp/\n/log/\n/.ripr/\n/test.sqlite3*\n/app/assets/builds/\n")
+        asset = File.join(File.realpath(directory), "app/assets/builds/app.css")
+        FileUtils.mkdir_p(File.dirname(asset))
+        File.write(asset, "ready")
+        test = File.join(directory, "test/widget_test.rb")
+        reader = "  def test_asset = assert_equal(5, Propshaft::Asset.new(Pathname(#{asset.dump}), " \
+                 "logical_path: 'app.css', load_path: nil).length)"
+        File.write(test, "module Propshaft; end\nrequire 'propshaft/asset'\n#{File.read(test).sub(/\nend\n\z/, "\n#{reader}\nend\n")}")
+        [%w[init -q], %w[add .], %w[-c user.name=Test -c user.email=test@example.test commit -qm fixture]].each do |arguments|
+          system("git", "-C", directory, *arguments, exception: true)
+        end
+        run = lambda do |*arguments|
+          Open3.capture3(RbConfig.ruby, executable, *arguments, "--rails", "--operators", "comparison", "--jobs", "1", "--no-samples",
+                         chdir: directory)
+        end
+
+        _, error, status = run.call("shard-plan", "2")
+        expect(status.success?).to be(true), error
+        plan = JSON.parse(File.read(File.join(directory, ".ripr/shard-plan.json")))
+        expect(plan.dig("identity", "test_load_inputs")).to include(asset => match(/\A[0-9a-f]{64}\z/))
+        expect(run.call("--shard", "1/2").last.exitstatus).to eq(0)
+
+        File.write(asset, "other")
+        _, error, status = run.call("--shard", "1/2")
+        expect([status.exitstatus, error]).to match([1, include("shard plan")])
+      end
+    end
+
     it "selects Rails tests with a matching reach map and falls back when SQLite inputs change" do
       inputs, reports, diagnostics = run_fixture(<<~RUBY)
         require "fileutils"
@@ -734,6 +764,20 @@ if ENV["RIPR_TEST_RAILS"]
     end
 
     if (postgresql_url = ENV.fetch("RIPR_TEST_POSTGRESQL", nil))
+      it "plans and runs shards with PostgreSQL" do
+        with_rails_project do |directory|
+          File.write(File.join(directory, ".gitignore"), "/tmp/\n/log/\n/.ripr/\n")
+          [%w[init -q], %w[add .], %w[-c user.name=Test -c user.email=test@example.test commit -qm fixture]].each do |arguments|
+            system("git", "-C", directory, *arguments, exception: true)
+          end
+          [%w[shard-plan 2], %w[--shard 1/2], %w[--shard 2/2]].each do |arguments|
+            _, error, status = Open3.capture3({ "RIPR_TEST_DATABASE_URL" => postgresql_url }, RbConfig.ruby, executable, *arguments,
+                                              "--rails", "--operators", "comparison", "--jobs", "1", "--no-samples", chdir: directory)
+            expect(status.success?).to be(true), error
+          end
+        end
+      end
+
       it "reuses results for an equal PostgreSQL database and compares its data and extensions" do
         require "pg"
         require "securerandom"

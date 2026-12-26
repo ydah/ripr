@@ -2,6 +2,7 @@
 
 eval_gemfile File.expand_path("../Gemfile", __dir__)
 
+gem "propshaft", ">= 1.0", require: false
 gem "rails", "~> 8.1", require: false
 gem "spring", "~> 4.0", require: false
 gem "sqlite3", ">= 2.1", require: false

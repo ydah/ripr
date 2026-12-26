@@ -5,9 +5,11 @@
 ### Added
 
 - `--rails` reuses results of applications that use PostgreSQL. ripr compares the contents of the test database, the server settings, and the extensions.
+- `shard-plan` and `--reach-map` support Rails applications that use PostgreSQL.
 
 ### Fixed
 
+- `shard-plan` works in Rails applications whose tests read assets through Propshaft.
 - `--reach-map` selects tests in Rails applications that read the time zones at the start or read files with `Pathname` on Ruby 4.0. It ran the full baseline before.
 
 ## 0.6.3 — 2026-12-26

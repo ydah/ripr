@@ -35,6 +35,11 @@ module Ripr
       FILE_FLAGS = IO.instance_method(:fcntl)
       INSTANCE_OF = Object.instance_method(:instance_of?)
       INSTANCE_VARIABLE_GET = Object.instance_method(:instance_variable_get)
+      # Rails reads templates and assets while tests run. Each reader returns the contents of the file that its variable names.
+      TEMPLATE_READERS = [
+        ["ActionView::Template::Sources::File", :to_s, :@filename, "actionview", "lib/action_view/template/sources/file.rb"],
+        ["Propshaft::Asset", :content, :@path, "propshaft", "lib/propshaft/asset.rb"]
+      ].freeze
       DIRECTORY_QUERIES = %i[[] glob].freeze
       NON_SCALAR_FILE_METHODS = (%i[open new foreach each each_line each_byte each_char each_child] + FILE_WRITES).freeze
       FILE_READS = (FILE_METHODS - NON_SCALAR_FILE_METHODS).to_h { |name| [name, true] }.freeze
@@ -49,6 +54,7 @@ module Ripr
       }.freeze
       EFFECT_NAMES = (FILE_METHODS + REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten +
                        %i[enable disable set_trace_func add_trace_func]).to_h { |name| [name, true] }.freeze
+      DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
       LOADER_PATH = File.expand_path("../loader.rb", __dir__)
       MAX_LOAD_INPUTS = 100_000
       MAX_LOAD_STRING_BYTES = 2 * 1024 * 1024
@@ -95,7 +101,7 @@ module Ripr
 
       def capture(loading: true, methods: true, &)
         directory_returns = start_directory_return_traces(loading)
-        template_trace = start_template_trace unless loading
+        template_traces = start_template_traces unless loading
         if !loading && @settings["rails"]
           require_relative "storage_upload_reads"
           @storage_upload_reads = StorageUploadReads.start(@root, @sources) { record_opaque }
@@ -119,8 +125,8 @@ module Ripr
         @storage_upload_reads&.close
         @storage_upload_reads = nil
         directory_returns&.reverse_each(&:disable)
-        if template_trace
-          template_trace.disable
+        if template_traces
+          template_traces.each(&:disable)
           @opaque_load = true unless @template_readers.empty?
           @template_readers = nil
         end
@@ -366,18 +372,35 @@ module Ripr
         traces&.reverse_each(&:disable)
       end
 
-      def start_template_trace
-        return unless @settings["rails"] && defined?(::ActionView::Template::Sources::File)
+      def start_template_traces
+        return unless @settings["rails"] && defined?(Gem)
 
-        reader = ::ActionView::Template::Sources::File.instance_method(:to_s)
-        gem = Gem.loaded_specs["actionview"] if defined?(Gem)
-        path = File.join(gem.full_gem_path, "lib/action_view/template/sources/file.rb") if gem
-        return unless path && reader.source_location&.first == path
+        readers = TEMPLATE_READERS.filter_map do |type, name, variable, gem, file|
+          next unless Object.const_defined?(type) && (spec = Gem.loaded_specs[gem])
 
-        @template_reader_path = path
+          path = File.join(spec.full_gem_path, file)
+          reader = Object.const_get(type).instance_method(name)
+          [reader, variable, path] if reader.source_location&.first == path
+        end
+        return if readers.empty?
+
+        @template_reader_paths = readers.map(&:last)
         @template_readers = Hash.new(0)
         @template_gem_roots = Gem.loaded_specs.map { |name, spec| [name, "#{File.expand_path(spec.full_gem_path)}/"] }
                                  .sort_by { |_, root| -root.bytesize }
+        traces = []
+        readers.each do |reader, variable, _path|
+          trace = trace_template(reader, variable)
+          traces << trace
+        end
+        traces
+      rescue ArgumentError
+        traces&.each(&:disable)
+        @template_readers = nil
+        nil
+      end
+
+      def trace_template(reader, variable)
         trace = TracePoint.new(:call, :return) do |event|
           thread = Thread.current
           if event.event == :call
@@ -385,18 +408,15 @@ module Ripr
           else
             @template_readers[thread] -= 1
             @template_readers.delete(thread) if @template_readers[thread].zero?
-            record_template(event.self, event.return_value)
+            record_template(INSTANCE_VARIABLE_GET.bind_call(event.self, variable), event.return_value)
           end
         end
         trace.enable(target: reader)
         trace
-      rescue ArgumentError
-        @template_readers = nil
-        nil
       end
 
-      def record_template(reader, contents)
-        path = INSTANCE_VARIABLE_GET.bind_call(reader, :@filename)
+      def record_template(path, contents)
+        path = path.to_s if defined?(::Pathname) && INSTANCE_OF.bind_call(path, ::Pathname)
         return record_opaque unless INSTANCE_OF.bind_call(path, String) && INSTANCE_OF.bind_call(contents, String)
 
         absolute = File.expand_path(path)
@@ -423,7 +443,8 @@ module Ripr
         name = event.method_id
         return unless EFFECT_NAMES[name]
         # The targeted Rails trace verifies the actual contents returned by this read.
-        if name == :binread && event.path == @template_reader_path && event.self.equal?(File) && @template_readers&.key?(Thread.current)
+        if %i[read binread].include?(name) && @template_readers&.key?(Thread.current) && event.self.equal?(File) &&
+           @template_reader_paths.include?(event.path)
           return
         end
 
@@ -508,7 +529,7 @@ module Ripr
       def opaque_call?(event, loading:)
         name = event.method_id
         owner = event.defined_class
-        return true if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
+        return !database_copy? if PROCESS_CALLS.include?(name) && PROCESS_OWNERS.include?(owner)
         return true if name == :load && REFLECTIVE_OWNERS.include?(owner) && !loading
         return true if INSPECTIONS[owner]&.include?(name) && project_invocation?(event.path)
         return project_invocation?(event.path) if owner == TracePoint && %i[enable disable].include?(name)
@@ -516,6 +537,11 @@ module Ripr
         relevant = %i[set_trace_func add_trace_func].include?(name) ||
                    (REFLECTIVE_CALLS.include?(name) && REFLECTIVE_OWNERS.include?(owner))
         relevant && project_path?(event.path)
+      end
+
+      # ripr copies the test databases with the commands of the server. Their contents are compared separately.
+      def database_copy?
+        caller_locations(2, 14).any? { |frame| frame.absolute_path == DATABASE_COPY }
       end
 
       def file_owner?(owner)

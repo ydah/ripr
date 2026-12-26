@@ -55,7 +55,7 @@ bundle exec ripr reach-map
 bundle exec ripr --since origin/main --reach-map .ripr/reach-map.json
 ```
 
-Use a map from a trusted run with the same Ruby, environment, and test and source settings, including `--rails` when needed. Rails selection requires matching SQLite snapshots. ripr includes tests that make opaque observations and runs the full baseline when load inputs cannot be verified. Runs with `--reach-map` recompute mutation verdicts from the current baseline. Use a full baseline for dependencies outside the recorded Ruby calls and observed file operations.
+Use a map from a trusted run with the same Ruby, environment, and test and source settings, including `--rails` when needed. Rails selection requires a matching SQLite or PostgreSQL database. ripr includes tests that make opaque observations and runs the full baseline when load inputs cannot be verified. Runs with `--reach-map` recompute mutation verdicts from the current baseline. Use a full baseline for dependencies outside the recorded Ruby calls and observed file operations.
 
 Use `--reach-map-files 'test/models/*_test.rb'` only for files that register independently. Each matching file must be safe to omit without changing other tests' registration or behavior through shared hooks, helpers, or inspection of loaded files, test classes, or registries. Repeat the option to allow more paths. ripr can skip eligible trailing files that only declare tests and repeat helper imports. It retries with all tests in a fresh process if the reduced baseline fails. Regenerate older maps to enable file skipping.
 
@@ -94,7 +94,7 @@ bundle exec ripr --shard 1/2 --no-samples --report-dir .ripr/shard-1
 bundle exec ripr --shard 2/2 --no-samples --report-dir .ripr/shard-2
 ```
 
-Use the same options, clean Git checkout, absolute project path, runtime, and test inputs for every job. Share plans from trusted runs. `--no-samples` keeps sampled application operands out of CI artifacts. Rails requires matching SQLite snapshots and uses one worker per shard. Collect each report directory's `shard.json` for aggregation.
+Use the same options, clean Git checkout, absolute project path, runtime, and test inputs for every job. Share plans from trusted runs. `--no-samples` keeps sampled application operands out of CI artifacts. Rails requires a matching SQLite or PostgreSQL database and uses one worker per shard. Collect each report directory's `shard.json` for aggregation.
 
 Download the plan and all result fragments in the merge job. Use `--threshold` or `--fail-on-survived` on `merge` to gate the combined result.
 
