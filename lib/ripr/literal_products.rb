@@ -93,7 +93,7 @@ module Ripr
       @parents = @states.values.to_h { |state| [state.target.parent, state] }
       @pending = {}.compare_by_identity
       @remaining = MAX_TOTAL
-      @lock = Mutex.new
+      @lock = Lock.new
     end
 
     def observe(&)

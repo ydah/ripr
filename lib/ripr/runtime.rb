@@ -346,6 +346,25 @@ module Ripr
     private_constant :Snapshot
   end
 
+  # Observes application code, which can also run in a signal handler. Mutex#lock raises an error there, but try_lock works.
+  class Lock
+    def initialize
+      @mutex = Mutex.new
+    end
+
+    def synchronize
+      locked = @mutex.try_lock
+      # A handler can interrupt the section that its own thread is in.
+      until locked || @mutex.owned?
+        Thread.pass
+        locked = @mutex.try_lock
+      end
+      yield
+    ensure
+      @mutex.unlock if locked
+    end
+  end
+
   class Probe
     MAX_SAMPLES = 3
 
@@ -392,7 +411,7 @@ module Ripr
       @evaluations = Hash.new(0)
       @load_reached = {}
       @settled = {}
-      @mutex = Mutex.new
+      @mutex = Lock.new
     end
 
     def reach(site)

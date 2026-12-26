@@ -57,7 +57,7 @@ module Ripr
         @tests = tests.to_h { |test| [test, true] }
         @observations = {}
         @remaining = MAX_OBSERVATIONS
-        @lock = Mutex.new
+        @lock = Lock.new
       end
 
       def call(site, value)

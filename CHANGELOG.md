@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Tests that run the code under test in a signal handler no longer fail with "can't be called from trap context".
 - RSpec runs the examples that are most likely to detect a mutation first, also when they are in different groups. It used to run the groups in the order of the files.
 - The GitHub action keeps the results of a run that fails a quality gate and of a second run on the same commit. The next run used to test every mutation again.
 

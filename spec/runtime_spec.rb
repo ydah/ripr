@@ -805,4 +805,34 @@ RSpec.describe "mutation runtime" do
     NilClass.remove_method(:respond_to?)
     Ripr::R.reset
   end
+
+  it "observes code that runs in a signal handler, also while the thread is in an observation" do
+    lock = Ripr::Lock.new
+    probe = Ripr::Probe.new({ 1 => ["mutation"] })
+    Ripr::R.current_test = "handler"
+    previous = trap("USR1") { lock.synchronize { probe.reach(1) } }
+    Process.kill("USR1", Process.pid)
+    expect(probe.snapshot.fetch("reach")).to eq(1 => ["handler"])
+    lock.synchronize { Process.kill("USR1", Process.pid) }
+    expect(probe.snapshot.dig("evaluations", "handler")).to eq(2)
+  ensure
+    trap("USR1", previous || "DEFAULT")
+  end
+
+  it "admits one thread at a time to an observation" do
+    lock = Ripr::Lock.new
+    active = []
+    overlaps = Array.new(4) do
+      Thread.new do
+        Array.new(50) do
+          lock.synchronize do
+            active << 1
+            Thread.pass
+            active.size.tap { active.pop }
+          end
+        end
+      end
+    end.flat_map(&:value)
+    expect(overlaps.uniq).to eq([1])
+  end
 end

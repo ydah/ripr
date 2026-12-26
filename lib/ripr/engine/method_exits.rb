@@ -195,7 +195,7 @@ module Ripr
         @frames = {}.compare_by_identity
         @raised = {}.compare_by_identity
         @calls_remaining = MAX_TOTAL_CALLS
-        @mutex = Mutex.new
+        @mutex = Lock.new
       end
 
       def observe
