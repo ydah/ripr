@@ -152,6 +152,22 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "reports each cause once when spec files fail to load" do
+    Dir.mktmpdir("ripr-load-errors") do |directory|
+      %w[lib spec].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age); age >= 18; end\n")
+      File.write(File.join(directory, "spec/spec_helper.rb"), "require 'missing_library'\n")
+      %w[a b c].each { |name| File.write(File.join(directory, "spec/#{name}_spec.rb"), "require_relative 'spec_helper'\n") }
+      File.write(File.join(directory, "spec/d_spec.rb"), "raise 'another cause'\n")
+
+      _, error, status = command("--framework", "rspec", "--operators", "comparison", directory: directory)
+      expect(status.exitstatus).to eq(4)
+      expect(error.scan("cannot load such file -- missing_library").size).to eq(1)
+      expect(error).to include("The same error occurred while loading 2 more files", "another cause", "# ./spec/spec_helper.rb:1")
+      expect(error).not_to match(%r{lib/ripr|Did you mean|they may share files})
+    end
+  end
+
   {
     "minitest" => ["test/sample_test.rb", "class SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end"],
     "rspec" => ["spec/sample_spec.rb", "RSpec.describe('adult?') { it('accepts 18') { expect(adult?(18)).to be(true) } }"]

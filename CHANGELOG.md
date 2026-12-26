@@ -6,6 +6,7 @@
 
 - Most mutations that time out, such as those that wait forever, are no longer tested again in every run.
 - A mutation that uses far more memory than its tests need is stopped and counts as a timeout, instead of exhausting the memory of the machine.
+- When spec files fail to load, each cause is reported once instead of once for every file.
 - Templates of Rails generators in `lib/generators` are excluded by default.
 - A source file with a syntax error is reported with the line of the first error instead of every parser message.
 

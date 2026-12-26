@@ -20,6 +20,9 @@ module Ripr
         end
       end
 
+      RIPR_ROOT = File.expand_path("../../..", __dir__)
+      private_constant :RIPR_ROOT
+
       attr_reader :load_error
 
       def initialize(test_files, seed: 0, seed_random: false)
@@ -44,12 +47,27 @@ module Ripr
         @output = StringIO.new
         @runner.setup(@output, @output)
         world = ::RSpec.world
-        @load_error = @output.string.strip if world.wants_to_quit || world.non_example_failure
+        @load_error = summarize(@output.string) if world.wants_to_quit || world.non_example_failure
         @groups = world.all_example_groups
         @examples = @groups.flat_map { |group| world.filtered_examples[group] }
         @loaded = true
         self
       end
+
+      # A broken helper fails every spec file, so each cause is shown once, without the frames of ripr and unrelated suggestions.
+      def summarize(output)
+        text = output.gsub(/ - Did you mean\?\n(?: +rspec .*\n)+/, "\n").gsub(/^No examples found\.\n/, "")
+        lines = text.lines.reject { |line| line.start_with?("# #{RIPR_ROOT}/lib/", "# #{RIPR_ROOT}/exe/") }
+        errors = lines.join.split(/^(?=An error occurred while loading )/).map(&:strip).reject(&:empty?)
+        causes = errors.group_by do |error|
+          file = error[/\AAn error occurred while loading (.+?)\.?$/, 1]
+          file ? error.lines.drop(1).reject { |line| line.start_with?("# #{file}:") }.join.strip : error
+        end
+        causes.each_value.map do |same|
+          same.one? ? same.first : "#{same.first}\nThe same error occurred while loading #{same.size - 1} more files"
+        end.join("\n\n")
+      end
+      private :summarize
 
       # RSpec loads these on the first failure, which would happen again in every forked worker.
       def prepare_workers

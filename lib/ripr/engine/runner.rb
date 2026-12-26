@@ -869,6 +869,8 @@ module Ripr
         begin
           result = probe_baseline(adapter, probe_table, ids)
         rescue BaselineFailure => e
+          raise if e.test_ids.empty?
+
           message = "#{e.message}\nIf these tests pass without ripr, they may share files or ports. " \
                     "Remove files that the tests left behind and try --jobs 1"
           raise BaselineFailure.new(message, test_ids: e.test_ids)
