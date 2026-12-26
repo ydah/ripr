@@ -469,7 +469,7 @@ RSpec.describe "ripr command" do
 
       _, error, status = command(*arguments, directory: directory)
       expect(status).not_to be_success
-      expect(error).to include("undefined method 'describe'", "load that file first with --boot spec/spec_helper.rb")
+      expect(error).to include("describe' for main", "load that file first with --boot spec/spec_helper.rb")
       _, error, status = command(*arguments, "--boot", "spec/spec_helper.rb", directory: directory)
       expect(status).to be_success, error
     end
