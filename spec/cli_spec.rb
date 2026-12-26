@@ -152,6 +152,24 @@ RSpec.describe "ripr command" do
     end
   end
 
+  {
+    "minitest" => ["test/sample_test.rb", "class SampleTest < Minitest::Test; def test_adult = assert(check(18)); end"],
+    "rspec" => ["spec/sample_spec.rb", "RSpec.describe('check') { it('accepts 18') { expect(check(18)).to be(true) } }"]
+  }.each do |framework, (path, test)|
+    it "counts a mutation that makes a #{framework} test exit with a failure as detected" do
+      Dir.mktmpdir("ripr-exit") do |directory|
+        FileUtils.mkdir_p([File.join(directory, "lib"), File.join(directory, File.dirname(path))])
+        File.write(File.join(directory, "lib/sample.rb"), "def check(age) = age >= 18 || exit(false)\n")
+        File.write(File.join(directory, path), "require 'sample'\n#{test}\n")
+
+        output, error, status = command("--full", "--framework", framework, "--operators", "comparison", "--reporter", "agent-v2",
+                                        directory: directory)
+        expect(status).to be_success, error
+        expect(JSON.parse(output).fetch("summary")).to include("killed" => 1, "error" => 0)
+      end
+    end
+  end
+
   it "keeps the report and the exit code when the tests register exit hooks" do
     Dir.mktmpdir("ripr-exit-hooks") do |directory|
       %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }

@@ -145,6 +145,11 @@ module Ripr
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         example.run
         ::RSpec.world.wants_to_quit = @stopped = true if !example.exception && @stop&.call
+      rescue SystemExit => e
+        # RSpec stops the whole run with this exit code, so only a failing one shows that something is wrong.
+        raise if e.success?
+
+        raise "the test exited with status #{e.status}"
       ensure
         @executed[example.id] = { "file" => File.expand_path(example.metadata.fetch(:file_path)),
                                   "line" => example.metadata.fetch(:line_number),

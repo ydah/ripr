@@ -106,13 +106,14 @@ module Ripr
       # minitest-hooks runs before_all, after_all, and around_all outside the tests of a class. Running them for each test
       # shows which tests need the code that they call.
       def run_test(klass, method)
+        # Minitest stops the whole run with an exit code of 1 when a test exits.
         return run_one(klass, method) unless defined?(::Minitest::Hooks) && klass.include?(::Minitest::Hooks)
 
         test = nil
         failures = HookFailures.new([])
         klass.with_info_handler(failures) { test = run_one(klass, method) }
         failures.results.first || test
-      rescue StandardError => e
+      rescue StandardError, SystemExit => e
         Crash.new([::Minitest::UnexpectedError.new(e)])
       end
 
