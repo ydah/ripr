@@ -54,6 +54,7 @@ module Ripr
         @inputs = Digest::SHA256.new
         @evaluated = []
         @project_paths = {}
+        @source_files = {}
         @runtime_prefixes = (RbConfig::CONFIG.values_at(*RUNTIME_DIRS) + [File.expand_path("../..", __dir__)]).filter_map do |path|
           "#{File.realpath(path)}/" if path && File.directory?(path)
         end
@@ -80,9 +81,30 @@ module Ripr
           traces << query_trace
           query_trace.enable(target:)
         end
-        trace = TracePoint.new(:call, :b_call, :c_call, :c_return, :script_compiled, &inspect_boot)
-        traces << trace
-        trace.enable(&)
+        # Almost all events of a boot are irrelevant, so each trace drops them with one or two lookups.
+        traces << TracePoint.new(:c_return) do |event|
+          next unless FILESYSTEM.key?(event.defined_class)
+
+          inspect_event(event) unless @opaque
+          traces.reverse_each(&:disable) if @opaque
+        end
+        traces << TracePoint.new(:c_call) do |event|
+          next unless WATCHED.key?(event.method_id) || FILESYSTEM.key?(event.defined_class)
+
+          inspect_event(event) unless @opaque
+          traces.reverse_each(&:disable) if @opaque
+        end
+        traces << TracePoint.new(:script_compiled, &inspect_boot)
+        traces.last(3).each { |trace| trace.enable(target_thread: Thread.current) }
+        # This trace also sees when a tracer starts, so it starts last.
+        calls = TracePoint.new(:call, :b_call) do |event|
+          next unless WATCHED.key?(event.method_id) || source_file(event.path) || FILESYSTEM.key?(event.defined_class)
+
+          inspect_event(event) unless @opaque
+          traces.reverse_each(&:disable) if @opaque
+        end
+        traces << calls
+        calls.enable(&)
       ensure
         traces&.reverse_each(&:disable)
       end
@@ -154,11 +176,17 @@ module Ripr
       end
 
       def observe_source(event)
-        path = event.path
-        return unless path && (@sources[path] || project_path?(path))
+        file = source_file(event.path)
+        @used_sources[file] = true if file
+      end
 
-        file = real_file(path)
-        @used_sources[file] = true if @sources[file]
+      def source_file(path)
+        return unless path
+
+        @source_files.fetch(path) do
+          file = real_file(path) if @sources[path] || project_path?(path)
+          @source_files[path] = (file if @sources[file])
+        end
       end
 
       def observe_input(event)

@@ -6,6 +6,7 @@
 
 - `shard-plan` accepts tests that read files outside the fixtures or start other processes. Each shard runs these tests again without mutations, and stops when their results differ from the plan. `shard-plan` stopped before.
 - A shard that stops because tests differ from the plan names these tests.
+- `--rails` and `--boot` spend less time on observing the start of the application.
 
 ### Fixed
 
