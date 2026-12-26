@@ -71,10 +71,26 @@ module Ripr
         end
 
         def snapshot_paths
-          [@pristine, @ready]
+          [@pristine, @ready].map { |path| comparable(path) }
         end
 
         private
+
+        # Rails records when it created the database, which differs each time CI prepares the same schema.
+        def comparable(snapshot)
+          copy = "#{snapshot}-comparable"
+          FileUtils.cp(snapshot, copy)
+          ::SQLite3::Database.new(copy) do |database|
+            columns = database.table_info("ar_internal_metadata").map { |column| column["name"] } & %w[created_at updated_at]
+            next if columns.empty?
+
+            database.execute("UPDATE ar_internal_metadata SET #{columns.map { |column| "#{column} = ''" }.join(', ')}")
+            database.execute("VACUUM")
+          end
+          copy
+        rescue ::SQLite3::Exception
+          snapshot
+        end
 
         def source(database, root)
           return if database == ":memory:"

@@ -10,6 +10,7 @@
 
 - `--rails` reuses results when `CI` is set and a gem such as Action Mailbox or Devise loads its routes during the start.
 - `--rails` and `--boot` reuse results when a gem defines the same methods in a different order in each run, as Capybara does.
+- `--rails` reuses results when CI creates the SQLite test database again. Only the creation time of the database differs then.
 
 ## 0.6.2 — 2026-12-26
 

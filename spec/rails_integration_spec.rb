@@ -64,6 +64,28 @@ if ENV["RIPR_TEST_RAILS"]
       end
     end
 
+    it "reuses results for a database that differs only in its creation time" do
+      require "sqlite3"
+
+      with_rails_project do |directory|
+        prepare = lambda do |checksum, time|
+          path = File.join(directory, "test.sqlite3")
+          FileUtils.rm_f(path)
+          SQLite3::Database.new(path) do |database|
+            database.execute("CREATE TABLE ar_internal_metadata (key varchar PRIMARY KEY, value varchar, " \
+                             "created_at datetime(6) NOT NULL, updated_at datetime(6) NOT NULL)")
+            database.execute("INSERT INTO ar_internal_metadata VALUES ('schema_sha1', ?, ?, ?)", [checksum, time, time])
+          end
+          cache_snapshot(directory).fetch("metrics").fetch("reused")
+        end
+
+        prepare.call("zero", "2026-01-01 00:00:00.000001") # fills the Bootsnap cache
+        expect(prepare.call("one", "2026-01-01 00:00:00.000001")).to eq(0)
+        expect(prepare.call("one", "2026-01-02 00:00:00.000002")).to eq(1)
+        expect(prepare.call("two", "2026-01-02 00:00:00.000002")).to eq(0)
+      end
+    end
+
     it "reuses independent Rails results across same-layout method body edits" do
       with_rails_project do |directory|
         source = File.join(directory, "app/models/widget.rb")
