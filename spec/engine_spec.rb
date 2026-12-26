@@ -224,6 +224,18 @@ RSpec.describe "mutation execution" do
     expect(raised).to eq("status" => "error", "error" => "RuntimeError: bad \uFFFD")
   end
 
+  it "gives a worker no input, so that it cannot wait for the terminal" do
+    reader, writer = IO.pipe
+    original = $stdin.dup
+    $stdin.reopen(reader)
+    result = Ripr::Engine::Child.call(timeout_ms: 2000) { { "input" => $stdin.read } }
+
+    expect(result).to eq("input" => "")
+  ensure
+    $stdin.reopen(original)
+    [reader, writer, original].each(&:close)
+  end
+
   it "converts a worker's SystemExit to a structured result with its explanation" do
     result = Ripr::Engine::Child.call(timeout_ms: 1000) { raise SystemExit.new(9, "worker requested shutdown") }
     expect(result).to eq("status" => "error", "error" => "SystemExit: worker requested shutdown")

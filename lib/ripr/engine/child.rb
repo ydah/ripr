@@ -75,6 +75,7 @@ module Ripr
         pid = fork do
           reader.close
           Process.setpgid(0, 0)
+          STDIN.reopen(File::NULL) # rubocop:disable Style/GlobalStdStream -- Tests can replace $stdin.
           $stdout.reopen(File::NULL, "w")
           $stderr.reopen(File::NULL, "w")
           @worker = [Process.pid, writer, Mutex.new]

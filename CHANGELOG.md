@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Tests and mutations that read standard input no longer wait for the terminal. They find it empty, as in CI.
 - A mutation that makes a test exit with a failure counts as detected instead of as an error.
 - Exit hooks of the tests, such as those of SimpleCov, no longer change the exit code of ripr or add text to its report.
 - Tests that mock `nil.respond_to?` pass in ripr.
