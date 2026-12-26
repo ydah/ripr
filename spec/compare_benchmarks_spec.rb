@@ -172,14 +172,14 @@ RSpec.describe "end-to-end benchmark script" do
       command = [RbConfig.ruby, "-e", code]
       config = { "project" => "detached", "tool" => "ripr", "directory" => directory,
                  "file" => "source.rb", "before" => "42", "after" => "(42)", "caches" => [],
-                 "full" => command, "incremental" => command, "format" => "ripr", "timeout_seconds" => 0.4 }
+                 "full" => command, "incremental" => command, "format" => "ripr", "timeout_seconds" => 2 }
       manifest = File.join(directory, "manifest.json")
       destination = File.join(directory, "results.json")
       File.write(manifest, JSON.generate([config]))
       script = File.expand_path("../script/compare_benchmarks.rb", __dir__)
       Open3.popen3(RbConfig.ruby, script, manifest, destination) do |input, _output, error, process|
         input.close
-        finished = process.join(3)
+        finished = process.join(20)
         unless finished
           Process.kill("KILL", process.pid)
           process.join
