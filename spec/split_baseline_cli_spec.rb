@@ -72,7 +72,8 @@ RSpec.describe "Baseline split across workers" do
     RUBY
       output, error, status = run_ripr(directory, "--jobs", "2")
       expect(status).to be_success, error
-      expect(error).to include("ripr: baseline tests failed when split across workers and passed in one process")
+      expect(error).to include("ripr: baseline tests failed when split across workers and passed in one process",
+                               "SampleTest#test_b_depends: Expected nil to be truthy.")
       expect(JSON.parse(output).fetch("summary")).to include("killed" => 1)
     end
   end

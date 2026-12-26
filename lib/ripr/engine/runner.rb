@@ -32,11 +32,13 @@ module Ripr
       end
       BASELINE_SLICES_PER_JOB = 2
       MAX_BASELINE_FAILURES = 10
+      MAX_SPLIT_FAILURES = 3
       # The timeout only stops tests that hang. It is separate from the base timeout, which each endless mutation has to use up.
       MIN_BASELINE_TIMEOUT_MS = 600_000
       # The first pattern that matches gives the default Minitest files.
       MINITEST_FILES = ["test/**/*_test.rb", "test/**/{test,spec}_*.rb", "spec/**/*_spec.rb"].freeze
-      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MIN_BASELINE_TIMEOUT_MS, :MINITEST_FILES
+      private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MAX_SPLIT_FAILURES, :MIN_BASELINE_TIMEOUT_MS,
+                       :MINITEST_FILES
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
@@ -895,7 +897,13 @@ module Ripr
                     "Remove files that the tests left behind and try --jobs 1"
           raise BaselineFailure.new(message, test_ids: e.test_ids)
         end
-        @warnings << "baseline tests failed when split across workers and passed in one process; check for tests that depend on each other"
+        failures = results.flat_map { |failed| failed.fetch("failures", []) }.select { |failure| failure["id"] }
+        shown = failures.first(MAX_SPLIT_FAILURES).map do |failure|
+          "\n#{failure['id']}: #{failure['message'].to_s.strip.lines.first.to_s.chomp}"
+        end
+        shown << "\nand #{failures.size - shown.size} more" if failures.size > shown.size
+        @warnings << "baseline tests failed when split across workers and passed in one process; " \
+                     "check for tests that depend on each other#{shown.join}"
         result
       end
 

@@ -5,6 +5,7 @@
 ### Changed
 
 - When a test requires a helper that is not on the load path, the error names the directory to add with `RUBYLIB`.
+- The warning about tests that pass only in one process names the first tests that failed.
 
 ## 0.6.0 — 2026-12-26
 
