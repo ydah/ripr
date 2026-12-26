@@ -54,6 +54,19 @@ RSpec.describe Ripr::Engine::BootContext do
     ENV.delete("RIPR_BOOT_SECRET")
   end
 
+  it "ignores the variables that CI sets to a new value for each run" do
+    run_id = ENV.fetch("GITHUB_RUN_ID", nil)
+    write("setup.rb", "ENV.to_h\n")
+    fingerprints = %w[1 2].map do |id|
+      ENV["GITHUB_RUN_ID"] = id
+      fingerprint
+    end
+    expect(fingerprints).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
+    expect(fingerprints.uniq.size).to eq(1)
+  ensure
+    ENV["GITHUB_RUN_ID"] = run_id
+  end
+
   it "tracks dirty and untracked configuration, fixtures, schema, and lockfiles" do
     write("setup.rb", "true\n")
     previous = fingerprint

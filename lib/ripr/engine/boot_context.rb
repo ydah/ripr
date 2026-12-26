@@ -3,6 +3,7 @@
 require "digest/sha2"
 require "rbconfig"
 require "securerandom"
+require_relative "../snapshot"
 
 module Ripr
   module Engine
@@ -46,7 +47,7 @@ module Ripr
           "#{File.realpath(path)}/" if path && File.directory?(path)
         end
         @initial_features = $LOADED_FEATURES.dup
-        @before_environment = environment_digest
+        @before_environment = Snapshot.environment_hash
         @observed = false
         @opaque = !project_path?(@boot)
       end
@@ -98,7 +99,8 @@ module Ripr
         return unless files
 
         database = sqlite_snapshots&.map { |path| digest_file(path) }
-        digest([@root, @rails, boot, files, @inputs.hexdigest, @before_environment, environment_digest, database, $LOAD_PATH.map(&:dup)])
+        digest([@root, @rails, boot, files, @inputs.hexdigest, @before_environment, Snapshot.environment_hash, database,
+                $LOAD_PATH.map(&:dup)])
       rescue SystemCallError, IOError, TypeError
         nil
       end
@@ -271,10 +273,6 @@ module Ripr
 
       def digest_file(path)
         Digest::SHA256.file(path).hexdigest
-      end
-
-      def environment_digest
-        digest(ENV.to_a.sort)
       end
 
       def digest(value)
