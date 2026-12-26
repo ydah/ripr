@@ -358,6 +358,7 @@ module Ripr
         probe_table = @table.slice(*selection.observed.map(&:site).uniq)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         environment_hash = Snapshot.environment_hash
+        warn_enabled_yjit
         if @config[:boot] || @config[:rails]
           require_relative "boot_context"
           @boot_context = BootContext.new(boot: @config[:boot], rails: @config[:rails], source_paths: @sources.keys)
@@ -487,6 +488,14 @@ module Ripr
         @rails&.close
         R.reset
         previous_ripr.nil? ? ENV.delete("RIPR") : ENV["RIPR"] = previous_ripr
+      end
+
+      # Each worker compiles the code again and ends before that pays off, unless the tests are heavy.
+      def warn_enabled_yjit
+        return unless defined?(RubyVM::YJIT) && RubyVM::YJIT.enabled?
+
+        @warnings << "YJIT is enabled, which makes runs with short tests two to three times slower; " \
+                     "remove --yjit from RUBYOPT or unset RUBY_YJIT_ENABLE"
       end
 
       def load_project(probe, active)

@@ -204,6 +204,25 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "warns when YJIT is enabled for the whole run" do
+    skip "this Ruby has no YJIT" unless defined?(RubyVM::YJIT)
+
+    Dir.mktmpdir("ripr-yjit") do |directory|
+      %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age); age >= 18; end\n")
+      File.write(File.join(directory, "test/sample_test.rb"),
+                 "require 'sample'\nclass SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end\n")
+
+      errors = %w[--yjit --disable-yjit].map do |option|
+        env = { "RUBYOPT" => [ENV.fetch("RUBYOPT", nil), option].compact.join(" ") }
+        _, error, status = command("--full", "--operators", "comparison", directory: directory, env: env)
+        expect(status).to be_success, error
+        error
+      end
+      expect(errors.map { |error| error.include?("ripr: YJIT is enabled") }).to eq([true, false])
+    end
+  end
+
   it "keeps the report and the exit code when the tests register exit hooks" do
     Dir.mktmpdir("ripr-exit-hooks") do |directory|
       %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }

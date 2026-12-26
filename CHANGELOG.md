@@ -4,6 +4,7 @@
 
 ### Added
 
+- ripr warns when YJIT is enabled with `RUBYOPT` or `RUBY_YJIT_ENABLE`, which makes runs with short tests two to three times slower.
 - ripr warns when tracked files changed during the run, for example fixtures that several tests write at the same time.
 
 ### Changed
