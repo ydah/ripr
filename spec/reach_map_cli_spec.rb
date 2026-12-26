@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 12
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 13
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -288,7 +288,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 11
+      map.fetch("runtime")["reach_observer"] = 12
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 
@@ -445,8 +445,8 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
-  it "marks a boot with more than 10000 file observations opaque" do
-    files = { "boot.rb" => "10_001.times { File.exist?('missing.txt') }\n",
+  it "marks a boot with more than 100,000 file observations opaque" do
+    files = { "boot.rb" => "100_001.times { File.exist?('missing.txt') }\n",
               "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
     with_project(files) do |directory|
       _, error, status = capture(directory, "--boot", "boot.rb")

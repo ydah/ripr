@@ -6,6 +6,10 @@
 
 - `--rails` reuses results of applications that use PostgreSQL. ripr compares the contents of the test database, the server settings, and the extensions.
 
+### Fixed
+
+- `--reach-map` selects tests in Rails applications that read the time zones at the start or read files with `Pathname` on Ruby 4.0. It ran the full baseline before.
+
 ## 0.6.3 — 2026-12-26
 
 ### Changed

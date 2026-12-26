@@ -50,7 +50,7 @@ module Ripr
       EFFECT_NAMES = (FILE_METHODS + REFLECTIVE_CALLS + PROCESS_CALLS + INSPECTIONS.values.flatten +
                        %i[enable disable set_trace_func add_trace_func]).to_h { |name| [name, true] }.freeze
       LOADER_PATH = File.expand_path("../loader.rb", __dir__)
-      MAX_LOAD_INPUTS = 10_000
+      MAX_LOAD_INPUTS = 100_000
       MAX_LOAD_STRING_BYTES = 2 * 1024 * 1024
       MAX_LOAD_BYTES = 16 * 1024 * 1024
 
@@ -77,7 +77,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 12, "environment_hash" => Snapshot.environment_hash,
+                     "ripr" => Ripr::VERSION, "reach_observer" => 13, "environment_hash" => Snapshot.environment_hash,
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -429,6 +429,8 @@ module Ripr
 
         if FILE_CALLS[name] && file_owner?(event.defined_class)
           indirect_read = CONTENT_READS.include?(name)
+          # Ruby 4.0 defines Pathname in Ruby. The File and Dir calls below it are observed.
+          return if event.event == :call && event.path.start_with?("<internal:pathname")
           return if event.path == LOADER_PATH || !project_invocation?(event.path, indirect_read:)
 
           if %i[call return].include?(event.event) && builtin_directory_query?(event)

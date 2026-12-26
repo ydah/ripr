@@ -1294,6 +1294,24 @@ RSpec.describe "ripr reach-map selection" do
     end
   end
 
+  { "Pathname" => 'Pathname.new("settings.txt").read',
+    "more than 10,000 reads" => '10_001.times { File.size("settings.txt") }' }.each do |description, statement|
+    it "selects tests after loading reads a file with #{description}" do
+      files = { "settings.txt" => "one", "test/sample_test.rb" => "require 'pathname'\n#{statement}\n#{minitest}" }
+      with_project(files) do |directory|
+        base = capture(directory)
+        write(directory, "lib/sample.rb", source.sub("3 + 2", "4 + 2"))
+        expect(baseline_count(select_report(directory, base))).to eq(1)
+
+        write(directory, "settings.txt", "three")
+        result = select_report(directory, base) do |diagnostic|
+          expect(diagnostic).to include("test discovery or load-time reach changed")
+        end
+        expect(baseline_count(result)).to eq(2)
+      end
+    end
+  end
+
   it "keeps tests that inspect source through Pathname, subprocesses, or copy_stream" do
     observers = [
       'assert_includes(Pathname.new("lib/sample.rb").read, "3 + 2")',
