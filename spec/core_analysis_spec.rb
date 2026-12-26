@@ -352,6 +352,26 @@ RSpec.describe "Core source analysis" do
                                                        "lib/example.rb:5: skipped unsupported singleton receiver")
   end
 
+  it "plans singleton methods that name the enclosing class or module as the receiver" do
+    source = <<~RUBY
+      module Codec
+        def Codec.first; 1; end
+        class Codec::Text
+          def Text.second; 2; end
+          class << Text
+            def third; 3; end
+          end
+          def Codec.fourth; 4; end
+        end
+      end
+    RUBY
+    result = analyze(source, operators: ["integer_literal"])
+    expect(result.fetch(:mutants).map { |mutant| mutant.values_at(:subject, :original) }.uniq).to eq(
+      [["Codec.first", "1"], ["Codec::Codec::Text.second", "2"], ["Codec::Codec::Text.third", "3"]]
+    )
+    expect(result.fetch(:warnings)).to eq(["lib/example.rb:8: skipped unsupported singleton receiver"])
+  end
+
   it "recognizes core deferred constructors and keeps unrelated call blocks in their enclosing context" do
     source = <<~RUBY
       class Example

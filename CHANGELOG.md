@@ -4,6 +4,7 @@
 
 ### Changed
 
+- ripr mutates singleton methods that name their own class or module as the receiver, such as `def Codec.parse` in `module Codec`. It used to skip them.
 - When a test requires a helper that is not on the load path, the error names the directory to add with `RUBYLIB`.
 - The warning about tests that pass only in one process names the first tests that failed.
 - RSpec suites take less time. A run of a few examples no longer visits every example group.

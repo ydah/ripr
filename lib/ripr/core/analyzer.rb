@@ -72,7 +72,7 @@ module Ripr
       end
 
       def discover(node, namespace, singleton, ast_path = nil, parent = nil)
-        return if excluded?(node)
+        return if excluded?(node, namespace)
 
         case node
         when Prism::ClassNode, Prism::ModuleNode
@@ -299,7 +299,7 @@ module Ripr
         end
       end
 
-      def excluded?(node)
+      def excluded?(node, namespace = [])
         if node.is_a?(Prism::DefinedNode)
           skip(node.value.location, "defined? operand requires its original syntax")
           return true
@@ -309,7 +309,8 @@ module Ripr
                    when Prism::DefNode then node.receiver
                    when Prism::SingletonClassNode then node.expression
                    end
-        return false unless receiver && !receiver.is_a?(Prism::SelfNode)
+        return false if receiver.nil? || receiver.is_a?(Prism::SelfNode)
+        return false if receiver.is_a?(Prism::ConstantReadNode) && namespace.last&.split("::")&.last == receiver.name.to_s
 
         @warnings << "#{@path}:#{node.location.start_line}: skipped unsupported singleton receiver"
         skip(node.location, "unsupported singleton receiver")
