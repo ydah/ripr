@@ -152,6 +152,24 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "keeps the report and the exit code when the tests register exit hooks" do
+    Dir.mktmpdir("ripr-exit-hooks") do |directory|
+      %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), "def adult?(age); age >= 18; end\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        at_exit { puts "coverage report"; exit 2 }
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test; def test_adult = assert(adult?(18)); end
+      RUBY
+
+      output, error, status = command("--full", "--operators", "comparison", "--reporter", "agent-v2", directory: directory)
+      expect(JSON.parse(output).fetch("summary")).to include("killed" => 1)
+      expect(error).to include("coverage report")
+      expect(status.exitstatus).to eq(0)
+    end
+  end
+
   it "reports each cause once when spec files fail to load" do
     Dir.mktmpdir("ripr-load-errors") do |directory|
       %w[lib spec].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }

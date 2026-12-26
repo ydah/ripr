@@ -12,6 +12,7 @@
 
 ### Fixed
 
+- Exit hooks of the tests, such as those of SimpleCov, no longer change the exit code of ripr or add text to its report.
 - Tests that mock `nil.respond_to?` pass in ripr.
 - A mutation in an endless loop is tested again after a change to a file that only the mutated code loads.
 
