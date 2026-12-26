@@ -54,6 +54,11 @@ RSpec.describe Ripr::Engine::BootContext do
     ENV.delete("RIPR_BOOT_SECRET")
   end
 
+  it "keeps a boot eligible that evaluates blocks and reads the current thread" do
+    write("setup.rb", "Class.new.class_eval { def value = 1 }\n''.instance_eval { size }\nThread.current[:ripr_boot] = nil\n")
+    expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+  end
+
   it "ignores the variables that CI sets to a new value for each run" do
     run_id = ENV.fetch("GITHUB_RUN_ID", nil)
     write("setup.rb", "ENV.to_h\n")
@@ -211,6 +216,16 @@ RSpec.describe Ripr::Engine::BootContext do
       write("setup.rb", "load #{library.dump}\n")
       expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
 
+      write(library, "Class.new.class_eval($ripr_boot_script)\n")
+      definitions = ["def value = 1", "def value = 2"].map do |script|
+        $ripr_boot_script = script # rubocop:disable Style/GlobalVars
+        fingerprint
+      end
+      expect(definitions).to match([a_string_matching(/\A[a-f0-9]{64}\z/)] * 2)
+      expect(definitions.uniq.size).to eq(2)
+      write(library, "eval('true')\n")
+      expect(fingerprint).to be_nil
+
       helper = File.join(dependency, "helper.rb")
       write(helper, "true\n")
       write("setup.rb", "load #{helper.dump}\n")
@@ -219,8 +234,9 @@ RSpec.describe Ripr::Engine::BootContext do
   end
 
   it "leaves dynamic processes, application time, randomness, and string evaluation opaque" do
-    operations = ["system(RbConfig.ruby, '-e', 'exit 0')", "Time.now", "eval('true')",
-                  "[1, 2].sample", "[1, 2].shuffle", "[1, 2].shuffle!"]
+    operations = ["system(RbConfig.ruby, '-e', 'exit 0')", "Time.now", "Thread.new {}.join", "eval('true')", "binding.eval('true')",
+                  "String.class_eval('true')", "''.instance_eval('true')", "String.class_eval { Time.now }", "[1, 2].sample",
+                  "[1, 2].shuffle", "[1, 2].shuffle!"]
     operations.each do |code|
       write("setup.rb", "#{code}\n")
       expect(fingerprint).to be_nil

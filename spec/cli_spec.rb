@@ -470,8 +470,12 @@ RSpec.describe "ripr command" do
       _, error, status = command(*arguments, directory: directory)
       expect(status).not_to be_success
       expect(error).to include("describe' for main", "load that file first with --boot spec/spec_helper.rb")
-      _, error, status = command(*arguments, "--boot", "spec/spec_helper.rb", directory: directory)
-      expect(status).to be_success, error
+      outputs = Array.new(2) do
+        output, error, status = command(*arguments.drop(1), "--boot", "spec/spec_helper.rb", directory: directory)
+        expect(status).to be_success, error
+        output
+      end
+      expect(outputs).to match([include("Reused 0"), include("Reused 1")])
     end
   end
 

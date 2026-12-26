@@ -22,7 +22,6 @@ module Ripr
       ARRAY_RANDOM = %i[sample shuffle shuffle!].freeze
       RUNTIME_EFFECTS = (%i[now current today new at clock_gettime random_number rand srand
                             uuid hex bytes urandom pid ppid] + ARRAY_RANDOM).freeze
-      REFLECTION = %i[eval class_eval module_eval instance_eval].freeze
       NETWORK = %i[new open start connect connect_nonblock bind listen accept accept_nonblock tcp udp getaddrinfo
                    gethostbyname send recv].freeze
       ISEQ = RubyVM::InstructionSequence
@@ -125,6 +124,8 @@ module Ripr
 
       def observe_script(event)
         if (script = event.eval_script)
+          # Gems define methods with class_eval and module_eval. The digest of the script is enough for these.
+          @opaque = project_path?(event.path) || (%i[eval instance_eval].include?(event.method_id) && !!project_invocation?(event.path))
           @inputs << digest(script)
         else
           iseq = event.instruction_sequence
@@ -194,17 +195,13 @@ module Ripr
         if (FILESYSTEM.include?(owner) && !SAFE_FILESYSTEM.include?(call)) || (owner == Kernel && call == :open)
           return !!project_invocation?(event.path)
         end
-        return false unless RUNTIME_EFFECTS.include?(call) || REFLECTION.include?(call)
-        return false unless project_invocation?(event.path)
+        return false unless RUNTIME_EFFECTS.include?(call) && project_invocation?(event.path)
 
-        if REFLECTION.include?(call)
-          [Kernel, Kernel.singleton_class, Module, BasicObject, Binding].include?(owner)
-        else
-          [Time, Process, Random, Thread, ::SecureRandom].any? { |type| SAME.bind_call(type, receiver) } ||
-            (defined?(::Date) && SAME.bind_call(::Date, receiver)) || (defined?(::DateTime) && SAME.bind_call(::DateTime, receiver)) ||
-            (KERNEL_RANDOM_OWNERS.include?(owner) && %i[rand srand].include?(call)) ||
-            (owner == Array && ARRAY_RANDOM.include?(call))
-        end
+        [Time, Process, Random, ::SecureRandom].any? { |type| SAME.bind_call(type, receiver) } ||
+          (call != :current && SAME.bind_call(Thread, receiver)) ||
+          (defined?(::Date) && SAME.bind_call(::Date, receiver)) || (defined?(::DateTime) && SAME.bind_call(::DateTime, receiver)) ||
+          (KERNEL_RANDOM_OWNERS.include?(owner) && %i[rand srand].include?(call)) ||
+          (owner == Array && ARRAY_RANDOM.include?(call))
       end
 
       def source_inspection?(event, owner, call)
