@@ -565,13 +565,19 @@ module Ripr
         end
       end
 
-      def lit(site, *values)
+      # A literal has at most three variants. A splat would allocate an array at every evaluation.
+      def lit(site, original, first = nil, second = nil, third = nil)
         @probe&.reach(site)
         spend
-        return values[0] unless site == @active_site
+        return original unless site == @active_site
 
         hit
-        values[@active_variant]
+        case @active_variant
+        when 0 then original
+        when 1 then first
+        when 2 then second
+        else third
+        end
       end
 
       def cond(site, value)

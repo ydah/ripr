@@ -55,6 +55,22 @@ RSpec.describe "mutation runtime" do
                                ])
   end
 
+  it "allocates no objects around code without a mutation, so that tests of allocations pass" do
+    start_probe
+    Ripr::R.current_test = "SampleTest#test_allocations"
+    evaluate = lambda do
+      Ripr::R.lit(site, 5, 6, 4, 0)
+      Ripr::R.cond(site, true)
+      Ripr::R.ret(site, nil)
+      Ripr::R.on?(site)
+    end
+    evaluate.call
+    before = GC.stat(:total_allocated_objects)
+    100.times { evaluate.call }
+
+    expect(GC.stat(:total_allocated_objects) - before).to be < 10
+  end
+
   it "clears an active mutation, probe, and current test when starting a new run" do
     start_probe
     Ripr::R.activate(site, 1)
