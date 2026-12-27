@@ -59,9 +59,12 @@ module Ripr
                    environment_hash]
         context << boot_digest if booted && !shared_baseline
         # Tests that share files or ports can give wrong results in parallel, so a run with one worker does not reuse those.
-        execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs] == 1,
-                     config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
+        limits = [config[:timeout], config[:jobs] == 1,
+                  config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
+        execution = [@test_hashes, test_ids.sort, *limits]
         @baseline_env_hash = digest([context, probe_sites.sort, @source_hash])
+        # Without the tests, because an edit of a test does not change the results of mutations that only other tests reach.
+        @reuse_hash = digest([@baseline_env_hash, limits])
         @env_hash = digest([@baseline_env_hash, execution])
         if cacheable && graph&.structure_hash && (load_signature = graph.signature(load_dependencies))
           @graph = graph
@@ -80,7 +83,8 @@ module Ripr
 
         return if record.is_a?(Hash) && record["undiagnosed"]
 
-        exact = Core::ReusePlanner.reusable?(record, mutant, env_hash: @env_hash, test_hashes: @test_hashes)
+        env_hash = same_coverage?(record, mutant) ? record["env_hash"] : @env_hash
+        exact = Core::ReusePlanner.reusable?(record, mutant, env_hash:, test_hashes: @test_hashes)
         return unless exact || reusable_graph?(record, mutant, probe)
         return unless valid_record?(record)
 
@@ -135,7 +139,8 @@ module Ripr
 
         records = @previous.fetch("mutants", {}).select do |id, record|
           method_hash = @method_hashes[id]
-          method_hash && valid_record?(record) && record["env_hash"] == @env_hash && record["method_hash"] == method_hash
+          method_hash && valid_record?(record) && [record["env_hash"] == @env_hash, record["reuse_hash"] == @reuse_hash].any? &&
+            record["method_hash"] == method_hash
         end
         if !records.empty? || results.any? { |result| result["reused"] }
           worker_load_inputs = self.class.merge_load_inputs!(@previous.fetch("worker_load_inputs", {}).dup, worker_load_inputs)
@@ -143,7 +148,7 @@ module Ripr
         results.each do |result|
           next if result.fetch("status") == "pending"
 
-          record = self.class.snapshot_record(result, @env_hash, @test_hashes)
+          record = self.class.snapshot_record(result, @env_hash, @test_hashes).merge("reuse_hash" => @reuse_hash)
           if @graph && result["dependency_hashes"]
             record["graph_context"] = @graph_context
             record["observation_hash"] = observation_hash(result, baseline.fetch("probe"))
@@ -271,22 +276,30 @@ module Ripr
 
       private
 
+      # Whether the tests of this result still are all tests that reach the mutation. Their files are compared separately.
+      def same_coverage?(record, mutant)
+        return false unless valid_record?(record) && record["reuse_hash"] == @reuse_hash
+        return false if [record, mutant].any? { |entry| entry["load_reached"] }
+
+        before, now = [record, mutant].map { |entry| entry["covering_tests"].to_a.map { |test| test.values_at("id", "file") }.sort }
+        !now.empty? && before == now && now.all? { |_id, file| record["tests"].is_a?(Hash) && record["tests"].key?(file) }
+      end
+
+      # Every part of the test files that can change the tests of other files.
       def test_setup_inputs(framework)
         return @test_hashes if @test_hashes.empty?
 
         superclasses = %w[Minitest::Test]
         superclasses << "ActiveSupport::TestCase" if defined?(::ActiveSupport::TestCase)
-        return @test_hashes unless TestDeclarations.safe_registration?(framework, superclasses)
-
-        previous, old_hashes = @previous.values_at("test_setup_inputs", "test_hashes")
-        paths = nil
-        @test_hashes.reject do |path, checksum|
-          if previous.is_a?(Hash) && old_hashes.is_a?(Hash) && old_hashes[path] == checksum
-            !previous.key?(path)
-          else
-            paths ||= @test_hashes.keys.map { |file| File.realpath(file) }
-            source = File.binread(path)
-            Digest::SHA256.hexdigest(source) == checksum && TestDeclarations.standalone?(source, path:, test_files: paths)
+        standalone = TestDeclarations.safe_registration?(framework, superclasses)
+        separate = TestDeclarations.separate_tests?(framework)
+        paths = @test_hashes.keys.map { |file| File.realpath(file) } if standalone
+        @test_hashes.each_with_object({}) do |(path, checksum), inputs|
+          source = File.binread(path)
+          if Digest::SHA256.hexdigest(source) != checksum
+            inputs[path] = checksum
+          elsif !standalone || !TestDeclarations.standalone?(source, path:, test_files: paths)
+            inputs[path] = separate ? Digest::SHA256.hexdigest(TestDeclarations.setup_source(source)) : checksum
           end
         end
       end

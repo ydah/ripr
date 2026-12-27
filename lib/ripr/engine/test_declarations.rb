@@ -16,6 +16,76 @@ module Ripr
         end
       end
 
+      # The part of a test file that runs when Ruby loads it, and the helpers of its tests. Tests in other files depend only on
+      # this part, because the body of a test runs only with that test.
+      def self.setup_source(source)
+        source = source.b
+        parsed = Prism.parse(source)
+        return source if parsed.failure?
+
+        magic = parsed.magic_comments.map { |comment| comment.key_loc.start_offset }
+        comments = parsed.comments.map(&:location).reject do |location|
+          magic.any? { |offset| offset.between?(location.start_offset, location.end_offset) }
+        end
+        tests = test_locations(parsed.value.statements)
+        kept = +"".b
+        position = 0
+        (tests + comments).sort_by(&:start_offset).each do |location|
+          next if location.start_offset < position
+
+          kept << source.byteslice(position...location.start_offset)
+          position = location.end_offset
+          # A comment on its own line goes with its line. Everything else goes with the space before it.
+          if comments.include?(location) && kept.sub!(/(\A|\n)[ \t]*\z/, '\1')
+            position += 1 if source.getbyte(position) == 10
+          else
+            kept.rstrip!
+          end
+        end
+        kept << source.byteslice(position..)
+      end
+
+      # Whether Ruby and the framework do nothing else when a class or group declares one more test.
+      def self.separate_tests?(framework)
+        return safe_registration?(framework, []) if framework == "rspec"
+
+        defined?(::Minitest::Runnable) && ::Minitest::Runnable.runnables.all? { |klass| klass.method(:method_added).owner == Module }
+      end
+
+      def self.test_locations(statements)
+        return [] unless statements.is_a?(Prism::StatementsNode)
+
+        statements.body.flat_map do |node|
+          case node
+          when Prism::ModuleNode then test_locations(node.body)
+          when Prism::ClassNode
+            test_class?(node) ? tests(node.body) { |child| minitest_method?(child, examples_only: true) } : []
+          when Prism::CallNode
+            example_group?(node) ? tests(node.block.body) { |child| example?(child) } + test_locations(node.block.body) : []
+          else []
+          end
+        end
+      end
+
+      def self.tests(statements, &)
+        statements.is_a?(Prism::StatementsNode) ? statements.body.select(&).map(&:location) : []
+      end
+
+      # Other classes can have a method with the name of a test that code in another file calls.
+      def self.test_class?(node)
+        !node.superclass.nil? && [node.constant_path, node.superclass].any? { |name| name.location.slice.match?(/Test(?:s|Case)?\z/) }
+      end
+
+      def self.example_group?(node)
+        [nil, "RSpec"].include?(node.receiver&.location&.slice) && %i[describe context].include?(node.name) &&
+          node.block.is_a?(Prism::BlockNode)
+      end
+
+      def self.example?(node)
+        node.is_a?(Prism::CallNode) && !node.receiver && %i[it example specify].include?(node.name) &&
+          (node.arguments.nil? || literal_argument(node)) && node.block.is_a?(Prism::BlockNode)
+      end
+
       def self.literal_require(node)
         literal_argument(node) if node.is_a?(Prism::CallNode) && !node.receiver && !node.block && node.name == :require
       end
@@ -114,7 +184,8 @@ module Ripr
         args = node.arguments&.arguments
         args.first.unescaped if args&.size == 1 && args.first.is_a?(Prism::StringNode)
       end
-      private_class_method :ordinary_import?, :minitest_method?, :literal_argument, :standard_hook?, :loaded_constant
+      private_class_method :test_locations, :tests, :test_class?, :example_group?, :example?, :ordinary_import?, :minitest_method?,
+                           :literal_argument, :standard_hook?, :loaded_constant
     end
   end
 end

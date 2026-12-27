@@ -203,7 +203,8 @@ RSpec.describe Ripr::Engine::ResultCache do
     cache.write([result], baseline, {})
     original = Ripr::Snapshot.new.read
     changes = [
-      { "method_hash" => "different-method" }, { "env_hash" => "different-environment" }, { "observed" => [1] }
+      { "method_hash" => "different-method" }, { "observed" => [1] },
+      { "env_hash" => "different-environment", "reuse_hash" => "different-environment" }
     ]
     changes.each do |damage|
       Ripr::Snapshot.new.write(original)
@@ -214,6 +215,19 @@ RSpec.describe Ripr::Engine::ResultCache do
     Ripr::Snapshot.new.write(original)
     cache({}, method_hashes: {}).write([], baseline, {})
     expect(Ripr::Snapshot.new.read.fetch("mutants")).to be_empty
+  end
+
+  it "keeps records after an edit of a test and reuses those that only unchanged tests reach" do
+    cache.write([result], baseline, {})
+    edit_snapshot { |data| data.fetch("mutants").fetch(mutant.fetch("full_id"))["env_hash"] = "other-tests" }
+    cache.write([], baseline, {})
+    current = result.slice(*mutant.keys, "covering_tests")
+    expect(cache.result_for(current)).to include("status" => "killed", "reused" => true)
+    expect(cache.result_for(current.merge("covering_tests" => [test, test.merge("id" => "BoundaryTest#test_new")]))).to be_nil
+    expect(cache.result_for(current.merge("load_reached" => true))).to be_nil
+
+    File.write(test.fetch("file"), "class BoundaryTest; def test_adult = nil; end\n")
+    expect(cache.result_for(current)).to be_nil
   end
 
   { verify_not_infected: "not_infected", verify_killed: "killed" }.each do |option, status|

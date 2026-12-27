@@ -134,7 +134,8 @@ module Ripr
         traces&.reverse_each(&:disable)
       end
 
-      def fingerprint(sqlite_snapshots: nil)
+      # The result cache compares the part of the test files that has an effect on other tests.
+      def fingerprint(sqlite_snapshots: nil, test_paths: [])
         return unless @observed && !@opaque
 
         @obstacle = ("ripr cannot compare the contents of the test database" if @rails && !sqlite_snapshots)
@@ -146,6 +147,7 @@ module Ripr
         features = ($LOADED_FEATURES - @initial_features).filter_map { |path| real_file(path) unless path.start_with?(ENCODINGS) }
         return unless features.all? { |path| known_script?(path) }
 
+        tests = test_paths.to_h { |path| [real_file(path), true] }
         files = input_files(boot, features).map do |path|
           from_boot = @scripts[path]
           if @sources[path] && !@used_sources[path] && path != boot
@@ -154,7 +156,7 @@ module Ripr
             current = digest_file(path)
             break if from_boot && from_boot != current
 
-            [path, current]
+            [path, tests[path] ? nil : current]
           end
         end
         return unless files

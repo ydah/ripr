@@ -389,7 +389,7 @@ module Ripr
             prepare_rails_workers(workers, observer:)
           end
           verify_reach_setup_inputs!(inputs)
-          boot_digest = @boot_context&.fingerprint(sqlite_snapshots: @rails&.cache_snapshot_paths)
+          boot_digest = @boot_context&.fingerprint(sqlite_snapshots: @rails&.cache_snapshot_paths, test_paths: @test_files)
           if !@sharding && (obstacle = @boot_context&.obstacle)
             @warnings << "results of this run cannot be reused: #{obstacle}"
           end

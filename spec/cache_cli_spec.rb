@@ -648,7 +648,7 @@ RSpec.describe "incremental ripr commands" do
       RUBY
       command(directory)
       data = snapshot(directory)
-      expect(data.fetch("metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 1, "reused" => 0)
+      expect(data.fetch("metrics")).to include("baseline_reused" => true, "baseline_tests_run" => 1, "reused" => 1)
       unused = data.fetch("mutants").values.find { |mutant| mutant.fetch("subject") == "Sample.unused" }
       expect(unused.fetch("status")).to eq("killed")
       expect(data.fetch("baseline").fetch("tests").keys).to include("SampleTest#test_adult", "BoundaryTest#test_unused_boundary")
@@ -660,6 +660,48 @@ RSpec.describe "incremental ripr commands" do
       expect(data.fetch("baseline").fetch("tests").keys).to eq(["SampleTest#test_adult"])
       observed_left = data.fetch("baseline").fetch("probe").fetch("samples").values.flatten(1).map(&:first)
       expect(observed_left).not_to include(18)
+    end
+  end
+
+  it "tests again only mutations that an edited test reaches, unless the edit changes shared setup" do
+    with_project do |directory|
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.adult?(age); age >= 18; end
+          def self.senior?(age); age >= 65; end
+        end
+      RUBY
+      File.unlink(File.join(directory, "test/sample_test.rb"))
+      File.write(File.join(directory, "test/helper.rb"), "require 'minitest/autorun'\nrequire_relative '../lib/sample'\n")
+      %w[adult senior].each do |name|
+        File.write(File.join(directory, "test/#{name}_test.rb"), <<~RUBY)
+          require_relative "helper"
+          class #{name.capitalize}Test < Minitest::Test
+            def setup = @age = 80
+            def test_#{name}
+              assert Sample.#{name}?(@age)
+            end
+          end
+        RUBY
+      end
+      statuses = lambda do |*options|
+        command(directory, *options)
+        data = snapshot(directory)
+        [data.fetch("mutants").values.to_h { |mutant| mutant.values_at("subject", "status") }, data.fetch("metrics").fetch("reused")]
+      end
+      expect(statuses.call).to eq([{ "Sample.adult?" => "not_infected", "Sample.senior?" => "not_infected" }, 0])
+
+      senior = File.join(directory, "test/senior_test.rb")
+      File.write(senior, File.read(senior).sub("?(@age)", "?(65)"))
+      updated, reused = statuses.call
+      expect(reused).to eq(1)
+      expect(updated).to eq({ "Sample.adult?" => "not_infected", "Sample.senior?" => "killed" })
+      expect(statuses.call("--full").first).to eq(updated)
+
+      File.write(senior, "class AdultTest < Minitest::Test\n  def setup = @age = 18\nend\n", mode: "a")
+      updated, reused = statuses.call
+      expect(reused).to eq(0)
+      expect(updated).to eq({ "Sample.adult?" => "killed", "Sample.senior?" => "killed" })
     end
   end
 
