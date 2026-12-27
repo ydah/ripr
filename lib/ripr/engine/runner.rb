@@ -380,7 +380,7 @@ module Ripr
                           else
                             @config.with_worker_limit { WorkerMemory.limit }
                           end
-          workers = [worker_config[:jobs], selection.observed.length].min
+          workers = worker_config[:jobs]
           if @reach_selection && @rails
             _, compiled = @reach_selection.capture_ruby_inputs { prepare_rails_workers(workers, observer:) }
             ResultCache.merge_load_inputs!(inputs, compiled)
@@ -912,11 +912,11 @@ module Ripr
       # Consecutive slices merged in order give the observations of a run in one process.
       def split_baseline(adapter, probe_table, ids, jobs)
         ordered = ids || adapter.run_order
-        return probe_baseline(adapter, probe_table, ids) if jobs == 1 || ordered.length == 1 || @sharding || @rails
+        return probe_baseline(adapter, probe_table, ids) if jobs == 1 || ordered.length == 1 || @sharding
 
         slices = ordered.each_slice(ordered.length.fdiv(jobs * BASELINE_SLICES_PER_JOB).ceil).to_a
-        outcomes = Child.batch(slices, jobs:, timeout: ->(_) { baseline_timeout_ms }) do |slice|
-          observe_baseline(adapter, probe_table, slice)
+        outcomes = Child.batch(slices, jobs:, timeout: ->(_) { baseline_timeout_ms }) do |slice, slot|
+          observe_baseline(adapter, probe_table, slice, slot:)
         end.to_h
         results = outcomes.values_at(*slices)
         return merge_baselines(results.map { |result| unpack_probe(result) }) if results.all? { |result| result["success"] }
@@ -961,10 +961,10 @@ module Ripr
         end
       end
 
-      def observe_baseline(adapter, probe_table, ids, record_outcomes: false, reach_selection: nil)
+      def observe_baseline(adapter, probe_table, ids, slot: 0, record_outcomes: false, reach_selection: nil)
         probe = Probe.new(probe_table, samples: @config[:samples])
         R.probe = probe
-        run = -> { run_baseline_tests(adapter, ids, record_outcomes:) }
+        run = -> { run_baseline_tests(adapter, ids, slot:, record_outcomes:) }
         if reach_selection
           result, compiled = reach_selection.capture_ruby_inputs(&run)
           result["reach_inputs_match"] = result["success"] && reach_selection.matching_ruby_inputs?(compiled) &&
@@ -1031,7 +1031,7 @@ module Ripr
         raise BaselineFailure.new("baseline failed: #{lines.join("\n")}", test_ids: test_ids)
       end
 
-      def run_baseline_tests(adapter, test_ids, record_outcomes: false)
+      def run_baseline_tests(adapter, test_ids, slot: 0, record_outcomes: false)
         run = if record_outcomes
                 -> { BaselineStability.capture { adapter.run(test_ids, record_outcomes: true) } }
               elsif @sharding
@@ -1039,7 +1039,7 @@ module Ripr
               else
                 -> { adapter.run(test_ids) }
               end
-        @rails ? @rails.with_worker(0, &run) : run.call
+        @rails ? @rails.with_worker(slot, &run) : run.call
       end
 
       def prepare_rails_workers(count, observer:)

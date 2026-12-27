@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `--rails` runs the tests without mutations in parallel, with the number of workers of `--jobs` and a database for each worker. It used one process before.
+
 ## 0.7.1 — 2026-12-27
 
 ### Added

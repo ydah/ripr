@@ -224,6 +224,39 @@ if ENV["RIPR_TEST_RAILS"]
       expect(diagnosis_slots.values).to contain_exactly(['""'], ['"2"'])
     end
 
+    it "splits the baseline across Rails workers with separate databases" do
+      status, report, tests = run_fixture(<<~'RUBY')
+        require "ripr/cli"
+        require "stringio"
+
+        File.write("test/widget_test.rb", <<~'TEST')
+          require_relative "../config/environment"
+          require "rails/test_help"
+
+          class WidgetTest < ActiveSupport::TestCase
+            self.use_transactional_tests = false
+
+            %w[first second].each do |name|
+              define_method("test_#{name}") do
+                labels = Widget.order(:id).pluck(:label)
+                Widget.create!(label: name, stock: 1)
+                File.write("tests.log", "#{ENV.fetch('TEST_ENV_NUMBER')}:#{labels.join(',')}\n", mode: "a")
+                assert Widget.new(stock: 1).stocked?
+              end
+            end
+          end
+        TEST
+
+        output = StringIO.new
+        status = Ripr::CLI.start(%w[--rails --jobs 2 --operators comparison --reporter agent], stdout: output)
+        puts JSON.generate([status, JSON.parse(output.string), File.readlines("tests.log", chomp: true)])
+      RUBY
+
+      expect(status).to eq(0)
+      expect(report.dig("run", "metrics")).to include("baseline_tests_run" => 2)
+      expect(tests.first(2)).to contain_exactly(":booted", "2:booted")
+    end
+
     it "restores the same Rails test database and worker identity on repeated baselines" do
       code, report, created_test_database = run_fixture(<<~RUBY)
         require "ripr/cli"
