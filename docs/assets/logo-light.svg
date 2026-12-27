@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 64" role="img" aria-label="ripr">
-  <polygon points="14,10 32,10 29,22 35,31 30,43 32,58 4,24" fill="#CC342D"/>
-  <polygon points="36,7 54,7 64,21 36,55 34,40 39,28 33,19" fill="#E8604C"/>
-  <path d="M4 24H29.7M14 10L20 24L31.5 56" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="1.5" stroke-linejoin="round"/>
-  <path d="M34.6 21H64M54 7L48 21L36 55" fill="none" stroke="#fff" stroke-opacity=".4" stroke-width="1.5" stroke-linejoin="round"/>
-  <g fill="none" stroke="#1F2328" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" transform="translate(84 0)">
-    <path d="M4 50V22M4 34C4 26 10 22 18 22"/>
-    <path d="M30 50V22"/>
-    <path d="M42 60V22M42 36A13 13 0 1 1 68 36A13 13 0 1 1 42 36"/>
-    <path d="M80 50V22M80 34C80 26 86 22 94 22"/>
+  <rect width="64" height="64" rx="15" fill="#E0332B"/>
+  <g transform="translate(4.5 3.2) scale(.86)" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round">
+    <polygon points="45.2,14.6 46.8,14.6 56.8,26.6 32.8,51.6 28.1,46.7"/>
+    <polygon points="17.2,17.4 36.9,17.4 22.2,45 7.2,29.4"/>
   </g>
-  <circle cx="114" cy="11" r="4.5" fill="#1F2328"/>
+  <g fill="none" stroke="#1F2328" stroke-width="6.5" transform="translate(80 0)">
+    <path d="M4 49V21M4 35A11 11 0 0 1 15 24H19"/>
+    <path d="M31 49V21"/>
+    <path d="M45 61V21"/>
+    <circle cx="58" cy="35" r="11.5"/>
+    <path d="M84 49V21M84 35A11 11 0 0 1 95 24H99"/>
+  </g>
+  <path d="M111 7l5 5-5 5-5-5z" fill="#E0332B"/>
 </svg>
