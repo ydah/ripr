@@ -5,6 +5,7 @@
 ### Changed
 
 - After you edit a test, ripr repeats only the changed test files in the run without mutations, also when your code runs while the project loads or in background threads. It repeated all tests in this case before.
+- `return_nil` skips methods whose return value no caller uses, such as a method that only enqueues a job. Tests cannot usefully detect these mutations. The score can change. `ripr list mutants --skipped` lists them with the reason `no caller uses the return value`.
 
 ## 0.7.3 — 2026-12-27
 

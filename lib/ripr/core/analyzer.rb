@@ -14,11 +14,12 @@ module Ripr
       CLASS_CONSTRUCTORS = { "Class" => :new, "Module" => :new, "Struct" => :new, "Data" => :define }.freeze
       private_constant :CASE_LITERAL_NODES, :CLASS_CONSTRUCTORS
 
-      def self.call(source, path, operators: OPERATORS, arid_callees: %w[logger.* puts pp warn], static: false, skipped: nil)
-        new(source, path, operators, arid_callees, static, skipped).call
+      def self.call(source, path, operators: OPERATORS, arid_callees: %w[logger.* puts pp warn], static: false, skipped: nil,
+                    unused_returns: {})
+        new(source, path, operators, arid_callees, static, skipped, unused_returns).call
       end
 
-      def initialize(source, path, operators, arid_callees, static, skipped = nil)
+      def initialize(source, path, operators, arid_callees, static, skipped, unused_returns)
         @source = source
         @path = path
         @operators = operators
@@ -30,6 +31,7 @@ module Ripr
         @mutants = []
         @warnings = []
         @skipped = skipped
+        @unused_returns = unused_returns
         @subjects = Hash.new(0)
         @static = 0
         @disabled = {}
@@ -114,10 +116,12 @@ module Ripr
         last = body.body.last if body.is_a?(Prism::StatementsNode)
         return unless last
 
-        discarded = discarded_return(name, singleton)
-        return contextual_variants("return_nil", last, "body.return", context) unless discarded
+        reason = if (discarded = discarded_return(name, singleton)) then "#{discarded} return value is discarded"
+                 elsif node.is_a?(Prism::DefNode) && @unused_returns.key?(name) then "no caller uses the return value"
+                 end
+        return contextual_variants("return_nil", last, "body.return", context) unless reason
 
-        skip(last.location, "#{discarded} return value is discarded") if @operators.include?("return_nil")
+        skip(last.location, reason) if @operators.include?("return_nil")
       end
 
       def discarded_return(name, singleton)

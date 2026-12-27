@@ -2,6 +2,7 @@
 
 require_relative "../core/analyzer"
 require_relative "../core/instrumenter"
+require_relative "../core/unused_returns"
 require_relative "../core/classifier"
 require_relative "../runtime"
 require_relative "../loader"
@@ -65,10 +66,11 @@ module Ripr
         @plan_root = Dir.pwd
         paths = source_paths
         reject_missing_sources(paths)
+        unused_returns = @config[:operators].include?("return_nil") ? Core::UnusedReturns.call(paths.map { |path| File.binread(path) }) : {}
         paths.each do |path|
           analysis = Core::Analyzer.call(
             File.binread(path), path,
-            operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped: skipped
+            operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped:, unused_returns:
           )
           source = @sources[path] = analysis.fetch(:source)
           instrument_started = @profile&.now
