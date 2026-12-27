@@ -7,6 +7,9 @@ module Ripr
   module Core
     class Instrumenter
       WRAP_ORDER = %i[binary literal connector condition removal return switch pattern].freeze
+      # The location of these nodes is the whole block.
+      IMPLICIT_PARAMETERS = [Prism::ItParametersNode, Prism::NumberedParametersNode].freeze
+      private_constant :IMPLICIT_PARAMETERS
 
       def self.call(source, path, sites)
         new(source, path, sites).call
@@ -63,7 +66,8 @@ module Ripr
         cursor = location.start_offset
         rendered = {}
         text = +""
-        node.compact_child_nodes.sort_by { |child| child.location.start_offset }.each do |child|
+        children = node.compact_child_nodes.reject { |child| IMPLICIT_PARAMETERS.include?(child.class) }
+        children.sort_by { |child| child.location.start_offset }.each do |child|
           child_location = child.location
           next if child_location.start_offset < cursor || child_location.end_offset > location.end_offset
 

@@ -238,16 +238,31 @@ module Ripr
         slice = node.location.slice
         return unless slice.bytesize <= 120 && slice.valid_encoding? && !slice.match?(/[[:cntrl:]]/)
 
-        if slice.include?("<<")
-          heredoc = node.breadth_first_search do |part|
-            part.respond_to?(:opening_loc) && part.opening_loc&.slice&.start_with?("<<")
-          end
-          return if heredoc
-        end
+        return if heredocs(node).any?
 
         slice.encode(Encoding::UTF_8).freeze
       rescue EncodingError
         nil
+      end
+
+      def heredocs(node)
+        return [] unless node.location.slice.b.include?("<<")
+
+        found = []
+        node.breadth_first_search do |part|
+          found << part if part.respond_to?(:opening_loc) && part.opening_loc&.slice&.start_with?("<<")
+          false
+        end
+        found
+      end
+
+      # The body of a heredoc can follow the statement, where it needs its opening.
+      def removed_statement(node)
+        range = node.location.start_offset...node.location.end_offset
+        openings = heredocs(node).filter_map do |heredoc|
+          heredoc.opening_loc if range.cover?(heredoc.opening_loc.start_offset) && !range.cover?(heredoc.closing_loc.start_offset)
+        end
+        openings.empty? ? "nil" : "(#{openings.sort_by(&:start_offset).map(&:slice).join('; ')}; nil)"
       end
 
       def operator_variants(node, parent)
@@ -357,7 +372,9 @@ module Ripr
         full_id = "#{key}::#{replacement}"
         original = node.location.slice
         offset = location.start_offset - node.location.start_offset
-        mutated = definition.rewrite(original, replacement, offset, location.length)
+        mutated = if definition.instrument_template == :removal then removed_statement(node)
+                  else definition.rewrite(original, replacement, offset, location.length)
+                  end
         rewrite = [node.location.start_offset, node.location.end_offset, mutated]
         return if @rewrites.key?(rewrite)
 

@@ -357,12 +357,46 @@ RSpec.describe "source instrumentation" do
     expect(scope.run(20, [])).to eq(:no)
   end
 
+  it "switches code in blocks with implicit parameters" do
+    ["list.map { it + 1 }", "list.map { _1 + 1 }", "list.map do\n  it + 1\nend", "list.map(&-> { it + 1 })",
+     "list.map { [it].map { |value| value + 1 }.first }"].each do |expression|
+      scope, analysis, result = evaluate("def self.run(list)\n  #{expression}\nend\n", operators: ["arithmetic"])
+      expect(result.fetch(:invalid)).to be_empty, expression
+      expect(scope.run([3, 5])).to eq([4, 6]), expression
+      Ripr::R.activate(analysis.fetch(:sites).first.fetch(:key), 1)
+      expect(scope.run([3, 5])).to eq([2, 4]), expression
+    end
+  end
+
   it "isolates unsupported literal contexts and retains unrelated switches" do
     analysis, result = instrument("def self.run(x); [1i, x >= 18]; end", operators: %w[integer_literal comparison])
     comparison = analysis.fetch(:sites).find { |s| s[:operator] == "comparison" }
     expect(result.fetch(:site_table)).to have_key(comparison.fetch(:key))
     expect(result.fetch(:invalid)).not_to be_empty
     expect(Prism.parse(result.fetch(:code)).errors).to be_empty
+  end
+
+  it "removes statements that contain heredocs" do
+    source = <<~'RUBY'
+      def self.run(log)
+        log.push(<<~A, [<<~"B"])
+          a
+        A
+          b #{log.size}
+        B
+        log.push(<<~C) { 1 }
+          c
+        C
+        log
+      end
+    RUBY
+    scope, analysis, result = evaluate(source, operators: ["statement_removal"])
+    expect(result.fetch(:invalid)).to be_empty
+    expect(analysis.fetch(:mutants).map { |mutant| mutant.fetch(:mutated) }).to eq(["(<<~A; <<~\"B\"; nil)", "(<<~C; nil)"])
+    analysis.fetch(:mutants).each { |mutant| expect(Prism.parse_success?(Ripr::Core::Instrumenter.mutate(source, mutant))).to be(true) }
+    expect(scope.run([])).to eq(["a\n", ["b 0\n"], "c\n"])
+    Ripr::R.activate(analysis.fetch(:sites).first.fetch(:key), 1)
+    expect(scope.run([])).to eq(["c\n"])
   end
 
   it "does not report detached heredoc interpolation as an unreached switch" do

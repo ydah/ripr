@@ -7,6 +7,11 @@
 - After you add, edit, or remove a test, ripr tests again only the mutations that tests in the same file reach. It repeated every mutation before. The same applies to edits of `setup` and helper methods if the file only declares its own test classes or example groups. Edits of shared files, such as `test_helper.rb`, still repeat every mutation.
 - When an unstable test fails in the parallel run without mutations, ripr repeats only a part of the tests and names the unstable test. It repeated all tests in one process before.
 
+### Fixed
+
+- ripr tests mutations in blocks that use `it` or numbered parameters such as `_1`. It excluded all of them before, with the warning `excluded ... unsupported instrumentation sites`. The score can change.
+- `statement_removal` removes statements that contain a heredoc, such as `connection.execute <<~SQL`. ripr excluded them before.
+
 ## 0.7.2 — 2026-12-27
 
 ### Added
