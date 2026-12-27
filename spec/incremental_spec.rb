@@ -167,15 +167,21 @@ RSpec.describe "incremental mutation results" do
       path = File.join(directory, ".ripr", "snapshot.json")
       snapshot = Ripr::Snapshot.new(path)
       expect(snapshot.read).to eq({})
-      data = { "version" => Ripr::Snapshot::VERSION, "mutants" => { mutant.fetch("full_id") => mutant } }
+      tests = Array.new(3) { |index| { "id" => "test_#{index}", "file" => "test/a_test.rb" } }
+      covered = mutant.merge("covering_tests" => tests, "tests" => { "test/a_test.rb" => "digest" })
+      data = { "version" => Ripr::Snapshot::VERSION, "mutants" => { "first" => covered, "second" => covered },
+               "baseline" => { "probe" => { "reach" => { "site" => %w[test_0 test_1] }, "infect" => {} } } }
       snapshot.write(data)
+      expect(File.read(path).scan("a_test.rb").size).to eq(4)
       expect(snapshot.read).to eq(data)
       allow(File).to receive(:rename).and_raise(IOError, "disk failure")
       expect { snapshot.write("version" => Ripr::Snapshot::VERSION, "mutants" => {}) }.to raise_error(IOError)
-      expect(JSON.parse(File.read(path))).to eq(data)
+      expect(snapshot.read).to eq(data)
       expect(Dir.children(File.dirname(path))).to eq(["snapshot.json"])
       File.write(path, "bad json")
       expect { expect(snapshot.read).to eq({}) }.to output(/snapshot/).to_stderr
+      File.write(path, JSON.generate("version" => Ripr::Snapshot::VERSION, "mutants" => { "first" => { "covering_tests" => 7 } }))
+      expect { expect(snapshot.read).to eq({}) }.to output(/corrupt snapshot/).to_stderr
       File.write(path, '{"version":999}')
       expect { expect(snapshot.read).to eq({}) }.to output(/snapshot/).to_stderr
       File.write(path, JSON.generate("version" => Ripr::Snapshot::VERSION, "mutants" => []))

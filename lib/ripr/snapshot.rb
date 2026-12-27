@@ -7,7 +7,7 @@ require "tempfile"
 
 module Ripr
   class Snapshot
-    VERSION = 5
+    VERSION = 6
     # Shells, terminals, coding agents, and CI set these to new values for each session, run, or host. The composite action passes
     # its inputs to ripr in RIPR_ACTION_*.
     SESSION_VARIABLES = /\A(?:
@@ -23,6 +23,46 @@ module Ripr
       RIPR_ACTION_\w+
     )\z/x
     private_constant :SESSION_VARIABLES
+
+    # Mutations of one method have the same long lists of tests. The file has each list and each test once.
+    module SharedLists
+      RECORD_FIELDS = %w[covering_tests tests].freeze
+      PROBE_FIELDS = %w[reach infect].freeze
+
+      module_function
+
+      def pack(data)
+        items = {}
+        lists = {}
+        known = {}.compare_by_identity
+        packed = replace(data) do |list|
+          known[list] ||= lists[list.map { |item| items[item] ||= items.size }] ||= lists.size
+        end
+        packed.merge("items" => items.keys, "lists" => lists.keys)
+      end
+
+      def unpack(data)
+        items = data.fetch("items", [])
+        lists = data.fetch("lists", []).map { |list| list.map { |index| items.fetch(index) }.freeze }
+        hashes = {}
+        replace(data.except("items", "lists")) do |index, field|
+          next index unless index.is_a?(Integer)
+
+          field == "tests" ? hashes[index] ||= lists.fetch(index).to_h.freeze : lists.fetch(index)
+        end
+      end
+
+      def replace(data)
+        records = data.fetch("mutants").transform_values do |record|
+          record.merge(record.slice(*RECORD_FIELDS).to_h { |field, value| [field, value && yield(value, field)] })
+        end
+        return data.merge("mutants" => records) unless (probe = data.dig("baseline", "probe"))
+
+        sites = probe.slice(*PROBE_FIELDS).to_h { |field, tests| [field, tests.transform_values { |list| yield(list, field) }] }
+        data.merge("mutants" => records, "baseline" => data["baseline"].merge("probe" => probe.merge(sites)))
+      end
+    end
+    private_constant :SharedLists
 
     def self.environment_hash
       Digest::SHA256.hexdigest(Marshal.dump(ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }.sort))
@@ -46,8 +86,8 @@ module Ripr
         warn "ripr: ignoring unsupported snapshot #{@path}"
         return {}
       end
-      data
-    rescue JSON::ParserError
+      SharedLists.unpack(data)
+    rescue JSON::ParserError, IndexError, TypeError, NoMethodError
       warn "ripr: ignoring corrupt snapshot #{@path}"
       {}
     end
@@ -56,7 +96,7 @@ module Ripr
       directory = File.dirname(@path)
       FileUtils.mkdir_p(directory)
       Tempfile.create(["snapshot-", ".json"], directory) do |file|
-        file.write(JSON.generate(data))
+        file.write(JSON.generate(data.key?("mutants") ? SharedLists.pack(data) : data))
         file.flush
         file.fsync
         file.close

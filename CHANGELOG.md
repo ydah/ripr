@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `.ripr/snapshot.json` is much smaller, because it has each list of tests only once. For seven files of Rack, it shrank from 36 MB to 6 MB. The first run after the update does not reuse older results.
+
 ### Fixed
 
 - The GitHub Action reuses saved results when its inputs change. An input with a new value for each run, such as `since: ${{ github.event.before }}`, prevented all reuse before.

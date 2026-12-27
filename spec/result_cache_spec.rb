@@ -40,7 +40,7 @@ RSpec.describe Ripr::Engine::ResultCache do
   end
 
   def edit_snapshot
-    data = JSON.parse(File.read(".ripr/snapshot.json"))
+    data = JSON.parse(JSON.generate(Ripr::Snapshot.new.read))
     yield data
     Ripr::Snapshot.new.write(data)
   end

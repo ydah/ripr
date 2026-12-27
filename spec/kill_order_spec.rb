@@ -162,7 +162,7 @@ RSpec.describe "historical mutation test ordering" do
       RUBY
       run_mutations(directory)
       path = File.join(directory, ".ripr/snapshot.json")
-      snapshot = JSON.parse(File.read(path))
+      snapshot = JSON.parse(JSON.generate(Ripr::Snapshot.new(path).read))
       mutants = snapshot.fetch("mutants").values
       zero = mutants.find { |record| record["replacement"] == "0" }
       upper = mutants.find { |record| record["replacement"] == "11" }
@@ -673,7 +673,7 @@ RSpec.describe "verification of probe verdicts" do
         expect(status).to be_success, error
         expect(File.read(File.join(directory, "replay-value"))).to eq("false")
         expect(JSON.parse(output).fetch("summary")).to include("not_reached" => 0, "killed" => 0, "error" => 1)
-        record = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values.fetch(0)
+        record = Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read.fetch("mutants").values.fetch(0)
         expect(record).to include("status" => "error", "covering_tests" => [], "killed_by" => nil)
         expect(record).not_to have_key("verified")
         detail = static ? "the mutation ran outside a test" : "SampleTest#test_enabled reached the mutation"

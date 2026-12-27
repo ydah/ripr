@@ -45,7 +45,7 @@ RSpec.describe "incremental ripr commands" do
   end
 
   def snapshot(directory)
-    JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
+    JSON.parse(JSON.generate(Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read))
   end
 
   it "runs mutations again when a requested reach map is missing" do

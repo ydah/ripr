@@ -12,6 +12,7 @@ require "ripr/core/analyzer"
 require "ripr/literal_products"
 require "ripr/engine/child"
 require "ripr/reporters"
+require "ripr/snapshot"
 
 RSpec.describe "native zero product literal diagnosis" do
   let(:source) do
@@ -231,7 +232,7 @@ RSpec.describe "native zero product literal diagnosis" do
       File.write(path, JSON.generate(snapshot))
       report = JSON.parse(run_report(directory, "--reporter", "agent-v2", full: false))
       expect(literal_gaps(report).map { |gap| gap.fetch("stage") }).to eq(["not_propagated"] * 3)
-      fresh = JSON.parse(File.read(path)).fetch("mutants").fetch(id)
+      fresh = Ripr::Snapshot.new(path).read.fetch("mutants").fetch(id)
       expect(fresh["reused"]).not_to be(true)
       expect(Ripr::LiteralProducts.valid_proof?(fresh)).to be(true)
     end
