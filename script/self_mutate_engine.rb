@@ -16,7 +16,7 @@ module SelfMutateEngine
   def self.focused_spec(path, description)
     source = File.expand_path(path, File.dirname(__dir__))
     declaration = %(it "#{description}" do)
-    lines = File.foreach(source).with_index(1).filter_map do |line, number|
+    lines = File.foreach(source, encoding: "UTF-8").with_index(1).filter_map do |line, number|
       number if line.strip == declaration
     end
     raise ArgumentError, "Expected one example named #{description.inspect} in #{path}, found #{lines.size}" unless lines.one?
