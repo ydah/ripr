@@ -24,7 +24,7 @@ The `github` reporter adds annotations for surviving mutations. After establishi
 
 ## Composite action
 
-The repository's [composite action](https://github.com/ydah/ripr/blob/main/action.yml) runs ripr and caches `.ripr/snapshot.json`. It saves the results also when a quality gate fails. A later run reuses them only if no source or test file changed. After an edit, ripr tests the selected mutations again.
+The repository's [composite action](https://github.com/ydah/ripr/blob/main/action.yml) runs ripr and caches `.ripr/snapshot.json`. It saves the results also when a quality gate fails. A later run reuses them while no source file changes. After an edit of a test, ripr tests again only the mutations that tests in the edited file reach. After an edit of a source file, it tests all selected mutations again.
 
 ```yaml
 - uses: ydah/ripr@main

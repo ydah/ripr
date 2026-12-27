@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The GitHub Action reuses saved results when its inputs change. An input with a new value for each run, such as `since: ${{ github.event.before }}`, prevented all reuse before.
+
 ## 0.7.4 — 2026-12-27
 
 ### Changed

@@ -8,7 +8,8 @@ require "tempfile"
 module Ripr
   class Snapshot
     VERSION = 5
-    # Shells, terminals, coding agents, and CI set these to new values for each session, run, or host.
+    # Shells, terminals, coding agents, and CI set these to new values for each session, run, or host. The composite action passes
+    # its inputs to ripr in RIPR_ACTION_*.
     SESSION_VARIABLES = /\A(?:
       _ | OLDPWD | SHLVL | SECURITYSESSIONID | LaunchInstanceID | SSH_(?:AUTH_SOCK|CLIENT|CONNECTION|TTY) |
       TMUX | STY | WINDOW(?:ID)? | \w+_PANE | \w+_(?:PANE|SURFACE|TAB|WINDOW)_ID | (?:TERM|ITERM)_SESSION_ID | HERDR_WORKSPACE_ID |
@@ -18,7 +19,8 @@ module Ripr
       CIRCLE_\w+ | BASH_ENV | BUILDKITE_\w+ | TRAVIS_\w+ |
       CI_(?:JOB|PIPELINE|COMMIT|RUNNER|CONCURRENT|NODE|MERGE_REQUEST|EXTERNAL_PULL_REQUEST|UPSTREAM|TRIGGER)_\w+ |
       CI_(?:OPEN_MERGE_REQUESTS|REPOSITORY_URL|REGISTRY_PASSWORD|DEPENDENCY_PROXY_PASSWORD|TRACEPARENT|TRACESTATE) | GITLAB_USER_\w+ |
-      BUILD_(?:ID|NUMBER|TAG|URL|DISPLAY_NAME) | EXECUTOR_NUMBER | GIT_(?:PREVIOUS_(?:SUCCESSFUL_)?)?COMMIT
+      BUILD_(?:ID|NUMBER|TAG|URL|DISPLAY_NAME) | EXECUTOR_NUMBER | GIT_(?:PREVIOUS_(?:SUCCESSFUL_)?)?COMMIT |
+      RIPR_ACTION_\w+
     )\z/x
     private_constant :SESSION_VARIABLES
 
