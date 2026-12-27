@@ -201,8 +201,9 @@ module Ripr
         files
       end
 
-      def interrupted?
-        @interrupted == true
+      # The exit code of a process that the signal stopped, or nil.
+      def interrupt_code
+        128 + Signal.list.fetch(@interrupted_by) if @interrupted_by
       end
 
       def public_subjects
@@ -446,7 +447,7 @@ module Ripr
         end
         selected = check_types(selected) if @config[:typecheck]
         results = scheduler.call(selected, adapter, &)
-        @interrupted = scheduler.interrupted?
+        @interrupted_by = scheduler.interrupted_by
         @profile&.phase("mutation", started)
         if @sharding
           @sharding.write_result(@config[:report_dir], results, worker_load_inputs: scheduler.worker_load_inputs)

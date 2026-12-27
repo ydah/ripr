@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- A run that receives SIGTERM, for example from a CI service or `timeout`, reports and saves the finished mutations, as with Ctrl-C. It exits with code 143. It lost these results before.
+
 ### Changed
 
 - `--rails` runs the tests without mutations in parallel, with the number of workers of `--jobs` and a database for each worker. It used one process before.

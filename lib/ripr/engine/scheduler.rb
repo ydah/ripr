@@ -17,7 +17,9 @@ module Ripr
       REPORT_MS = 500
       # Large enough to hide the start of a worker, small enough to keep all workers busy until the end.
       SLICE_MS = 2000
-      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS
+      STOP_SIGNALS = %w[INT TERM].freeze
+      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
+                       :STOP_SIGNALS
       attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -39,22 +41,23 @@ module Ripr
         @diagnosis_slots = Hash.new { |slots, test_ids| slots[test_ids] = slots.size % @config[:jobs] }
       end
 
-      def interrupted?
-        @interrupted == true
-      end
+      # The signal that stopped the run, if any.
+      attr_reader :interrupted_by
 
       def call(selected, adapter, &)
         return run(selected, adapter, &) if @config[:shard]
 
-        # The first Ctrl-C keeps the results so far. The second one stops ripr.
-        @previous_interrupt = trap("INT") do
-          @interrupted = true
-          trap("INT", @previous_interrupt)
+        # The first Ctrl-C or SIGTERM keeps the results so far. The second one stops ripr.
+        @previous_traps = STOP_SIGNALS.to_h do |signal|
+          [signal, trap(signal) do
+            @interrupted_by = signal
+            restore_traps
+          end]
         end
         begin
           run(selected, adapter, &)
         ensure
-          trap("INT", @previous_interrupt)
+          restore_traps
         end
       end
 
@@ -150,14 +153,14 @@ module Ripr
       end
 
       def out_of_time?
-        interrupted? || (!@stop_at.nil? && monotonic >= @stop_at)
+        !@interrupted_by.nil? || (!@stop_at.nil? && monotonic >= @stop_at)
       end
 
       def pending(ready, completed)
         finished = completed.to_h { |mutant, _outcome| [mutant.fetch("full_id"), true] }
         unfinished = ready.reject { |mutant| finished.key?(mutant.fetch("full_id")) }
         unless unfinished.empty?
-          reason = interrupted? ? "interrupted" : "time budget reached"
+          reason = @interrupted_by ? "interrupted" : "time budget reached"
           @warnings << "#{reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
         end
         unfinished.map { |mutant| untested(mutant) }
@@ -619,10 +622,14 @@ module Ripr
         end
       end
 
+      def restore_traps
+        @previous_traps&.each { |signal, handler| trap(signal, handler) }
+      end
+
       def run_workers(tasks, **, &block)
         stop = method(:out_of_time?)
         work = lambda do |task, slot|
-          trap("INT", @previous_interrupt) if @previous_interrupt
+          restore_traps
           block.call(task, slot)
         end
         return Child.batch(tasks, stop:, **, &work) if @metrics["baseline_reach_map"]

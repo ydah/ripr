@@ -38,6 +38,8 @@ ripr also stops a mutation when its worker uses more than a quarter of the memor
 
 Press Ctrl-C once while mutation tests run to stop them. ripr writes the reports for the finished mutations and exits with code 130. The next run reuses the finished results. Press Ctrl-C again to stop immediately.
 
+A SIGTERM, which CI services and `timeout` send to stop a job, has the same effect, with exit code 143.
+
 ## Lost detection
 
 When a mutation survives that a test detected in an earlier run, and its method has not changed, the report names that test:
