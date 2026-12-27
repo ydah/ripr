@@ -101,9 +101,11 @@ module Ripr
         options.on("--boot FILE") { |v| @overrides[:boot] = v }
         options.on("--typecheck CHECKER") { |v| @overrides[:typecheck] = v }
         options.on("--profile", "Write profiling data to profile.json in the report directory") { @overrides[:profile] = true }
-        %w[full dry-run fail-on-survived verify-not-infected verify-killed rails include-tests-diff static call-graph-reuse
-           kill-matrix].each do |name|
+        %w[full dry-run fail-on-survived verify-not-infected verify-killed rails include-tests-diff static kill-matrix].each do |name|
           options.on("--#{name}") { @overrides[name.tr("-", "_").to_sym] = true }
+        end
+        options.on("--[no-]call-graph-reuse", "Reuse results after edits of methods that the tests did not run") do |v|
+          @overrides[:call_graph_reuse] = v
         end
         options.on("--reason TEXT") { |v| @reason = v }
         options.on("--skipped", "List excluded mutation sites with reasons") { @list_skipped = true }

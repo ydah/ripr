@@ -16,7 +16,7 @@ module Ripr
       timeout: { "factor" => 2.0, "base_ms" => 1000 }, samples: true,
       reporters: ["text"], report_dir: ".ripr/report", since: nil, only: [], full: false,
       dry_run: false, fail_on_survived: false, verify_not_infected: false, verify_killed: false, seed: 0, boot: nil, rails: false,
-      include_tests_diff: false, static: false, call_graph_reuse: false, kill_matrix: false, time_budget: nil, typecheck: nil,
+      include_tests_diff: false, static: false, call_graph_reuse: true, kill_matrix: false, time_budget: nil, typecheck: nil,
       mutants_per_line: nil, skip_failing_tests: false,
       profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze

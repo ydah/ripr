@@ -37,7 +37,7 @@ RSpec.describe "call-graph reuse" do
           def test_independent = assert(Sample.independent(5))
         end
       RUBY
-      command = [RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter", "agent", "--call-graph-reuse"]
+      command = [RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter", "agent"]
       output, error, status = Open3.capture3(*command, chdir: directory)
       expect(status).to be_success, error
       expect(JSON.parse(output).fetch("summary")).to include("killed" => 3, "error" => 0)
@@ -51,6 +51,15 @@ RSpec.describe "call-graph reuse" do
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
       reused = snapshot.fetch("mutants").values.select { |record| record["reused"] }
       expect(reused.map { |record| record.fetch("subject") }).to eq(["Sample.independent"])
+
+      _, error, status = Open3.capture3(*command, "--no-call-graph-reuse", chdir: directory)
+      expect(status).to be_success, error
+      original = File.read(source)
+      File.write(source, original.sub("age >= 17", "age >= 16"))
+      output, error, status = Open3.capture3(*command, "--no-call-graph-reuse", chdir: directory)
+      expect(status).to be_success, error
+      expect(JSON.parse(output).dig("run", "metrics")).to include("reused" => 0, "baseline_tests_run" => 2)
+      File.write(source, original)
 
       File.write(File.join(directory, "test/input.txt"), "new auxiliary input\n")
       output, error, status = Open3.capture3(*command, chdir: directory)
