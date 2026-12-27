@@ -358,8 +358,11 @@ RSpec.describe "source instrumentation" do
   end
 
   it "switches code in blocks with implicit parameters" do
-    ["list.map { it + 1 }", "list.map { _1 + 1 }", "list.map do\n  it + 1\nend", "list.map(&-> { it + 1 })",
-     "list.map { [it].map { |value| value + 1 }.first }"].each do |expression|
+    blocks = ["list.map { _1 + 1 }", "list.map do\n  _1 + 1\nend", "list.map(&-> { _1 + 1 })",
+              "list.map { [_1].map { |value| value + 1 }.first }"]
+    # Ruby 3.3 calls a method named it.
+    blocks += blocks.map { |block| block.sub("_1", "it") } if RUBY_VERSION >= "3.4"
+    blocks.each do |expression|
       scope, analysis, result = evaluate("def self.run(list)\n  #{expression}\nend\n", operators: ["arithmetic"])
       expect(result.fetch(:invalid)).to be_empty, expression
       expect(scope.run([3, 5])).to eq([4, 6]), expression
