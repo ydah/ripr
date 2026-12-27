@@ -18,10 +18,11 @@ module Ripr
       # Large enough to hide the start of a worker, small enough to keep all workers busy until the end.
       SLICE_MS = 2000
       UNSTABLE_REPEATS = 2
+      KILLER_REPLAYS = 3
       STOP_SIGNALS = %w[INT TERM].freeze
       private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
-                       :UNSTABLE_REPEATS, :STOP_SIGNALS
-      attr_reader :worker_load_inputs
+                       :UNSTABLE_REPEATS, :KILLER_REPLAYS, :STOP_SIGNALS
+      attr_reader :worker_load_inputs, :unstable_tests
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
                      sources: {}, priority_test_ids: {})
@@ -39,7 +40,7 @@ module Ripr
         @sources = sources
         @priority_test_ids = priority_test_ids
         @worker_load_inputs = {}
-        @unstable = baseline.fetch("tests").select { |_id, test| test["unstable"] }
+        @unstable_tests = baseline.fetch("tests").select { |_id, test| test["unstable"] }.keys
         @diagnosis_slots = Hash.new { |slots, test_ids| slots[test_ids] = slots.size % @config[:jobs] }
       end
 
@@ -80,7 +81,8 @@ module Ripr
         started = monotonic
         # Kills count only after verification, so it needs a part of the budget.
         @stop_at = started + @config[:time_budget].fdiv(@verify_killed ? 2 : 1) if @config[:time_budget]
-        completed = repeat_unstable_kills(run_trials(ready, adapter, progress), adapter)
+        completed = run_trials(ready, adapter, progress:)
+        completed = repeat_unstable_kills(completed, find_unstable_killers(completed, adapter), adapter)
         completed = confirm_timeouts(completed, adapter)
         @stop_at = started + @config[:time_budget] if @config[:time_budget]
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
@@ -95,7 +97,7 @@ module Ripr
 
       # One worker would run all tests of a mutation that survives while the others have nothing to do. The first tests detect
       # most mutations, so only the survivors share their remaining tests among the workers.
-      def run_trials(ready, adapter, progress)
+      def run_trials(ready, adapter, progress: nil, record: @profile&.method(:record_mutation))
         slices = ready.to_h do |mutant|
           tests = test_slices(mutant)
           [mutant.fetch("full_id"), tests.each_with_index.map { |ids, index| mutant.merge("test_ids" => ids, "slice" => index) }]
@@ -120,26 +122,43 @@ module Ripr
           next unless outcomes.size == slices.fetch(id).size || decided.key?(id)
 
           outcome = merge_slices(outcomes)
-          @profile&.record_mutation(mutant, outcome, elapsed[id])
+          record&.call(mutant, outcome, elapsed[id])
           [mutant, outcome]
         end
       end
 
+      # Few tests detect most mutations, so a replay of each on the original code costs much less than a replay for each mutation.
+      def find_unstable_killers(completed, adapter)
+        return [] if @verify_killed || out_of_time?
+
+        kills = completed.select { |mutant, outcome| verifiable_kill?(outcome) && !mutant["static"] }
+        killers = kills.group_by { |_mutant, outcome| outcome["failures"]&.dig(0, "id") }.except(nil, *@unstable_tests)
+        replays = killers.flat_map { |id, group| group.first(KILLER_REPLAYS).map { |mutant, _outcome| mutant.merge("test_ids" => [id]) } }
+        return @unstable_tests if replays.empty?
+
+        originals = run_workers(replays, jobs: @config[:jobs], timeout: method(:deadline),
+                                         on_result: @profile&.method(:record_replay)) do |mutant, slot|
+          execute(mutant, slot, adapter, original: true)
+        end
+        found = originals.reject { |_mutant, outcome| outcome["status"] }.flat_map { |_mutant, outcome| outcome["failures"].to_a }
+        found = found.filter_map { |failure| failure["id"] }.uniq
+        names = "#{found.sort.first(3).join(', ')}#{', ...' if found.size > 3}"
+        @warnings << "unstable tests also fail without a mutation: #{names}" unless found.empty?
+        @unstable_tests |= found
+      end
+
       # A test that also failed without a mutation detects one only if it fails each time.
-      def repeat_unstable_kills(completed, adapter)
-        return completed if @unstable.empty? || @verify_killed
+      def repeat_unstable_kills(completed, unstable, adapter)
+        return completed if unstable.empty?
 
         UNSTABLE_REPEATS.times do
           doubtful = completed.filter_map do |mutant, outcome|
             failures = outcome["failures"].to_a
-            mutant if !outcome["status"] && failures.any? && failures.all? { |failure| @unstable.key?(failure["id"]) }
+            mutant if verifiable_kill?(outcome) && failures.any? && failures.all? { |failure| unstable.include?(failure["id"]) }
           end
           break if doubtful.empty? || out_of_time?
 
-          repeated = run_workers(doubtful, jobs: @config[:jobs], timeout: method(:deadline),
-                                           on_result: @profile&.method(:record_replay)) do |mutant, slot|
-            execute(mutant, slot, adapter)
-          end.to_h
+          repeated = run_trials(doubtful, adapter, record: @profile&.method(:record_replay)).to_h
           completed = completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
         end
         completed
@@ -239,7 +258,7 @@ module Ripr
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
           cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
-          if cached && !@unstable.key?(cached["killed_by"])
+          if cached && !@unstable_tests.include?(cached["killed_by"])
             @metrics["reused"] += 1
             cached
           elsif status && !verify

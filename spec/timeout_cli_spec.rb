@@ -22,6 +22,11 @@ RSpec.describe "Mutation timeouts" do
     end
   end
 
+  # A run that ripr stops has no test count. The other entries replay a test on the original code.
+  def repeated_timeouts(profile)
+    profile.fetch("verification").fetch("attempts").select { |attempt| attempt.fetch("tests_run").nil? }
+  end
+
   it "stops an endless loop without waiting for the deadline when the mutation is outside the loop" do
     report, profile = run_ripr(<<~RUBY, <<~TESTS, "--operators", "statement_removal,comparison", "--timeout-base", "120000")
       module Sample
@@ -40,7 +45,7 @@ RSpec.describe "Mutation timeouts" do
 
     expect(report.fetch("summary")).to include("timeout" => 1, "error" => 0)
     expect(profile.fetch("mutations").fetch("attempts").map { |attempt| attempt.fetch("duration_ms") }).to all(be < 60_000)
-    expect(profile.fetch("verification").fetch("attempted")).to eq(0)
+    expect(repeated_timeouts(profile)).to be_empty
   end
 
   it "does not take work that only the first test pays for as an endless loop" do
@@ -76,7 +81,7 @@ RSpec.describe "Mutation timeouts" do
       end
     TESTS
 
-    expect(profile.fetch("verification").fetch("attempts").map { |attempt| attempt.fetch("duration_ms") }).to match([be < 2_500])
+    expect(repeated_timeouts(profile).map { |attempt| attempt.fetch("duration_ms") }).to match([be < 2_500])
   end
 
   it "does not count a run that finishes within a longer deadline as detected" do

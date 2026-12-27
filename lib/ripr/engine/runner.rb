@@ -455,7 +455,8 @@ module Ripr
         if @sharding
           @sharding.write_result(@config[:report_dir], results, worker_load_inputs: scheduler.worker_load_inputs)
         elsif !@metrics["baseline_reach_map"]
-          @cache.write(results, @baseline, @metrics, test_load_inputs: @test_load_inputs, worker_load_inputs: scheduler.worker_load_inputs)
+          baseline = mark_unstable(@baseline, scheduler.unstable_tests)
+          @cache.write(results, baseline, @metrics, test_load_inputs: @test_load_inputs, worker_load_inputs: scheduler.worker_load_inputs)
         end
         results
       end

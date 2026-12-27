@@ -183,7 +183,7 @@ RSpec.describe "historical mutation test ordering" do
       result = run_mutations(directory, "--only", mutant.fetch("id"))
       expect(result.fetch("summary").fetch("killed")).to eq(1)
       expect(result.dig("run", "metrics", "baseline_tests_run")).to eq(0)
-      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true)).to eq(["fast"])
+      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true).uniq).to eq(["fast"])
       expect(JSON.parse(File.read(path)).dig("mutants", mutant.fetch("full_id"), "killed_by")).to eq(fast)
     end
   end
@@ -201,7 +201,7 @@ RSpec.describe "historical mutation test ordering" do
       File.write(File.join(directory, "record-order"), "")
 
       run_mutations(directory, "--only", mutant.fetch("id"))
-      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true)).to eq(["slow"])
+      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true).uniq).to eq(["slow"])
       expect(JSON.parse(File.read(path)).dig("mutants", mutant.fetch("full_id"), "killed_by")).to eq(slow)
     end
   end
@@ -228,7 +228,7 @@ RSpec.describe "historical mutation test ordering" do
       File.write(File.join(directory, "record-order"), "")
 
       run_mutations(directory, "--only", mutant.fetch("id"))
-      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true)).to eq(["fast"])
+      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true).uniq).to eq(["fast"])
     end
   end
 
@@ -374,7 +374,7 @@ RSpec.describe "historical mutation test ordering" do
       expect(status).to be_success, error
       expect(JSON.parse(output).fetch("summary")).to include("killed" => 1)
       expect(JSON.parse(output).dig("run", "metrics", "baseline_tests_run")).to eq(0)
-      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true)).to eq(["boundary"])
+      expect(File.readlines(File.join(directory, "mutation-order"), chomp: true).uniq).to eq(["boundary"])
     end
   end
 end

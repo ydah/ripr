@@ -532,13 +532,11 @@ RSpec.describe "ripr merge" do
       class SampleTest < Minitest::Test
         def test_adult
           eligible = Sample.adult?(18)
-          if eligible
-            require_relative "../.ripr/late"
-          else
-            require_relative "../.ripr/worker"
-          end
+          require_relative "../.ripr/worker" unless eligible
           assert eligible if CHECK_BOUNDARY
         end
+
+        def test_other = require_relative("../.ripr/late")
       end
     RUBY
     in_project(test_source: test, files:) do |directory|

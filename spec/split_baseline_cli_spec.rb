@@ -123,6 +123,7 @@ RSpec.describe "Baseline split across workers" do
       end
       expect(statuses.call("1 3")).to eq("Sample.adult?" => "not_revealed", "Sample.greeting" => "killed")
       expect(statuses.call("1 3 4 5")).to include("Sample.adult?" => "killed")
+      expect(statuses.call("2 3")).to include("Sample.adult?" => "not_revealed")
       # The second run saved a detection, and this run reuses the baseline. It fails once and then passes.
       expect(statuses.call("1", full: false)).to include("Sample.adult?" => "not_revealed")
     end
