@@ -21,6 +21,7 @@
 - `--rails` and `--boot` reuse results of applications that store the process ID at the start.
 - `--reach-map` selects tests, and `shard-plan` works, when tests read or write files in threads.
 - ripr reuses results, shard plans, and reach maps between the builds of CircleCI, GitLab CI, Buildkite, Travis CI, and Jenkins, and between containers. Variables that name the build, such as `CIRCLE_BUILD_NUM`, prevented this before.
+- `--call-graph-reuse` tests a mutation again after an edit of a method that its tests run in a thread. It kept the old result before, which could be wrong.
 
 ## 0.7.0 — 2026-12-27
 

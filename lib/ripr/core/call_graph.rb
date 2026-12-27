@@ -96,7 +96,8 @@ module Ripr
           end
         end
         @traced = -> { uncertain ? nil : dependencies.keys.sort }
-        result = tracer.enable(&)
+        # With a block, enable observes only the current thread by default.
+        result = tracer.enable(target_thread: nil, &)
         [result, traced]
       end
 

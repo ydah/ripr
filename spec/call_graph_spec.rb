@@ -264,6 +264,18 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(current.trace { File.read(__FILE__) }.last).to be_nil
   end
 
+  it "records the methods that run in other threads" do
+    Dir.mktmpdir("ripr-call-graph") do |root|
+      path = File.join(root, "threaded.rb")
+      source = "module RiprThreaded\n  def self.value\n    1\n  end\nend\n"
+      File.write(path, source)
+      load path
+      graph = described_class.new({ path => source })
+      expect(graph.trace { Thread.new { RiprThreaded.value }.value }).to eq([1, graph.method_hashes.keys])
+      expect(graph.method_hashes.size).to eq(1)
+    end
+  end
+
   it "refuses thread-local changes to the active trace function" do
     current = graph(source)
     expect(current.trace { Thread.current.set_trace_func(nil) }.last).to be_nil
