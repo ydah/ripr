@@ -1,6 +1,9 @@
 # frozen_string_literal: true
 
+require "fileutils"
 require "json"
+require "securerandom"
+require "tmpdir"
 require_relative "worker_memory"
 
 module Ripr
@@ -48,6 +51,7 @@ module Ripr
                       end
             stop(state)
             Process.waitpid(state.fetch(:pid)) unless state[:wait_status]
+            remove_directory(state)
             completed << [state.fetch(:task), payload]
             active.delete(state.fetch(:reader))
             state.fetch(:reader).close
@@ -67,13 +71,16 @@ module Ripr
         rescue Errno::EPERM
           Process.detach(state.fetch(:pid)) unless state[:wait_status]
         ensure
+          remove_directory(state)
           state.fetch(:reader).close unless state.fetch(:reader).closed?
         end
       end
 
       def self.spawn_child(task, timeout_ms, slot)
         reader, writer = IO.pipe
+        directory = create_directory
         pid = fork do
+          ENV["TMPDIR"] = directory if directory
           reader.close
           Process.setpgid(0, 0)
           STDIN.reopen(File::NULL) # rubocop:disable Style/GlobalStdStream -- Tests can replace $stdin.
@@ -87,10 +94,24 @@ module Ripr
           end
           finish(payload)
         end
-        { task: task, slot: slot, pid: pid, reader: reader, buffer: +"", deadline: monotonic + (timeout_ms / 1000.0) }
+        { task: task, slot: slot, pid: pid, directory: directory, reader: reader, buffer: +"", deadline: monotonic + (timeout_ms / 1000.0) }
       ensure
         writer&.close
         reader&.close unless pid
+      end
+
+      # A worker ends without the finalizers that delete the temporary files of the tests, so each one gets its own directory.
+      # The name is short because the path of a Unix socket has a limit of about 100 bytes.
+      def self.create_directory
+        File.join(Dir.tmpdir, "ripr-#{SecureRandom.alphanumeric(5)}").tap { |path| Dir.mkdir(path, 0o700) }
+      rescue Errno::EEXIST
+        retry
+      rescue SystemCallError, ArgumentError
+        nil
+      end
+
+      def self.remove_directory(state)
+        FileUtils.rm_rf(state.fetch(:directory)) if state.fetch(:directory)
       end
 
       # Marks workers that use more bytes than allowed. All of them are measured at once, because that starts a process on macOS.

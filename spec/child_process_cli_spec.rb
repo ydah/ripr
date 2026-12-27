@@ -44,6 +44,19 @@ RSpec.describe "Tests that start other processes" do
     end
   end
 
+  it "deletes the temporary files that tests leave" do
+    leave = 'require "tempfile"; $files = [Tempfile.new("left"), Dir.mktmpdir("left")]; $files.last.start_with?(Dir.tmpdir) or raise'
+    with_project("minitest", "#{leave}; require './lib/sample'; sleep unless Sample.adult?(18)") do |directory|
+      temporary = File.join(directory, "tmp")
+      Dir.mkdir(temporary)
+      output, error, status = Open3.capture3({ "TMPDIR" => temporary }, RbConfig.ruby, executable, "--jobs", "2", "--reporter", "agent",
+                                             "--timeout-base", "500", chdir: directory)
+      expect(status.exitstatus).to eq(0), error
+      expect(JSON.parse(output).fetch("summary").fetch("timeout")).to be_positive
+      expect(Dir.children(temporary)).to be_empty
+    end
+  end
+
   it "says nothing when tests reach every mutation" do
     with_project("minitest", command, 'require "./lib/sample"; Sample.adult?(18)') do |directory|
       expect(warnings(directory)).to be_empty

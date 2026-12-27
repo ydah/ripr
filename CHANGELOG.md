@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Delete the temporary files that tests leave when ripr stops them. They stayed in the system's temporary directory, and could take gigabytes in an application that handles uploads.
 - The GitHub Action reuses saved results when its inputs change. An input with a new value for each run, such as `since: ${{ github.event.before }}`, prevented all reuse before.
 
 ## 0.7.4 — 2026-12-27
