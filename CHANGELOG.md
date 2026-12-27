@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- Count fewer mutations as detected by mistake. Tests that create a file with a fixed name can fail because two workers run them at the same time. ripr now repeats a mutation when its test fails with a system error such as `Errno::EEXIST`.
 - Delete the temporary files that tests leave when ripr stops them. They stayed in the system's temporary directory, and could take gigabytes in an application that handles uploads.
 - The GitHub Action reuses saved results when its inputs change. An input with a new value for each run, such as `since: ${{ github.event.before }}`, prevented all reuse before.
 

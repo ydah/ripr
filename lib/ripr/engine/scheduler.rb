@@ -19,9 +19,11 @@ module Ripr
       SLICE_MS = 2000
       UNSTABLE_REPEATS = 2
       KILLER_REPLAYS = 3
+      # Errors of the system, which tests also raise when workers use the same file or port at the same time.
+      SHARED_RESOURCE_ERROR = /\bErrno::E\w+| @ \w+ - |Address already in use/
       STOP_SIGNALS = %w[INT TERM].freeze
       private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
-                       :UNSTABLE_REPEATS, :KILLER_REPLAYS, :STOP_SIGNALS
+                       :UNSTABLE_REPEATS, :KILLER_REPLAYS, :SHARED_RESOURCE_ERROR, :STOP_SIGNALS
       attr_reader :worker_load_inputs, :unstable_tests
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -147,14 +149,14 @@ module Ripr
         @unstable_tests |= found
       end
 
-      # A test that also failed without a mutation detects one only if it fails each time.
+      # A test that also failed without a mutation, or could not use a shared file or port, detects one only if it fails each time.
       def repeat_unstable_kills(completed, unstable, adapter)
-        return completed if unstable.empty?
-
         UNSTABLE_REPEATS.times do
           doubtful = completed.filter_map do |mutant, outcome|
             failures = outcome["failures"].to_a
-            mutant if verifiable_kill?(outcome) && failures.any? && failures.all? { |failure| unstable.include?(failure["id"]) }
+            mutant if verifiable_kill?(outcome) && failures.any? && failures.all? do |failure|
+              unstable.include?(failure["id"]) || SHARED_RESOURCE_ERROR.match?(failure["message"].to_s)
+            end
           end
           break if doubtful.empty? || out_of_time?
 

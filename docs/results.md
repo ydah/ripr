@@ -68,7 +68,7 @@ Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec 
 
 When ripr cannot safely compare values during the baseline, it keeps the affected tests in the mutation run.
 
-ripr runs each test that detects mutations alone on the original code, up to three times. If a test fails there, or fails in the baseline and passes when repeated, ripr treats it as unstable until its file changes. When only unstable tests detect a mutation, ripr runs the mutation up to two more times and counts it as detected only if they fail each time. `--full` ignores what earlier runs found out about unstable tests.
+ripr runs each test that detects mutations alone on the original code, up to three times. If a test fails there, or fails in the baseline and passes when repeated, ripr treats it as unstable until its file changes. When only unstable tests detect a mutation, ripr runs the mutation up to two more times and counts it as detected only if they fail each time. It does the same when a test fails with a system error such as `Errno::EEXIST`, because tests in different workers can use the same file or port. `--full` ignores what earlier runs found out about unstable tests.
 
 - `--verify-not-infected` runs the relevant tests against mutations classified as `not_infected`.
 - `--verify-killed` replays the tests that ran for each detected mutation on the original code in a fresh worker. A replay that times out is repeated once with a longer limit. If a replay still fails, ripr runs the mutation and the replay again while no other tests run. A failed replay is then classified as an execution error.

@@ -129,6 +129,27 @@ RSpec.describe "Baseline split across workers" do
     end
   end
 
+  it "does not count a collision between workers as a detected mutation" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_name = assert_equal("hello", Sample.greeting(""))
+        def test_shared_file
+          Sample.adult?(18)
+          File.write("runs", "x", mode: "a")
+          File.open("runs", File::CREAT | File::EXCL | File::WRONLY) if File.size("runs") == 2
+        end
+        def test_missing_file = File.read(Sample.greeting("") == "hello" ? "runs" : "missing")
+      end
+    RUBY
+      File.write(File.join(directory, "runs"), "")
+      _, error, status = run_ripr(directory, "--jobs", "1")
+      expect(status).to be_success, error
+      snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
+      expect(snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant.fetch("status")] })
+        .to eq("Sample.adult?" => "not_revealed", "Sample.greeting" => "killed")
+    end
+  end
+
   it "reports a failing test from the run in one process" do
     with_project(<<~RUBY) do |directory|
       class SampleTest < Minitest::Test
