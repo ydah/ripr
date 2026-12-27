@@ -928,14 +928,25 @@ module Ripr
         return probe_baseline(adapter, probe_table, ids) if jobs == 1 || ordered.length == 1 || @sharding
 
         slices = ordered.each_slice(ordered.length.fdiv(jobs * BASELINE_SLICES_PER_JOB).ceil).to_a
-        outcomes = Child.batch(slices, jobs:, timeout: ->(_) { baseline_timeout_ms }) do |slice, slot|
-          observe_baseline(adapter, probe_table, slice, slot:)
-        end.to_h
+        observe = lambda do |parts|
+          Child.batch(parts, jobs:, timeout: ->(_) { baseline_timeout_ms }) do |slice, slot|
+            observe_baseline(adapter, probe_table, slice, slot:)
+          end.to_h
+        end
+        outcomes = observe.call(slices)
         results = outcomes.values_at(*slices)
         return merge_baselines(results.map { |result| unpack_probe(result) }) if results.all? { |result| result["success"] }
 
         timeout = results.find { |result| result["status"] == "timeout" }
         raise_baseline_failure(timeout) if timeout
+
+        # An unstable test must not repeat all other tests in one process.
+        repeated = outcomes.merge(observe.call(slices.reject { |slice| outcomes.fetch(slice)["success"] })).values_at(*slices)
+        if repeated.all? { |result| result["success"] }
+          @warnings << "baseline tests failed and passed when repeated; check for tests that share files or depend on time" \
+                       "#{shown_failures(results)}"
+          return merge_baselines(repeated.map { |result| unpack_probe(result) })
+        end
 
         if @config[:skip_failing_tests]
           # Tests that also fail alone are skipped, so the other tests need no run in one process.
@@ -952,14 +963,18 @@ module Ripr
                     "Remove files that the tests left behind and try --jobs 1"
           raise BaselineFailure.new(message, test_ids: e.test_ids)
         end
+        @warnings << "baseline tests failed when split across workers and passed in one process; " \
+                     "check for tests that depend on each other#{shown_failures(results)}"
+        result
+      end
+
+      def shown_failures(results)
         failures = results.flat_map { |failed| failed.fetch("failures", []) }.select { |failure| failure["id"] }
         shown = failures.first(MAX_SPLIT_FAILURES).map do |failure|
           "\n#{failure['id']}: #{failure['message'].to_s.strip.lines.first.to_s.chomp}"
         end
         shown << "\nand #{failures.size - shown.size} more" if failures.size > shown.size
-        @warnings << "baseline tests failed when split across workers and passed in one process; " \
-                     "check for tests that depend on each other#{shown.join}"
-        result
+        shown.join
       end
 
       def merge_baselines(results)

@@ -78,6 +78,28 @@ RSpec.describe "Baseline split across workers" do
     end
   end
 
+  it "repeats only the tests around an unstable test and names it" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        20.times do |index|
+          define_method(format("test_%02d", index)) do
+            File.write("runs", "\#{index}\\n", mode: "a")
+            assert Sample.adult?(18)
+            assert_operator File.readlines("runs", chomp: true).count("7"), :>, 1, "unstable" if index == 7
+          end
+        end
+      end
+    RUBY
+      output, error, status = run_ripr(directory, "--jobs", "2")
+      expect(status).to be_success, error
+      expect(error).to include("ripr: baseline tests failed and passed when repeated", "SampleTest#test_07: unstable")
+      runs = File.readlines(File.join(directory, "runs"), chomp: true).first(25).tally
+      expect(runs.values.tally).to eq(1 => 15, 2 => 5)
+      expect(runs.fetch("7")).to eq(2)
+      expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => 20)
+    end
+  end
+
   it "reports a failing test from the run in one process" do
     with_project(<<~RUBY) do |directory|
       class SampleTest < Minitest::Test
