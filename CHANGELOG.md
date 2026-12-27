@@ -5,6 +5,7 @@
 ### Added
 
 - A run that receives SIGTERM, for example from a CI service or `timeout`, reports and saves the finished mutations, as with Ctrl-C. It exits with code 143. It lost these results before.
+- A warning names the tests that start other processes when mutations are reported as not reached. ripr cannot observe the code that these processes run.
 
 ### Changed
 

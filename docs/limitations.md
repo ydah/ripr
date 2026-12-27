@@ -22,4 +22,6 @@ Instrumented code allocates more objects and runs more slowly. A test that count
 
 ripr runs tests in forked processes, and Active Record opens a new connection in each of them. An in-memory SQLite database is empty there. Outside Rails, use a database file with `--jobs 1`.
 
+ripr observes only the code that runs in the process of a test. When a test runs your code in another process, for example with `Open3`, `system`, or `fork`, the mutations of that code are reported as not reached. ripr names such tests in a warning. Add tests that call the same code directly.
+
 Ractor is outside the supported scope. Tests that run instrumented code in a Ractor fail.

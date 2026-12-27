@@ -547,6 +547,12 @@ module Ripr
         self.current_test = nil
       end
 
+      # The CPU time of the processes that this process started and that ended. A test that increases it started a process.
+      def child_time
+        times = Process.times
+        times.cutime + times.cstime
+      end
+
       def current_test
         Thread.current.thread_variable_get(:ripr_current_test)
       end

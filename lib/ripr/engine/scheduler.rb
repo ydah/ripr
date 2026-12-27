@@ -195,7 +195,7 @@ module Ripr
         probe = @baseline.fetch("probe")
         tests = @baseline.fetch("tests")
         # Mutants share these. A copy for each mutant and test takes gigabytes in a large suite, which slows every fork.
-        coverage = Hash.new { |entries, id| entries[id] = tests[id]&.merge("id" => id)&.freeze }
+        coverage = Hash.new { |entries, id| entries[id] = tests[id]&.slice("file", "line", "duration_ms")&.merge("id" => id).freeze }
         covering = Hash.new { |lists, ids| lists[ids] = ids.filter_map { |id| coverage[id] }.freeze }.compare_by_identity
         test_order = Hash.new { |order, id| order[id] = [tests.fetch(id).fetch("duration_ms"), id] }
         sorted = Hash.new { |lists, ids| lists[ids] = ids.sort_by { |id| test_order[id] }.freeze }

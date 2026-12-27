@@ -80,10 +80,12 @@ module Ripr
         ids.each do |id|
           klass, method, file, line = @cases.fetch(id)
           R.current_test = id
+          children = R.child_time
           started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
           test = run_test(klass, method)
           duration = (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000
           result["tests"][id] = { "file" => file.dup, "line" => line, "duration_ms" => duration }
+          result["tests"][id]["children"] = true if R.child_time > children
           outcomes[id] = outcome(test) if outcomes
           if test.passed? || test.skipped?
             next unless stop&.call

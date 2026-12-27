@@ -448,6 +448,7 @@ module Ripr
         selected = check_types(selected) if @config[:typecheck]
         results = scheduler.call(selected, adapter, &)
         @interrupted_by = scheduler.interrupted_by
+        warn_child_processes(results)
         @profile&.phase("mutation", started)
         if @sharding
           @sharding.write_result(@config[:report_dir], results, worker_load_inputs: scheduler.worker_load_inputs)
@@ -455,6 +456,17 @@ module Ripr
           @cache.write(results, @baseline, @metrics, test_load_inputs: @test_load_inputs, worker_load_inputs: scheduler.worker_load_inputs)
         end
         results
+      end
+
+      # A process that a test starts has its own copy of the code and of the observations.
+      def warn_child_processes(results)
+        return unless results.any? { |mutant| mutant["status"] == "not_reached" }
+
+        tests = @baseline.fetch("tests").select { |_id, test| test["children"] }.keys
+        return if tests.empty?
+
+        @warnings << "#{tests.size} tests start other processes, where ripr cannot observe your code: #{tests.first(3).join(', ')}" \
+                     "#{', ...' if tests.size > 3}; mutations that only these processes run are reported as not reached"
       end
 
       def diff_test_priorities

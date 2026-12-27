@@ -138,6 +138,7 @@ module Ripr
 
       def record(example)
         R.current_test = example.id
+        children = R.child_time
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         example.run
         ::RSpec.world.wants_to_quit = @stopped = true if !example.exception && @stop&.call
@@ -150,6 +151,7 @@ module Ripr
         @executed[example.id] = { "file" => File.expand_path(example.metadata.fetch(:file_path)),
                                   "line" => example.metadata.fetch(:line_number),
                                   "duration_ms" => (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000 }
+        @executed[example.id]["children"] = true if R.child_time > children
         R.current_test = nil
       end
 
