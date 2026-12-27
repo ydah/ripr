@@ -50,11 +50,23 @@ module Ripr
 
       def isolate(candidates, accepted)
         code = render(accepted + candidates)
-        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse_success?(code)
+        return accepted + candidates if code.count("\n") == @source.count("\n") && Prism.parse_success?(code) && loadable?(code)
         return accepted if candidates.length <= 1
 
         middle = candidates.length / 2
         isolate(candidates.drop(middle), isolate(candidates.take(middle), accepted))
+      end
+
+      # The parser of the running Ruby can reject code that the prism gem accepts.
+      def loadable?(code)
+        verbose = $VERBOSE
+        $VERBOSE = nil
+        RubyVM::InstructionSequence.compile(code)
+        true
+      rescue SyntaxError
+        false
+      ensure
+        $VERBOSE = verbose
       end
 
       def rewrite(node)

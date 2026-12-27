@@ -379,6 +379,26 @@ RSpec.describe "source instrumentation" do
     expect(Prism.parse(result.fetch(:code)).errors).to be_empty
   end
 
+  it "excludes only the switch that the running Ruby cannot load" do
+    source = <<~RUBY
+      def self.run(value)
+        begin
+          done = value > 3
+          return done
+        rescue ArgumentError => e
+          raise e
+        ensure
+          value.to_s
+        end
+      end
+    RUBY
+    scope, analysis, = evaluate(source, operators: %w[comparison return_nil])
+    comparison = analysis.fetch(:sites).find { |site| site[:operator] == "comparison" }
+    expect(scope.run(3)).to be(false)
+    Ripr::R.activate(comparison.fetch(:key), 1)
+    expect(scope.run(3)).to be(true)
+  end
+
   it "removes statements that contain heredocs" do
     source = <<~'RUBY'
       def self.run(log)

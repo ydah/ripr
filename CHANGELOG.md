@@ -11,6 +11,7 @@
 
 - ripr tests mutations in blocks that use `it` or numbered parameters such as `_1`. It excluded all of them before, with the warning `excluded ... unsupported instrumentation sites`. The score can change.
 - `statement_removal` removes statements that contain a heredoc, such as `connection.execute <<~SQL`. ripr excluded them before.
+- ripr no longer stops with `SyntaxError: ... unexpected void value expression` when a method ends with a `begin` block that contains `return` and `rescue`.
 
 ## 0.7.2 — 2026-12-27
 
