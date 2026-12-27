@@ -592,14 +592,18 @@ RSpec.describe "incremental ripr commands" do
     with_project do |directory|
       session = lambda do |id|
         %w[OLDPWD SHLVL TMUX_PANE GHOSTTY_SURFACE_ID TERM_SESSION_ID CLAUDE_CODE_SESSION_ID GITHUB_RUN_ID GITHUB_SHA GITHUB_ENV
-           ACTIONS_RUNTIME_TOKEN RUNNER_TRACKING_ID HCA_CLOUD_PROVIDER SGX_AESM_ADDR INVOCATION_ID].to_h { |name| [name, id] }
+           ACTIONS_RUNTIME_TOKEN RUNNER_TRACKING_ID HCA_CLOUD_PROVIDER SGX_AESM_ADDR INVOCATION_ID HOSTNAME CIRCLE_BUILD_NUM
+           CI_JOB_ID CI_COMMIT_SHA CI_REPOSITORY_URL GITLAB_USER_ID BUILDKITE_JOB_ID TRAVIS_BUILD_ID BUILD_NUMBER GIT_COMMIT]
+          .to_h { |name| [name, id] }
       end
       command(directory, env: session.call("1"))
       warm, = command(directory, env: session.call("2"))
       expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
 
-      changed, = command(directory, env: session.call("2").merge("GITHUB_ACTIONS" => "changed"))
-      expect(changed.dig("run", "metrics")).to include("reused" => 0)
+      %w[GITHUB_ACTIONS CI_ENVIRONMENT_NAME].each do |name|
+        changed, = command(directory, env: session.call("2").merge(name => "changed"))
+        expect(changed.dig("run", "metrics")).to include("reused" => 0)
+      end
     end
   end
 
