@@ -392,6 +392,52 @@ if ENV["RIPR_TEST_RAILS"]
       expect(counts).to eq([2, 1, 1])
     end
 
+    it "reuses results and merges shards of an application that uses rspec-rails" do
+      with_rails_project do |directory|
+        FileUtils.rm_r(File.join(directory, "test"))
+        FileUtils.mkdir_p(File.join(directory, "spec/models"))
+        File.write(File.join(directory, ".gitignore"), "/.ripr/\n/tmp/\n/log/\n*.sqlite3*\n")
+        File.write(File.join(directory, "spec/rails_helper.rb"), <<~RUBY)
+          require_relative "../config/environment"
+          require "rspec/rails"
+
+          RSpec.configure do |config|
+            config.use_transactional_fixtures = true
+            config.infer_spec_type_from_file_location!
+            config.before(:suite) { Widget.where(label: "suite").first_or_create!(stock: 1) }
+          end
+        RUBY
+        File.write(File.join(directory, "spec/models/widget_spec.rb"), <<~RUBY)
+          require "rails_helper"
+
+          RSpec.describe Widget do
+            let!(:widget) { described_class.create!(label: "new", stock: 0) }
+
+            it("reads the row of the suite") { expect(described_class.find_by!(label: "suite")).to be_stocked }
+            it("rolls back the other rows") { expect(described_class.where(label: "new").map(&:stocked?)).to eq([false]) }
+          end
+        RUBY
+        [%w[init -q], %w[add .], %w[-c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm Initial]]
+          .each { |arguments| expect(system("git", *arguments, chdir: directory)).to be(true) }
+
+        environment = { "RAILS_ENV" => nil, "RACK_ENV" => nil, "DATABASE_URL" => nil, "PRIMARY_DATABASE_URL" => nil }
+        run = lambda do |*arguments|
+          output, error, status = Open3.capture3(environment, RbConfig.ruby, executable, *arguments, chdir: directory)
+          expect(status.success?).to be(true), "#{output}\n#{error}"
+          output
+        end
+        options = %w[--rails --framework rspec --jobs 1 --operators comparison app/models/widget.rb]
+        first, second = Array.new(2) { run.call(*options) }
+        score = first.lines.first
+        expect(score).to match(/\AKilled [1-9]/)
+        expect(second).to start_with(score).and match(/^Reused [1-9]\d* · Baseline 0 tests/)
+
+        run.call("shard-plan", "2", *options)
+        [1, 2].each { |index| run.call("--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", *options) }
+        expect(run.call("merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json")).to start_with(score)
+      end
+    end
+
     it "reuses a sharded baseline with a matching Rails SQLite snapshot" do
       counts, reports, original_database = run_fixture(<<~RUBY)
         require "json"
