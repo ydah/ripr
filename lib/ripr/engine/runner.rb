@@ -771,6 +771,7 @@ module Ripr
 
         tests = discovered_tests(adapter)
         context = { env_hash: @cache.baseline_env_hash, source_hash: @cache.source_hash, test_hashes: @cache.test_hashes, tests: tests }
+        unstable = known_unstable_tests
         cache = BaselineCache.new(@cache.previous["baseline"], **context, full: @config[:full] || @config[:reach_map])
         if @sharding&.document
           use_shard_baseline(adapter, cache, tests, probe_table)
@@ -793,7 +794,7 @@ module Ripr
         end
         @cache.discard_stale_worker_results if fresh
         fresh = normalize_baseline_paths(fresh) if fresh
-        @baseline = cache.combine(fresh, load_reached: load_reached)
+        @baseline = mark_unstable(cache.combine(fresh, load_reached: load_reached), unstable)
         @metrics["baseline_reused"] = cache.reused_count.positive?
         @profile&.baseline_tests_reused = cache.reused_count
         unless @sharding
@@ -947,7 +948,9 @@ module Ripr
         if repeated.all? { |result| result["success"] }
           @warnings << "baseline tests failed and passed when repeated; check for tests that share files or depend on time" \
                        "#{shown_failures(results)}"
-          return merge_baselines(repeated.map { |result| unpack_probe(result) })
+          baseline = merge_baselines(repeated.map { |result| unpack_probe(result) })
+          unstable = results.flat_map { |result| result.fetch("failures", []) }.filter_map { |failure| failure["id"] }
+          return mark_unstable(baseline, unstable)
         end
 
         if @config[:skip_failing_tests]
@@ -968,6 +971,21 @@ module Ripr
         @warnings << "baseline tests failed when split across workers and passed in one process; " \
                      "check for tests that depend on each other#{shown_failures(results)}"
         result
+      end
+
+      def mark_unstable(baseline, ids)
+        marked = baseline.fetch("tests").slice(*ids).transform_values { |test| test.merge("unstable" => true) }
+        baseline.merge("tests" => baseline.fetch("tests").merge(marked))
+      end
+
+      # A test that failed without a mutation stays doubtful until its file changes, even if it passes in the next runs.
+      def known_unstable_tests
+        previous = @cache.previous["baseline"]
+        return [] unless previous.is_a?(Hash) && previous["tests"].is_a?(Hash) && previous["test_hashes"].is_a?(Hash)
+
+        previous["tests"].filter_map do |id, test|
+          id if test.is_a?(Hash) && test["unstable"] && previous["test_hashes"][test["file"]] == @cache.test_hashes[test["file"]]
+        end
       end
 
       def shown_failures(results)

@@ -17,9 +17,10 @@ module Ripr
       REPORT_MS = 500
       # Large enough to hide the start of a worker, small enough to keep all workers busy until the end.
       SLICE_MS = 2000
+      UNSTABLE_REPEATS = 2
       STOP_SIGNALS = %w[INT TERM].freeze
       private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
-                       :STOP_SIGNALS
+                       :UNSTABLE_REPEATS, :STOP_SIGNALS
       attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -38,6 +39,7 @@ module Ripr
         @sources = sources
         @priority_test_ids = priority_test_ids
         @worker_load_inputs = {}
+        @unstable = baseline.fetch("tests").select { |_id, test| test["unstable"] }
         @diagnosis_slots = Hash.new { |slots, test_ids| slots[test_ids] = slots.size % @config[:jobs] }
       end
 
@@ -78,7 +80,7 @@ module Ripr
         started = monotonic
         # Kills count only after verification, so it needs a part of the budget.
         @stop_at = started + @config[:time_budget].fdiv(@verify_killed ? 2 : 1) if @config[:time_budget]
-        completed = run_trials(ready, adapter, progress)
+        completed = repeat_unstable_kills(run_trials(ready, adapter, progress), adapter)
         completed = confirm_timeouts(completed, adapter)
         @stop_at = started + @config[:time_budget] if @config[:time_budget]
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
@@ -121,6 +123,26 @@ module Ripr
           @profile&.record_mutation(mutant, outcome, elapsed[id])
           [mutant, outcome]
         end
+      end
+
+      # A test that also failed without a mutation detects one only if it fails each time.
+      def repeat_unstable_kills(completed, adapter)
+        return completed if @unstable.empty? || @verify_killed
+
+        UNSTABLE_REPEATS.times do
+          doubtful = completed.filter_map do |mutant, outcome|
+            failures = outcome["failures"].to_a
+            mutant if !outcome["status"] && failures.any? && failures.all? { |failure| @unstable.key?(failure["id"]) }
+          end
+          break if doubtful.empty? || out_of_time?
+
+          repeated = run_workers(doubtful, jobs: @config[:jobs], timeout: method(:deadline),
+                                           on_result: @profile&.method(:record_replay)) do |mutant, slot|
+            execute(mutant, slot, adapter)
+          end.to_h
+          completed = completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
+        end
+        completed
       end
 
       def test_slices(mutant)
@@ -217,7 +239,7 @@ module Ripr
           verify = %w[not_reached not_infected].include?(status) &&
                    (!@config[:only].empty? || (@config[:verify_not_infected] && status == "not_infected"))
           cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
-          if cached
+          if cached && !@unstable.key?(cached["killed_by"])
             @metrics["reused"] += 1
             cached
           elsif status && !verify

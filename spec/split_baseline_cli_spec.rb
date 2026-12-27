@@ -27,8 +27,9 @@ RSpec.describe "Baseline split across workers" do
     end
   end
 
-  def run_ripr(directory, *arguments)
-    Open3.capture3(RbConfig.ruby, executable, "--full", "--operators", "comparison", "--reporter", "agent-v2", *arguments, chdir: directory)
+  def run_ripr(directory, *arguments, full: true)
+    arguments = ["--full", *arguments] if full
+    Open3.capture3(RbConfig.ruby, executable, "--operators", "comparison", "--reporter", "agent-v2", *arguments, chdir: directory)
   end
 
   def probe(directory)
@@ -97,6 +98,33 @@ RSpec.describe "Baseline split across workers" do
       expect(runs.values.tally).to eq(1 => 15, 2 => 5)
       expect(runs.fetch("7")).to eq(2)
       expect(JSON.parse(output).dig("run", "metrics")).to include("baseline_tests_run" => 20)
+    end
+  end
+
+  it "does not count the failure of an unstable test as a detected mutation" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_name = assert_equal("hello", Sample.greeting(""))
+        def test_unstable
+          Sample.adult?(18)
+          File.write("runs", "x", mode: "a")
+          refute_includes File.read("failures").split.map(&:to_i), File.size("runs"), "unstable"
+        end
+        def test_other = assert(Sample.greeting("name"))
+      end
+    RUBY
+      statuses = lambda do |failures, full: true|
+        File.write(File.join(directory, "runs"), "")
+        File.write(File.join(directory, "failures"), failures)
+        _, error, status = run_ripr(directory, "--jobs", "2", full: full)
+        expect(status).to be_success, error
+        snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
+        snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant.fetch("status")] }
+      end
+      expect(statuses.call("1 3")).to eq("Sample.adult?" => "not_revealed", "Sample.greeting" => "killed")
+      expect(statuses.call("1 3 4 5")).to include("Sample.adult?" => "killed")
+      # The second run saved a detection, and this run reuses the baseline. It fails once and then passes.
+      expect(statuses.call("1", full: false)).to include("Sample.adult?" => "not_revealed")
     end
   end
 
