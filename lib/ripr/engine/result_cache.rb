@@ -157,7 +157,6 @@ module Ripr
         end
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
-                                                         "test_setup_inputs" => @test_setup_inputs,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
                                                          "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
                                                          "worker_load_inputs" => worker_load_inputs)
@@ -287,21 +286,21 @@ module Ripr
 
       # Every part of the test files that can change the tests of other files.
       def test_setup_inputs(framework)
-        return @test_hashes if @test_hashes.empty?
+        return @test_hashes unless !@test_hashes.empty? && TestDeclarations.unobserved?(framework)
 
-        superclasses = %w[Minitest::Test]
-        superclasses << "ActiveSupport::TestCase" if defined?(::ActiveSupport::TestCase)
-        standalone = TestDeclarations.safe_registration?(framework, superclasses)
-        separate = TestDeclarations.separate_tests?(framework)
-        paths = @test_hashes.keys.map { |file| File.realpath(file) } if standalone
-        @test_hashes.each_with_object({}) do |(path, checksum), inputs|
-          source = File.binread(path)
-          if Digest::SHA256.hexdigest(source) != checksum
-            inputs[path] = checksum
-          elsif !standalone || !TestDeclarations.standalone?(source, path:, test_files: paths)
-            inputs[path] = separate ? Digest::SHA256.hexdigest(TestDeclarations.setup_source(source)) : checksum
-          end
+        sources = @test_hashes.keys.to_h { |path| [path, File.binread(path)] }
+        return @test_hashes unless sources.all? { |path, source| Digest::SHA256.hexdigest(source) == @test_hashes[path] }
+
+        roots = ["test", "spec", *sources.keys.filter_map { |path| path[%r{\A[^/]+(?=/)}] }].uniq
+        helpers = (roots.flat_map { |root| Dir.glob("**/*.rb", base: root).map { |path| "#{root}/#{path}" } } - sources.keys)
+                  .map { |path| File.binread(path) }
+        uses = (sources.values + helpers).flat_map { |source| TestDeclarations.constant_names(source) }.tally
+        loads = []
+        inputs = sources.each_with_object({}) do |(path, source), rest|
+          contained = TestDeclarations.contained_loads(source, path:, uses:)
+          contained ? loads.concat(contained) : rest[path] = Digest::SHA256.hexdigest(TestDeclarations.setup_source(source))
         end
+        inputs.merge("loads" => loads.uniq.sort)
       end
 
       def matching_shard_inputs?(inputs)

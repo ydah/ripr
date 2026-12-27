@@ -18,7 +18,7 @@ Use `--static` when a mutation must affect a value computed during loading. ripr
 
 Use deterministic, independent tests. Shared state, time, and thread ordering can invalidate cached observations. If a mutation site runs outside a tracked test after the project has loaded, such as in `before(:context)` or a background thread, ripr conservatively selects all tests. Use `--full` to bypass cached results, especially after changing external test data. A changed environment variable also discards cached results, except for variables that shells, terminals, coding agents, and CI set anew for each session or run.
 
-After an edit of a test, ripr tests again only the mutations that tests in the edited file reach. An edit outside the tests of the file, for example of `setup`, a helper method, or a constant, repeats all mutations. ripr does not notice a test that reads the source of other test files. Use `--full` after a change that affects such a test.
+After an edit of a test, ripr tests again only the mutations that tests in the edited file reach. An edit of `setup`, a helper method, or a constant repeats all mutations if the file can also change tests in other files: it runs other code when it loads, declares modules or shared examples, or declares a class that another file names. An edit of a shared file such as `test_helper.rb` also repeats all mutations. ripr does not notice a test that reads the source of other test files. Use `--full` after a change that affects such a test.
 
 Instrumented code allocates more objects and runs more slowly. A test that counts allocations or measures time can fail in the baseline. Skip it in ripr with `skip "counts allocations" if defined?(Ripr)`, or continue without all failing tests with `--skip-failing-tests`.
 

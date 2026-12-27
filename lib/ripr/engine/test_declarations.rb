@@ -5,16 +5,12 @@ require "prism"
 module Ripr
   module Engine
     module TestDeclarations
-      def self.standalone?(source, path:, test_files:)
-        parsed = Prism.parse(source)
-        return false if parsed.failure?
-
-        nodes = parsed.value.statements&.body || []
-        declarations = nodes.drop_while { |node| ordinary_import?(node, path, test_files) }
-        !declarations.empty? && declarations.all? do |node|
-          minitest_class?(node, examples_only: true) || rspec_group?(node, receiver: "RSpec")
-        end
-      end
+      GROUP_DECLARATIONS = %i[it example specify let let! subject subject! before after around].freeze
+      CLASS_DECLARATIONS = %i[setup teardown private].freeze
+      LITERALS = [Prism::ArrayNode, Prism::AssocNode, Prism::ConstantPathNode, Prism::ConstantReadNode, Prism::FalseNode, Prism::FloatNode,
+                  Prism::HashNode, Prism::IntegerNode, Prism::KeywordHashNode, Prism::NilNode, Prism::RangeNode,
+                  Prism::RegularExpressionNode, Prism::StringNode, Prism::SymbolNode, Prism::TrueNode].freeze
+      private_constant :GROUP_DECLARATIONS, :CLASS_DECLARATIONS, :LITERALS
 
       # The part of a test file that runs when Ruby loads it, and the helpers of its tests. Tests in other files depend only on
       # this part, because the body of a test runs only with that test.
@@ -45,11 +41,115 @@ module Ripr
         kept << source.byteslice(position..)
       end
 
-      # Whether Ruby and the framework do nothing else when a class or group declares one more test.
-      def self.separate_tests?(framework)
-        return safe_registration?(framework, []) if framework == "rspec"
+      # The files, modules, and shared groups that a test file loads, if it has no other effect on tests in other files. That is
+      # the case when it only declares test classes that no other file names, or example groups.
+      def self.contained_loads(source, path:, uses:)
+        parsed = Prism.parse(source)
+        return if parsed.failure?
 
-        defined?(::Minitest::Runnable) && ::Minitest::Runnable.runnables.all? { |klass| klass.method(:method_added).owner == Module }
+        nodes = parsed.value.statements.body
+        declarations = nodes.drop_while { |node| import(node, path) }
+        return if declarations.empty?
+
+        loads = nodes.take(nodes.size - declarations.size).map { |node| import(node, path) }
+        declarations.each do |node|
+          added = node.is_a?(Prism::ClassNode) ? class_loads(node, uses) : group_loads(node, top: true)
+          return nil unless added
+
+          loads.concat(added)
+        end
+        loads
+      end
+
+      def self.constant_names(source)
+        source.b.scan(/\b[A-Z]\w*/n).uniq
+      end
+
+      # Whether only Ruby and gems, and no code of the project, act when a file declares a test class, group, or test.
+      def self.unobserved?(framework, root: Dir.pwd)
+        outside = ->(callable) { !callable.source_location&.first.to_s.start_with?("#{root}/", "#{File.realpath(root)}/") }
+        if framework == "rspec"
+          return false unless defined?(::RSpec) && ::RSpec.respond_to?(:configuration)
+
+          config = ::RSpec.configuration
+          repository = config.instance_variable_get(:@derived_metadata_blocks)
+          return false unless config.respond_to?(:on_example_group_definition_callbacks) && repository.respond_to?(:items_and_filters)
+
+          return (config.on_example_group_definition_callbacks + repository.items_and_filters.map(&:first)).all?(&outside)
+        end
+        return false unless defined?(::Minitest::Runnable)
+
+        hooks = ::Minitest::Runnable.runnables.flat_map { |klass| [klass.method(:inherited), klass.method(:method_added)] }
+        [Object.method(:const_added), *hooks].all? do |hook|
+          hook = hook.super_method while hook && outside.call(hook)
+          hook.nil?
+        end
+      end
+
+      def self.import(node, path)
+        return unless node.is_a?(Prism::CallNode) && !node.receiver && !node.block && (name = literal_argument(node))
+
+        case node.name
+        when :require then name
+        when :require_relative then File.expand_path(name, File.dirname(path))
+        end
+      end
+
+      def self.class_loads(node, uses)
+        name = node.constant_path.location.slice.split("::").last
+        return unless test_class?(node) && literal?(node.superclass) && uses.fetch(name, 0) == 1
+
+        contained_statements(node.body) do |child|
+          case child
+          when Prism::DefNode then child.receiver ? nil : []
+          when Prism::ConstantWriteNode then [] if literal?(child.value)
+          when Prism::CallNode
+            next [child.location.slice] if child.name == :include && !child.receiver
+
+            [] if class_declaration?(child)
+          end
+        end
+      end
+
+      def self.class_declaration?(node)
+        return node.name == :use_transactional_tests= && node.receiver.is_a?(Prism::SelfNode) if node.receiver
+        return false if node.block.is_a?(Prism::BlockArgumentNode)
+
+        node.name == :test ? !literal_argument(node).nil? : CLASS_DECLARATIONS.include?(node.name) && literals?(node)
+      end
+
+      def self.group_loads(node, top: false)
+        return unless example_group?(node) && (!top || node.receiver) && literals?(node)
+
+        contained_statements(node.block.body) do |child|
+          next [] if child.is_a?(Prism::DefNode) && !child.receiver
+          next unless child.is_a?(Prism::CallNode) && !child.receiver && literals?(child)
+
+          case child.name
+          when *GROUP_DECLARATIONS then child.block.is_a?(Prism::BlockNode) ? [] : nil
+          when :describe, :context then group_loads(child)
+          when :include, :include_context, :include_examples, :it_behaves_like, :it_should_behave_like
+            child.block ? nil : [child.location.slice]
+          end
+        end
+      end
+
+      def self.contained_statements(statements, &)
+        return [] unless statements
+        return unless statements.is_a?(Prism::StatementsNode)
+
+        loads = statements.body.map(&)
+        loads.flatten unless loads.include?(nil)
+      end
+
+      def self.literals?(node)
+        node.arguments.nil? || node.arguments.arguments.all? { |argument| literal?(argument) }
+      end
+
+      # Whether Ruby runs no method of the project to evaluate the expression.
+      def self.literal?(node)
+        node = node.receiver if node.is_a?(Prism::CallNode) && node.name == :freeze && !node.arguments && !node.block
+        LITERALS.include?(node.class) && node.compact_child_nodes.all? { |child| literal?(child) }
       end
 
       def self.test_locations(statements)
@@ -77,8 +177,8 @@ module Ripr
       end
 
       def self.example_group?(node)
-        [nil, "RSpec"].include?(node.receiver&.location&.slice) && %i[describe context].include?(node.name) &&
-          node.block.is_a?(Prism::BlockNode)
+        node.is_a?(Prism::CallNode) && [nil, "RSpec"].include?(node.receiver&.location&.slice) &&
+          %i[describe context].include?(node.name) && node.block.is_a?(Prism::BlockNode)
       end
 
       def self.example?(node)
@@ -90,10 +190,10 @@ module Ripr
         literal_argument(node) if node.is_a?(Prism::CallNode) && !node.receiver && !node.block && node.name == :require
       end
 
-      def self.minitest_class?(node, examples_only: false)
+      def self.minitest_class?(node)
         node.is_a?(Prism::ClassNode) && node.constant_path.is_a?(Prism::ConstantReadNode) &&
           %w[Minitest::Test ActiveSupport::TestCase].include?(node.superclass&.location&.slice) &&
-          node.body.is_a?(Prism::StatementsNode) && node.body.body.all? { |child| minitest_method?(child, examples_only:) }
+          node.body.is_a?(Prism::StatementsNode) && node.body.body.all? { |child| minitest_method?(child, examples_only: false) }
       end
 
       def self.rspec_group?(node, receiver: nil)
@@ -158,20 +258,6 @@ module Ripr
         namespace.const_get(name, false)
       end
 
-      def self.ordinary_import?(node, path, test_files)
-        return true if %w[minitest minitest/autorun rspec rspec/autorun].include?(literal_require(node))
-        return false unless node.is_a?(Prism::CallNode) && !node.receiver && !node.block && node.name == :require_relative
-
-        name = literal_argument(node)
-        return false unless name
-
-        feature = File.expand_path(name, File.dirname(path))
-        feature = "#{feature}.rb" if File.extname(feature).empty?
-        File.file?(feature) && !test_files.include?(File.realpath(feature))
-      rescue SystemCallError, ArgumentError
-        false
-      end
-
       def self.minitest_method?(node, examples_only:)
         return !node.receiver && (!examples_only || node.name.start_with?("test_")) if node.is_a?(Prism::DefNode)
         return false unless node.is_a?(Prism::CallNode) && !node.receiver && node.block.is_a?(Prism::BlockNode)
@@ -184,8 +270,9 @@ module Ripr
         args = node.arguments&.arguments
         args.first.unescaped if args&.size == 1 && args.first.is_a?(Prism::StringNode)
       end
-      private_class_method :test_locations, :tests, :test_class?, :example_group?, :example?, :ordinary_import?, :minitest_method?,
-                           :literal_argument, :standard_hook?, :loaded_constant
+      private_class_method :import, :class_loads, :class_declaration?, :group_loads, :contained_statements, :literals?, :literal?,
+                           :test_locations, :tests, :test_class?, :example_group?, :example?, :minitest_method?, :literal_argument,
+                           :standard_hook?, :loaded_constant
     end
   end
 end

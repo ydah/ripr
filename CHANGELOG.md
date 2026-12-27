@@ -4,7 +4,7 @@
 
 ### Changed
 
-- After you add, edit, or remove a test, ripr tests again only the mutations that tests in the same file reach. It repeated every mutation before. Edits of shared setup, such as `setup`, helper methods, and constants, still repeat every mutation.
+- After you add, edit, or remove a test, ripr tests again only the mutations that tests in the same file reach. It repeated every mutation before. The same applies to edits of `setup` and helper methods if the file only declares its own test classes or example groups. Edits of shared files, such as `test_helper.rb`, still repeat every mutation.
 
 ## 0.7.2 — 2026-12-27
 

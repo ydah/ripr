@@ -705,6 +705,43 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "tests again only the mutations of a test file whose setup changes or that is new" do
+    with_project do |directory|
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.adult?(age); age >= 18; end
+          def self.senior?(age); age >= 65; end
+        end
+      RUBY
+      write = lambda do |file, name, age|
+        File.write(File.join(directory, "test/#{file}_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          class #{file.capitalize}Test < Minitest::Test
+            def setup = @age = #{age}
+            def test_#{name} = assert(Sample.#{name}?(@age))
+          end
+        RUBY
+      end
+      write.call("sample", "adult", 80)
+      write.call("senior", "senior", 80)
+      run = lambda do |*options|
+        command(directory, *options)
+        data = snapshot(directory)
+        [*data.fetch("mutants").values.map do |mutant|
+          mutant.fetch("status")
+        end, *data.fetch("metrics").values_at("reused", "baseline_tests_run")]
+      end
+      expect(run.call).to eq(["not_infected", "not_infected", 0, 2])
+
+      write.call("senior", "senior", 65)
+      expect(run.call).to eq(["not_infected", "killed", 1, 1])
+      write.call("boundary", "adult", 18)
+      expect(run.call).to eq(["killed", "killed", 1, 1])
+      expect(run.call("--full")).to eq(["killed", "killed", 0, 3])
+    end
+  end
+
   { "adding" => [nil, 18, 20], "editing" => [20, 18, 20], "removing" => [20, nil, 18] }.each do |change, (before, after, default)|
     it "refreshes other tests' baseline observations when #{change} shared test setup" do
       with_project do |directory|

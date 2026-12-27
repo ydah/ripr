@@ -72,6 +72,40 @@ RSpec.describe Ripr::Engine::TestDeclarations do
     end
   end
 
+  describe ".contained_loads" do
+    def loads(source, uses: { "SampleTest" => 1, "Helper" => 1 })
+      described_class.contained_loads(source, path: "/app/test/sample_test.rb", uses:)
+    end
+
+    it "returns what a file loads that declares only its own classes or groups" do
+      expect(loads(minitest)).to eq(["test_helper"])
+      expect(loads(minitest.sub("  setup do", "  include Cards\n  self.use_transactional_tests = false\n\n  setup do")))
+        .to eq(["test_helper", "include Cards"])
+      expect(loads("require_relative \"helper\"\n#{minitest}")).to eq(%w[/app/test/helper test_helper])
+      expect(loads(rspec)).to eq(["spec_helper"])
+      expect(loads(rspec.sub("    it", "    it_behaves_like \"a card\"\n    it"))).to eq(["spec_helper", "it_behaves_like \"a card\""])
+    end
+
+    it "rejects a file that can change the tests of other files" do
+      expect(loads(minitest, uses: { "SampleTest" => 2 })).to be_nil
+      ["AGE = 18", "def age = 18", "$age = 18", "Sample.age = 18", "module Helper; end", "class Card::SampleTest; end",
+       "class Helper < Base; end"].each do |statement|
+        expect(loads("#{minitest}\n#{statement}\n")).to be_nil, statement
+      end
+      ["AGE = Sample.age", "Sample.age = 18", "register self", "%w[a b].each { |name| test(name) { } }", "setup(&Sample.setup)",
+       "def self.inherited(test) = super", "class Helper; end", "AGE = `date`", "AGE = ($age = 18)",
+       "AGE = \"\#{Sample}\""].each do |statement|
+        expect(loads(minitest.sub("  LIMIT = 18", "  #{statement}"))).to be_nil, statement
+      end
+      ["AGE = 18", "Sample.age = 18", "class Helper; end", "it(Sample.name) { }",
+       "%w[a b].each { |name| it(name) { } }"].each do |statement|
+        expect(loads(rspec.sub("    it", "    #{statement}\n    it"))).to be_nil, statement
+      end
+      expect(loads(minitest.sub("< ActiveSupport::TestCase", "< build(Sample)"))).to be_nil
+      expect(loads("RSpec.shared_examples(\"adult\") { it(\"accepts\") { } }\n")).to be_nil
+    end
+  end
+
   it "keeps tests that code in other files can run or that Ruby code declares" do
     [
       "class Helper < Base\n  def test_value = 18\nend\n",

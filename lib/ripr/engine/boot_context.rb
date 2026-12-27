@@ -148,22 +148,23 @@ module Ripr
         return unless features.all? { |path| known_script?(path) }
 
         tests = test_paths.to_h { |path| [real_file(path), true] }
-        files = input_files(boot, features).map do |path|
+        files = input_files(boot, features).each_with_object([]) do |path, inputs|
           from_boot = @scripts[path]
           if @sources[path] && !@used_sources[path] && path != boot
-            [path, nil]
+            inputs << [path, nil]
           else
             current = digest_file(path)
             break if from_boot && from_boot != current
 
-            [path, tests[path] ? nil : current]
+            inputs << [path, current] unless tests[path]
           end
         end
         return unless files
 
         database = sqlite_snapshots&.map { |path| digest_file(path) }
-        digest([@root, @rails, boot, files, @inputs.hexdigest, @evaluated.sort, @before_environment, Snapshot.environment_hash, database,
-                $LOAD_PATH.map(&:dup)])
+        # Gems can evaluate the same script again for each test class or group.
+        digest([@root, @rails, boot, files, @inputs.hexdigest, @evaluated.uniq.sort, @before_environment,
+                Snapshot.environment_hash, database, $LOAD_PATH.map(&:dup)])
       rescue SystemCallError, IOError, TypeError
         nil
       end
