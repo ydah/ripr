@@ -62,14 +62,17 @@ RSpec.describe Ripr::Engine::BaselineCache do
     expect(cache(combined).reused_count).to eq(0)
   end
 
-  it "requires a complete baseline when changed tests shared load-time observations" do
-    previous.fetch("probe")["load_reached"] = ["loaded"]
+  it "keeps sites that ran outside the tests, without their samples, when a test changes" do
+    previous.fetch("probe").merge!("load_reached" => %w[a loaded], "load_only" => ["loaded"])
 
-    expect(cache.combine(nil, load_reached: %w[loaded current]).dig("probe", "load_reached")).to eq(%w[loaded current])
+    expect(cache.combine(nil, load_reached: %w[loaded current]).fetch("probe"))
+      .to include("load_reached" => %w[a loaded current], "load_only" => %w[loaded current], "samples" => include("a"))
     baseline = cache(test_hashes: hashes.merge("spec/b_spec.rb" => "b2"))
-    expect(baseline.test_ids).to be_nil
-    expect(baseline.reused_count).to eq(0)
-    expect(baseline.combine(nil).fetch("tests")).to eq({})
+    expect(baseline.test_ids).to eq(["b"])
+    fresh = { "tests" => { "b" => tests.last }, "probe" => Ripr::Probe.empty_snapshot }
+    probe = baseline.combine(fresh, load_reached: ["current"]).fetch("probe")
+    expect(probe).to include("load_reached" => %w[a current], "load_only" => ["current"])
+    expect(probe.fetch("samples")).to be_empty
   end
 
   it "retains exact String evidence only for displayed pairs after partial reuse" do

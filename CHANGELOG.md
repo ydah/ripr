@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- After you edit a test, ripr repeats only the changed test files in the run without mutations, also when your code runs while the project loads or in background threads. It repeated all tests in this case before.
+
 ## 0.7.3 — 2026-12-27
 
 ### Changed

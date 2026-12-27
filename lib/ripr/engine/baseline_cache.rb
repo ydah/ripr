@@ -24,7 +24,7 @@ module Ripr
         retained = retained_probe
         probe = Probe.merge(retained, fresh.fetch("probe"))
         # Workers start after the project has loaded, so these sites affect only the tests that reach them.
-        load_only = load_reached - (retained.fetch("load_reached") - retained.fetch("load_only", [])) - fresh.dig("probe", "load_reached")
+        load_only = load_reached - retained.fetch("load_reached") - fresh.dig("probe", "load_reached")
         probe["load_reached"] |= load_reached
         probe["load_only"] = load_only unless load_only.empty?
         { "success" => true, "failures" => [], "tests" => @retained.merge(fresh.fetch("tests")), "probe" => probe,
@@ -38,9 +38,7 @@ module Ripr
 
         old_hashes = @previous.fetch("test_hashes")
         changed = old_hashes != @test_hashes
-        return if changed && (@previous.fetch("probe").fetch("load_reached").any? || @tests.values.any? do |test|
-          !@test_hashes.key?(test.fetch("file"))
-        end)
+        return if changed && @tests.values.any? { |test| !@test_hashes.key?(test.fetch("file")) }
 
         @retained = @previous.fetch("tests").select do |id, metadata|
           current = @tests[id]
@@ -92,11 +90,14 @@ module Ripr
         probe = @previous.fetch("probe")
         retained_ids = @retained.keys
         dirty_ids = @previous.fetch("tests").keys - retained_ids
-        clean = ->(site, _pairs) { !probe.fetch("reach").fetch(site, []).intersect?(dirty_ids) }
+        # The project loads again in each run. No test is known for the other sites that ran outside the tests.
+        outside = probe.fetch("load_reached") - probe.fetch("load_only", [])
+        dirty_sites = dirty_ids.empty? ? {} : outside.to_h { |site| [site, true] }
+        clean = ->(site, _pairs) { !dirty_sites.key?(site) && !probe.fetch("reach").fetch(site, []).intersect?(dirty_ids) }
         members = %w[reach infect].to_h do |key|
           [key, probe.fetch(key).transform_values { |ids| ids & retained_ids }.reject { |_id, ids| ids.empty? }]
         end
-        probe.merge(members, "evaluations" => probe.fetch("evaluations").slice(*retained_ids),
+        probe.merge(members, "load_reached" => outside, "evaluations" => probe.fetch("evaluations").slice(*retained_ids),
                              "samples" => probe.fetch("samples").select(&clean),
                              "string_samples" => probe.fetch("string_samples", {}).select(&clean))
       end
