@@ -58,7 +58,8 @@ module Ripr
                    settings, dependencies, @test_setup_inputs, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil),
                    environment_hash]
         context << boot_digest if booted && !shared_baseline
-        execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs],
+        # Tests that share files or ports can give wrong results in parallel, so a run with one worker does not reuse those.
+        execution = [@test_hashes, test_ids.sort, config[:timeout], config[:jobs] == 1,
                      config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
         @baseline_env_hash = digest([context, probe_sites.sort, @source_hash])
         @env_hash = digest([@baseline_env_hash, execution])

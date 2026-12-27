@@ -251,6 +251,18 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "reuses results of another number of workers, except when only one worker runs" do
+    with_project do |directory|
+      reused = %w[2 3 1 1].map do |jobs|
+        _, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", jobs, "--operators", "comparison", chdir: directory)
+        expect(status.exitstatus).to eq(0), error
+        snapshot(directory).fetch("metrics").fetch("reused")
+      end
+
+      expect(reused).to eq([0, 1, 0, 1])
+    end
+  end
+
   %w[load_iseq require].each do |mode|
     it "rejects source preloaded without instrumentation using #{mode}" do
       with_project do |directory|
