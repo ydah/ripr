@@ -42,6 +42,75 @@ RSpec.describe Ripr::Engine::Scheduler do
   end
 end
 
+RSpec.describe "mutations with many tests" do
+  # Six tests of growing length reach the method, and only the longest ones detect a mutation.
+  def run_project(directory, *options)
+    script = "Ripr::Engine::Scheduler.send(:remove_const, :SLICE_MS); Ripr::Engine::Scheduler::SLICE_MS = 60; exit Ripr::CLI.start(ARGV)"
+    _, error, status = Open3.capture3(RbConfig.ruby, "-I", File.expand_path("../lib", __dir__), "-r", "ripr/cli",
+                                      "-r", "ripr/engine/runner", "-e", script, "--", "--operators", "comparison", "--profile",
+                                      "--reporter", "agent", *options, chdir: directory)
+    expect(status).to be_success, error
+    records = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values
+    profile = JSON.parse(File.read(Dir.glob(File.join(directory, ".ripr/**/profile.json")).first))
+    workers = Dir.glob(File.join(directory, "workers/*")).map { |path| File.readlines(path).size }
+    FileUtils.rm_f(Dir.glob(File.join(directory, "workers/*")))
+    [records.to_h { |record| [record.fetch("subject"), record] }, profile, workers]
+  end
+
+  def with_project
+    Dir.mktmpdir("ripr-many-tests") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.adult?(age) = age >= 18
+        end
+      RUBY
+      tests = Array.new(6) do |index|
+        <<~RUBY
+          def test_#{index}
+            File.write("workers/\#{Process.pid}", "#{index}\\n", mode: "a") if Dir.exist?("workers")
+            sleep(#{0.03 * (index + 1)})
+            adult = Sample.adult?(18)
+            #{'assert adult' if index > 3}
+          end
+        RUBY
+      end
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+
+        class SampleTest < Minitest::Test
+          #{tests.join}
+        end
+      RUBY
+      yield directory
+    end
+  end
+
+  it "shares the tests among workers and reports the first test that detects a mutation" do
+    with_project do |directory|
+      Dir.mkdir(File.join(directory, "workers"))
+      records, profile, workers = run_project(directory, "--jobs", "4", "--full")
+      expect(records.fetch("Sample.adult?")).to include("status" => "killed", "killed_by" => "SampleTest#test_4")
+      expect(profile.dig("mutations", "attempts").map { |attempt| attempt.fetch("tests_run") }).to eq([5])
+      expect(workers.max).to be < 5
+
+      records, _, workers = run_project(directory, "--jobs", "1", "--full")
+      expect(records.fetch("Sample.adult?")).to include("status" => "killed", "killed_by" => "SampleTest#test_4")
+      expect(workers.max).to be >= 5
+    end
+  end
+
+  it "finds every detecting test and all dependencies across the workers" do
+    with_project do |directory|
+      records, = run_project(directory, "--jobs", "4", "--full", "--call-graph-reuse", "--kill-matrix")
+      record = records.fetch("Sample.adult?")
+      expect(record.fetch("killers")).to eq(%w[SampleTest#test_4 SampleTest#test_5])
+      expect(record.fetch("dependency_hashes").keys).to contain_exactly(end_with(":adult?"))
+    end
+  end
+end
+
 RSpec.describe "historical mutation test ordering" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
   let(:fast) { "FastTest#test_count" }

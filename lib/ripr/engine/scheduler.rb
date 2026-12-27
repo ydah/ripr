@@ -15,7 +15,9 @@ module Ripr
       EVALUATIONS_FACTOR = 100
       TIMEOUT_RETRY_FACTOR = 3
       REPORT_MS = 500
-      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS
+      # Large enough to hide the start of a worker, small enough to keep all workers busy until the end.
+      SLICE_MS = 2000
+      private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS
       attr_reader :worker_load_inputs
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -73,10 +75,7 @@ module Ripr
         started = monotonic
         # Kills count only after verification, so it needs a part of the budget.
         @stop_at = started + @config[:time_budget].fdiv(@verify_killed ? 2 : 1) if @config[:time_budget]
-        completed = run_workers(ready, jobs: @config[:jobs], timeout: timeout, on_complete: progress,
-                                       on_result: @profile&.method(:record_mutation)) do |mutant, slot|
-          execute(mutant, slot, adapter)
-        end
+        completed = run_trials(ready, adapter, progress)
         completed = confirm_timeouts(completed, adapter)
         @stop_at = started + @config[:time_budget] if @config[:time_budget]
         originals = @verify_killed ? verify_kills(completed, adapter, timeout) : {}
@@ -87,6 +86,63 @@ module Ripr
         results.map { |mutant| with_lost_killer(mutant) }.sort_by { |mutant| mutant.fetch("full_id") }
       ensure
         @static_run&.close
+      end
+
+      # One worker would run all tests of a mutation that survives while the others have nothing to do. The first tests detect
+      # most mutations, so only the survivors share their remaining tests among the workers.
+      def run_trials(ready, adapter, progress)
+        slices = ready.to_h do |mutant|
+          tests = test_slices(mutant)
+          [mutant.fetch("full_id"), tests.each_with_index.map { |ids, index| mutant.merge("test_ids" => ids, "slice" => index) }]
+        end
+        elapsed = Hash.new(0)
+        decided = {}
+        run = lambda do |trials|
+          on_result = lambda do |trial, outcome, duration|
+            elapsed[trial.fetch("full_id")] += duration
+            decided[trial.fetch("full_id")] = true if outcome["status"] || !(outcome["success"] || @config[:kill_matrix])
+          end
+          run_workers(trials, jobs: @config[:jobs], timeout: method(:deadline), skip: ->(trial) { decided.key?(trial.fetch("full_id")) },
+                              on_complete: progress, on_result:) { |trial, slot| execute(trial, slot, adapter) }
+        end
+        completed = run.call(slices.values.map(&:first))
+        remaining = completed.flat_map { |trial, _outcome| slices.fetch(trial.fetch("full_id")).drop(1) }
+        completed += run.call(remaining.reject { |trial| decided.key?(trial.fetch("full_id")) }) if remaining.any?
+        completed = completed.group_by { |trial, _outcome| trial.fetch("full_id") }
+        ready.filter_map do |mutant|
+          id = mutant.fetch("full_id")
+          outcomes = completed.fetch(id, []).sort_by { |trial, _outcome| trial.fetch("slice") }.map(&:last)
+          next unless outcomes.size == slices.fetch(id).size || decided.key?(id)
+
+          outcome = merge_slices(outcomes)
+          @profile&.record_mutation(mutant, outcome, elapsed[id])
+          [mutant, outcome]
+        end
+      end
+
+      def test_slices(mutant)
+        ids = mutant.fetch("test_ids")
+        return [ids] if @config[:jobs] == 1 || @verify_killed || mutant["static"] || mutant["verification_status"]
+
+        spent = 0
+        ids.chunk do |id|
+          slice = spent.div(SLICE_MS)
+          spent += @baseline.fetch("tests").fetch(id).fetch("duration_ms")
+          slice
+        end.map(&:last)
+      end
+
+      # The result of the same tests in one worker, which stops at the first failure.
+      def merge_slices(outcomes)
+        return outcomes.first if outcomes.one?
+
+        last = outcomes.index { |outcome| outcome["status"] || !(outcome["success"] || @config[:kill_matrix]) }
+        outcomes = outcomes.take(last + 1) if last
+        tests, dependencies = %w[tests dependency_hashes].map { |key| outcomes.map { |outcome| outcome[key] } }
+        outcomes.last.merge("success" => outcomes.all? { |outcome| outcome["success"] },
+                            "tests" => tests.compact.reduce({}, :merge),
+                            "failures" => outcomes.flat_map { |outcome| outcome.fetch("failures", []) },
+                            "dependency_hashes" => (dependencies.reduce(:merge) if dependencies.all?))
       end
 
       def monotonic

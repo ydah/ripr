@@ -5,6 +5,7 @@
 ### Changed
 
 - `--rails` runs the tests without mutations in parallel, with the number of workers of `--jobs` and a database for each worker. It used one process before.
+- A mutation that survives its first tests shares the remaining tests among the workers of `--jobs`. One worker ran all of them before.
 
 ## 0.7.1 — 2026-12-27
 
