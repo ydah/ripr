@@ -58,7 +58,7 @@ module Ripr
       end
 
       def callers(name)
-        @uses.fetch(name).filter_map { |context, _test| context.last if context.is_a?(Array) } - [name]
+        @uses.fetch(name).filter_map { |context, _test| context.last if context.is_a?(Array) }
       end
 
       def use(name, context, test: false)
