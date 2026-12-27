@@ -168,7 +168,8 @@ RSpec.describe "incremental mutation results" do
       snapshot = Ripr::Snapshot.new(path)
       expect(snapshot.read).to eq({})
       tests = Array.new(3) { |index| { "id" => "test_#{index}", "file" => "test/a_test.rb" } }
-      covered = mutant.merge("covering_tests" => tests, "tests" => { "test/a_test.rb" => "digest" })
+      covered = mutant.merge("covering_tests" => tests, "tests" => { "test/a_test.rb" => "digest" },
+                             "dependency_hashes" => { "method" => "digest" })
       data = { "version" => Ripr::Snapshot::VERSION, "mutants" => { "first" => covered, "second" => covered },
                "baseline" => { "probe" => { "reach" => { "site" => %w[test_0 test_1] }, "infect" => {} } } }
       snapshot.write(data)

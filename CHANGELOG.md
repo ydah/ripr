@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `--call-graph-reuse` keeps many more results after an edit inside a method, and no longer slows down the tests. It records the methods that run in the instrumented code instead of tracing every call.
 - `.ripr/snapshot.json` is much smaller, because it has each list of tests only once. For seven files of Rack, it shrank from 36 MB to 6 MB. The first run after the update does not reuse older results.
 
 ### Fixed

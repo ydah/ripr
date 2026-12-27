@@ -11,17 +11,19 @@ module Ripr
       IMPLICIT_PARAMETERS = [Prism::ItParametersNode, Prism::NumberedParametersNode].freeze
       private_constant :IMPLICIT_PARAMETERS
 
-      def self.call(source, path, sites)
-        new(source, path, sites).call
+      # Entries has the key of each method that records when it runs, by the offset of the definition.
+      def self.call(source, path, sites, entries: {})
+        new(source, path, sites, entries).call
       end
 
       def self.mutate(source, mutant)
         source.byteslice(0, mutant.fetch(:start_offset)) + mutant.fetch(:mutated) + source.byteslice(mutant.fetch(:end_offset)..)
       end
 
-      def initialize(source, path, sites)
+      def initialize(source, path, sites, entries)
         @source = source
         @path = path
+        @entries = entries
         @sites = sites.reject { |site| site[:variants].all? { |variant| variant[:invalid] || variant[:accepted] } }
         @prefix = "__ripr"
         @prefix += "_" while @source.include?(@prefix)
@@ -42,6 +44,7 @@ module Ripr
       def render(sites)
         @emitted = {}
         @rendered = {}
+        @entered = {}
         @by_node = sites.group_by { |site| [site[:node].location.start_offset, site[:node].location.end_offset, site[:node].type] }
         root = Prism.parse(@source).value
         # Prism excludes __END__ data and final whitespace from its root location.
@@ -75,6 +78,7 @@ module Ripr
 
       def render_node(node)
         location = node.location
+        track_entry(node) if node.is_a?(Prism::DefNode)
         cursor = location.start_offset
         rendered = {}
         text = +""
@@ -93,7 +97,17 @@ module Ripr
         sites.sort_by { |site| WRAP_ORDER.index(Operators.fetch(site[:operator]).instrument_template) }.each do |site|
           text = wrap(site, node, text, rendered, Operators.fetch(site[:operator]))
         end
-        text
+        before, after = @entered[node.node_id]
+        before ? "#{before}#{text}#{after}" : text
+      end
+
+      def track_entry(definition)
+        return unless (key = @entries[definition.location.start_offset])
+
+        body = definition.body
+        body = body.statements if body.is_a?(Prism::BeginNode)
+        call = "::Ripr::R.enter(#{key.dump}.freeze);"
+        @entered[body.node_id] = definition.equal_loc ? ["(#{call}", ")"] : [call, ""]
       end
 
       def wrap(site, node, text, rendered, definition)

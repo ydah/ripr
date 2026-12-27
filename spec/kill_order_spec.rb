@@ -50,7 +50,7 @@ RSpec.describe "mutations with many tests" do
                                       "-r", "ripr/engine/runner", "-e", script, "--", "--operators", "comparison", "--profile",
                                       "--reporter", "agent", *options, chdir: directory)
     expect(status).to be_success, error
-    records = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants").values
+    records = Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read.fetch("mutants").values
     profile = JSON.parse(File.read(Dir.glob(File.join(directory, ".ripr/**/profile.json")).first))
     workers = Dir.glob(File.join(directory, "workers/*")).map { |path| File.readlines(path).size }
     FileUtils.rm_f(Dir.glob(File.join(directory, "workers/*")))

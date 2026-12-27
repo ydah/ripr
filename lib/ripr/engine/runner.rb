@@ -3,6 +3,7 @@
 require_relative "../core/analyzer"
 require_relative "../core/instrumenter"
 require_relative "../core/unused_returns"
+require_relative "../core/call_graph"
 require_relative "../core/classifier"
 require_relative "../runtime"
 require_relative "../loader"
@@ -74,9 +75,10 @@ module Ripr
           )
           source = @sources[path] = analysis.fetch(:source)
           instrument_started = @profile&.now
-          instrumented = Core::Instrumenter.call(source, path, analysis.fetch(:sites))
+          entries = track_methods? ? Core::CallGraph.new(path => source).entries(path) : {}
+          instrumented = Core::Instrumenter.call(source, path, analysis.fetch(:sites), entries:)
           @profile&.phase("instrument", instrument_started)
-          @codes[File.expand_path(path)] = instrumented.fetch(:code) unless instrumented.fetch(:site_table).empty?
+          @codes[File.expand_path(path)] = instrumented.fetch(:code) unless instrumented.fetch(:site_table).empty? && entries.empty?
           @table.merge!(instrumented.fetch(:site_table))
           unsupported = instrumented.fetch(:invalid)
           planned = analysis.fetch(:mutants).map do |mutant|
@@ -301,12 +303,14 @@ module Ripr
         selection
       end
 
-      def prepare_call_graph
-        return unless @config[:call_graph_reuse] && !(@config[:static] || @config[:verify_killed])
-        return if @config[:baseline_runs] > 1
+      def track_methods?
+        @config[:call_graph_reuse] && !@config[:static] && !@config[:verify_killed] && @config[:baseline_runs] == 1
+      end
 
-        require_relative "../core/call_graph"
-        @call_graph = Core::CallGraph.new(@sources, rails: @config[:rails], tests: ["{test,spec}/**/*", *@config[:tests]])
+      def prepare_call_graph
+        return unless track_methods?
+
+        @call_graph = Core::CallGraph.new(@sources, tests: ["{test,spec}/**/*", *@config[:tests]])
       end
 
       def prepare_reach_selection(selection)
@@ -694,12 +698,8 @@ module Ripr
                     Integration::Minitest.new(files, seed: @config[:seed])
                   end
         capture_load_output do
-          if @call_graph && !@boot_context
-            _, @load_dependencies = @call_graph.trace { adapter.load }
-          else
-            adapter.load
-            @load_dependencies = [] if @boot_context
-          end
+          adapter.load
+          @load_dependencies = R.entered.keys if @call_graph
         rescue LoadError => e
           raise unless (helper = helper_outside_load_path(e))
 

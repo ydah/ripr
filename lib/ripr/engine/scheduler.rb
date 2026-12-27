@@ -342,7 +342,7 @@ module Ripr
 
       # Counts the evaluations of each test and stops the worker in an endless loop. One heavy test makes the limit useless for
       # the others, so a test that also passes its own deadline stops early, and confirm_timeouts repeats the mutation.
-      def evaluation_guard(repeated)
+      def evaluation_guard(repeated, dependencies)
         test = started = spent = nil
         limits = lambda do |id|
           test = id
@@ -352,8 +352,7 @@ module Ripr
         exceeded = lambda do
           runaway = spent >= evaluation_limit(test, repeated)
           if runaway || (monotonic - started) * 1000 >= test_deadline(test)
-            graph = @cache&.graph
-            outcome = { "status" => "timeout", "dependency_hashes" => graph&.signature(graph.traced) }
+            outcome = { "status" => "timeout", "dependency_hashes" => dependencies.call }
             Child.finish_early(runaway ? outcome.merge("runaway" => true) : outcome)
           end
           spent += MIN_EVALUATIONS
@@ -464,9 +463,12 @@ module Ripr
             @static_run.call(original ? nil : mutant.fetch("full_id"), tests, record_outcomes:, track_reach:)
           else
             reached = {} if track_reach
+            children = R.child_time
+            # Another process has its own record of the methods that ran.
+            dependencies = -> { @cache&.graph&.signature(R.entered.keys) unless R.child_time > children }
             unless original
               site = mutant.fetch("site")
-              limits, exceeded = evaluation_guard(repeated) unless targets
+              limits, exceeded = evaluation_guard(repeated, dependencies) unless targets
               R.activate(site, @table.fetch(site).index(mutant.fetch("id")) + 1, reached, limits:, &exceeded)
             end
             outcome =
@@ -480,12 +482,10 @@ module Ripr
                   end
                 end
                 result.merge("exits" => exits, "implicit_returns" => returns)
-              elsif @cache&.graph && !original
-                result, dependencies = @cache.graph.trace { adapter.run(tests, fail_fast:, record_outcomes:) }
-                result.merge("dependency_hashes" => @cache.graph.signature(dependencies))
               else
                 adapter.run(tests, fail_fast:, record_outcomes:)
               end
+            outcome = outcome.merge("dependency_hashes" => dependencies.call) if @cache&.graph && !original && !targets
             outcome["reached_tests"] = reached.keys if reached
             outcome
           end

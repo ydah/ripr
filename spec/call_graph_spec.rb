@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
 require "ripr/core/call_graph"
-require "erb"
-require "fileutils"
-require "stringio"
+require "ripr/core/instrumenter"
+require "ripr/runtime"
 require "tmpdir"
 
 RSpec.describe Ripr::Core::CallGraph do
@@ -27,17 +26,22 @@ RSpec.describe Ripr::Core::CallGraph do
     described_class.new(path => code)
   end
 
-  def sourced_callback(root, path, code)
-    file = File.join(root, "lib", path)
-    FileUtils.mkdir_p(File.dirname(file))
-    File.write(file, code)
-    RubyVM::InstructionSequence.compile_file(file).eval
+  def instrumented(code)
+    rendered = Ripr::Core::Instrumenter.call(code, path, [], entries: graph(code).entries(path))
+    Module.new.tap { |mod| mod.module_eval(rendered.fetch(:code), path) }
   end
+
+  def entered
+    Ripr::R.entered.clear
+    [yield, Ripr::R.entered.keys]
+  end
+
+  after { Ripr::R.entered.clear }
 
   it "tracks transitive calls and invalidates only dependencies with changed method bodies" do
     old_graph = graph(source)
-    scope = Module.new.tap { |mod| mod.module_eval(source, path) }
-    value, deps = old_graph.trace { scope.root(3) }
+    scope = instrumented(source)
+    value, deps = entered { scope.root(3) }
     expect(value).to eq(5)
     expect(deps.size).to eq(2)
 
@@ -59,7 +63,6 @@ RSpec.describe Ripr::Core::CallGraph do
     invalid = graph("def invalid;")
     expect(invalid.structure_hash).to be_nil
     expect(invalid.signature([])).to be_nil
-    expect(invalid.trace { :original_result }).to eq([:original_result, nil])
   end
 
   it "keeps method identities when an edited body changes its line count" do
@@ -110,43 +113,6 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(graph(code.sub("8", "9")).structure_hash).not_to eq(current.structure_hash)
   end
 
-  it "records dependencies when Ruby loads a configured source through its real path" do
-    code = "class Sample\n#{source}end\n"
-    Dir.mktmpdir do |directory|
-      directory = File.realpath(directory)
-      real_path = File.join(directory, "example.rb")
-      link_path = File.join(directory, "linked.rb")
-      File.write(real_path, code)
-      File.symlink(real_path, link_path)
-      current = described_class.new(link_path => code)
-      scope = Module.new
-
-      result, dependencies = current.trace do
-        load(real_path, scope)
-        scope.const_get(:Sample, false).root(3)
-      end
-      expect(result).to eq(5)
-      expect(dependencies.size).to eq(2)
-      changed = described_class.new(link_path => code.sub("value + 2", "value + 5"))
-      expect(changed.signature(dependencies)).not_to eq(current.signature(dependencies))
-    end
-  end
-
-  it "tracks a method body reached only through a block" do
-    code = <<~RUBY
-      def self.callback
-        -> { 7 }
-      end
-    RUBY
-    old_graph = graph(code)
-    scope = Module.new.tap { |mod| mod.module_eval(code, path) }
-    callback = scope.callback
-    result, dependencies = old_graph.trace { callback.call }
-    expect(result).to eq(7)
-    expect(dependencies.size).to eq(1)
-    expect(graph(code.sub("7", "8")).signature(dependencies)).not_to eq(old_graph.signature(dependencies))
-  end
-
   it "exposes stable definition identities and marks deferred reach" do
     project_path = +path
     code = "def self.immediate = 5\ndef self.callback = -> { 7 }\n"
@@ -165,174 +131,43 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(current.deferred_methods).to be_frozen
   end
 
-  it "refuses evidence from instruction sequence lookup and disassembly" do
-    old_graph = graph(source)
-    scope = Module.new.tap { |mod| mod.module_eval(source, path) }
-    method = scope.method(:leaf)
-    sequence, lookup_dependencies = old_graph.trace { RubyVM::InstructionSequence.of(method) }
-    disassembly, disassembly_dependencies = old_graph.trace { sequence.disasm }
-    expect(disassembly).to include("leaf")
-    expect(lookup_dependencies).to be_nil
-    expect(disassembly_dependencies).to be_nil
-  end
-
   it "refuses invalid dependency records" do
     current = graph(source)
     expect(current.signature(nil)).to be_nil
     expect(current.signature(["invented"])).to be_nil
   end
 
-  it "refuses AST inspection without a method call" do
-    current = graph(source)
-    _, dependencies = current.trace { RubyVM::AbstractSyntaxTree.parse_file(__FILE__) }
-    expect(dependencies).to be_nil
-  end
-
-  it "refuses evidence when Prism parses a file" do
-    result, dependencies = graph(source).trace { Prism.parse_file(__FILE__).success? }
-    expect(result).to be(true)
-    expect(dependencies).to be_nil
-  end
-
-  it "refuses evidence when work is delegated to another process" do
-    result, dependencies = graph(source).trace { system("true") }
-    expect(result).to be(true)
-    expect(dependencies).to be_nil
-  end
-
-  it "refuses evidence when traced code enables its own trace" do
-    lines = []
-    nested = TracePoint.new(:line) { |event| lines << event.lineno }
-    expect(graph(source).trace { nested.enable { :value } }).to eq([:value, nil])
-    expect(lines).not_to be_empty
-  end
-
-  it "allows ordinary methods with names shared by reflection APIs" do
-    object = Object.new
-    def object.enable = 1
-    def object.of = 2
-    def object.to_a = [3]
-    def object.parse_file = 4
-    def object.spawn = 5
-
-    result, dependencies = graph(source).trace { [object.enable, object.of, object.to_a, object.parse_file, object.spawn] }
-    expect(result).to eq([1, 2, [3], 4, 5])
-    expect(dependencies).to eq([])
-  end
-
-  it "refuses to reuse a result when native IO observes source bytes" do
-    _, dependencies = graph(source).trace { IO.copy_stream(__FILE__, StringIO.new) }
-    expect(dependencies).to be_nil
-  end
-
-  it "refuses a byte order mark check from user code labeled with line zero" do
-    File.open(__FILE__, "rb") do |file|
-      code = '->(stream) { stream.set_encoding("bom|utf-8") }'
-      check_encoding = RubyVM::InstructionSequence.compile(code, file.path, file.path, 0).eval
-      _, dependencies = graph(source).trace { check_encoding.call(file) }
-      expect(dependencies).to be_nil
-    end
-  end
-
-  it "permits RSpec to render option files and rejects external reads from their templates" do
-    current = graph(source)
-    Dir.mktmpdir do |directory|
-      Dir.chdir(directory) do
-        File.write(".rspec", '<%= "--color" %>')
-        options, dependencies = current.trace { RSpec::Core::ConfigurationOptions.new([]).options }
-        expect(options.fetch(:color)).to be(true)
-        expect(dependencies).to eq([])
-
-        File.write(".rspec", '<%= File.read("options.txt") %>')
-        File.write("options.txt", "--color\n")
-        options, dependencies = current.trace { RSpec::Core::ConfigurationOptions.new([]).options }
-        expect(options.fetch(:color)).to be(true)
-        expect(dependencies).to be_nil
+  it "records every form of method body without changing its result" do
+    code = <<~RUBY
+      def self.endless(value) = value + 1
+      def self.rescued(value)
+        Integer(value)
+      rescue ArgumentError
+        0
+      ensure
+        value.to_s
       end
-    end
-  end
-
-  it "refuses evidence from evaluation in user code and ordinary ERB templates" do
-    current = graph(source)
-    expect(current.trace { Module.new.module_eval("1 + 1", __FILE__, __LINE__) }).to eq([2, nil])
-    expect(current.trace { ERB.new("<%= 2 + 3 %>").result }).to eq(["5", nil])
-  end
-
-  it "refuses application reflection and external reads while tracing Rails tests" do
-    current = described_class.new({ path => source }, rails: true)
-    expect(current.trace { Module.new.module_eval("1 + 1", __FILE__, __LINE__) }).to eq([2, nil])
-    expect(current.trace { File.read(__FILE__) }.last).to be_nil
-  end
-
-  it "records the methods that run in other threads" do
-    Dir.mktmpdir("ripr-call-graph") do |root|
-      path = File.join(root, "threaded.rb")
-      source = "module RiprThreaded\n  def self.value\n    1\n  end\nend\n"
-      File.write(path, source)
-      load path
-      graph = described_class.new({ path => source })
-      expect(graph.trace { Thread.new { RiprThreaded.value }.value }).to eq([1, graph.method_hashes.keys])
-      expect(graph.method_hashes.size).to eq(1)
-    end
-  end
-
-  it "refuses thread-local changes to the active trace function" do
-    current = graph(source)
-    expect(current.trace { Thread.current.set_trace_func(nil) }.last).to be_nil
-    expect(current.trace { Thread.current.add_trace_func(proc {}) }.last).to be_nil
-  ensure
-    Thread.current.set_trace_func(nil)
-  end
-
-  it "recognizes only the audited Rails generator files and operations" do
-    Dir.mktmpdir do |directory|
-      package = File.join(directory, "activesupport")
-      suffix = "active_support/code_generator.rb"
-      evaluate = '-> { Module.new.module_eval("41 + 1") }'
-      generated = sourced_callback(package, suffix, evaluate)
-      unrelated = sourced_callback(directory, suffix, evaluate)
-      unlisted = sourced_callback(package, suffix, '-> { Module.new.class_eval("41 + 1") }')
-      specs = Gem.loaded_specs
-      rails = described_class.new({ path => source }, rails: true)
-      allow(Gem).to receive(:loaded_specs).and_return(specs.merge("activesupport" => double(full_gem_path: package)))
-
-      expect(rails.trace(&generated)).to eq([42, []])
-      expect(graph(source).trace(&generated)).to eq([42, nil])
-      expect(rails.trace(&unrelated)).to eq([42, nil])
-      expect(rails.trace(&unlisted)).to eq([42, nil])
-
-      allow(Gem).to receive(:loaded_specs).and_return(specs.except("activesupport"))
-      expect(rails.trace(&generated)).to eq([42, nil])
-    end
-  end
-
-  it "distinguishes Rails log writes and file sizing from reads" do
-    Dir.mktmpdir do |directory|
-      suffix = "logger/log_device.rb"
-      write = sourced_callback(directory, suffix, '->(stream) { [stream.stat.size, stream.write("data")] }')
-      read = sourced_callback(directory, suffix, "->(stream) { stream.read }")
-      rails = described_class.new({ path => source }, rails: true)
-      specs = Gem.loaded_specs.merge("logger" => double(full_gem_path: directory))
-      allow(Gem).to receive(:loaded_specs).and_return(specs)
-
-      File.open(File.join(directory, "test.log"), "w+b") do |stream|
-        expect(rails.trace { write.call(stream) }).to eq([[0, 4], []])
-        stream.rewind
-        expect(rails.trace { read.call(stream) }).to eq(["data", nil])
+      def self.only_rescue
+      rescue ArgumentError
+        0
       end
+      def self.threaded(value) = Thread.new { endless(value) }.value
+      def self.keywords(value:, &block) = block ? yield(value) : value
+      def self.heredoc_argument = [<<~TEXT, 1]
+        text
+      TEXT
+    RUBY
+    scope = instrumented(code)
+    names = ->(keys) { keys.map { |key| key.split(":").last }.sort }
+    { -> { scope.endless(1) } => [2, %w[endless]],
+      -> { scope.rescued("x") } => [0, %w[rescued]],
+      -> { scope.only_rescue } => [nil, []],
+      -> { scope.threaded(1) } => [2, %w[endless threaded]],
+      -> { scope.keywords(value: 3) { |value| value * 2 } } => [6, %w[keywords]],
+      -> { scope.heredoc_argument } => [["text\n", 1], []] }.each do |run, (expected, methods)|
+      value, keys = entered(&run)
+      expect([value, names.call(keys)]).to eq([expected, methods])
     end
-  end
-
-  it "permits RSpec mocks to define their stubs" do
-    object = Object.new
-    def object.label = "original"
-
-    result, dependencies = graph(source).trace do
-      allow(object).to receive(:label).and_return("stubbed")
-      object.label
-    end
-    expect(result).to eq("stubbed")
-    expect(dependencies).to eq([])
   end
 
   it "permits empty methods and fingerprints changes to methods defined on arbitrary receivers" do
@@ -342,10 +177,10 @@ RSpec.describe Ripr::Core::CallGraph do
       def target.label = 1
     RUBY
     current = graph(code)
-    scope = Module.new.tap { |mod| mod.module_eval(code, path) }
+    scope = instrumented(code)
 
     expect(current.structure_hash).not_to be_nil
-    expect(current.trace { scope.empty }).to eq([nil, []])
+    expect(entered { scope.empty }).to eq([nil, []])
     expect(graph(code.sub("target.label = 1", "target.label = 2")).structure_hash).not_to eq(current.structure_hash)
   end
 

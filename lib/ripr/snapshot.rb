@@ -26,7 +26,8 @@ module Ripr
 
     # Mutations of one method have the same long lists of tests. The file has each list and each test once.
     module SharedLists
-      RECORD_FIELDS = %w[covering_tests tests].freeze
+      HASH_FIELDS = %w[tests dependency_hashes].freeze
+      RECORD_FIELDS = ["covering_tests", *HASH_FIELDS].freeze
       PROBE_FIELDS = %w[reach infect].freeze
 
       module_function
@@ -48,7 +49,7 @@ module Ripr
         replace(data.except("items", "lists")) do |index, field|
           next index unless index.is_a?(Integer)
 
-          field == "tests" ? hashes[index] ||= lists.fetch(index).to_h.freeze : lists.fetch(index)
+          HASH_FIELDS.include?(field) ? hashes[index] ||= lists.fetch(index).to_h.freeze : lists.fetch(index)
         end
       end
 

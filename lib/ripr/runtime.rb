@@ -530,6 +530,15 @@ module Ripr
     class << self
       attr_accessor :probe
 
+      # The methods that ran in this process, and in its parent before the fork. Loading can run methods too, so nothing clears it.
+      def entered
+        @entered ||= {}
+      end
+
+      def enter(method)
+        (@entered ||= {})[method] = true
+      end
+
       def configure(site_table, samples: true)
         reset
         @site_table = site_table
