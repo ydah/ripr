@@ -97,7 +97,10 @@ module Ripr
         { task: task, slot: slot, pid: pid, directory: directory, reader: reader, buffer: +"", deadline: monotonic + (timeout_ms / 1000.0) }
       ensure
         writer&.close
-        reader&.close unless pid
+        unless pid
+          reader&.close
+          FileUtils.rm_rf(directory) if directory
+        end
       end
 
       # A worker ends without the finalizers that delete the temporary files of the tests, so each one gets its own directory.

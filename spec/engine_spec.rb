@@ -287,6 +287,7 @@ RSpec.describe "mutation execution" do
       child = Ripr::Engine::Child
       child.define_singleton_method(:fork) { raise Errno::EAGAIN }
       GC.disable
+      ENV["TMPDIR"] = Dir.mktmpdir("ripr-fork-failure")
       before = Dir.children("/dev/fd").size
       3.times do
         begin
@@ -296,7 +297,8 @@ RSpec.describe "mutation execution" do
           nil
         end
       end
-      puts Dir.children("/dev/fd").size - before
+      puts Dir.children("/dev/fd").size - before + Dir.children(ENV["TMPDIR"]).size
+      Dir.rmdir(ENV["TMPDIR"])
     RUBY
     output, error, status = run_worker_program(code)
     expect(status).to be_success, error
