@@ -112,9 +112,12 @@ module Ripr
         return unless body
 
         subject += "[#{@subjects[subject]}]" if @subjects[subject] > 1
+        outer = @method
+        @method = node
         context = { subject: subject, method_hash: Digest::SHA256.hexdigest(node.location.slice),
                     method_start: node.location.start_line, method_end: node.location.end_line }
         walk(body, "body", context, 0)
+        @method = outer
         last = body.body.last if body.is_a?(Prism::StatementsNode)
         return unless last
 
@@ -122,6 +125,7 @@ module Ripr
                  elsif node.is_a?(Prism::DefNode) && @unused_returns.key?(name) then "no caller uses the return value"
                  elsif RaisingMethods.raises?(last, @raising_methods) then "#{last.name} never returns"
                  elsif RaisingMethods.endless_loop?(last) then "the loop ends only with return or an exception"
+                 elsif RaisingMethods.nil_value?(last, @raising_methods) then "the value is always nil"
                  end
         return contextual_variants("return_nil", last, "body.return", context) unless reason
 
@@ -213,6 +217,11 @@ module Ripr
               next
             end
 
+            if declares_nil?(statement)
+              skip(statement.location, "the first assignment of nil only declares the variable")
+              next
+            end
+
             emit_variants("statement_removal", variants, "#{ast_path}.body.#{index}", context)
           end
         end
@@ -226,6 +235,22 @@ module Ripr
             walk(child, "#{ast_path}.#{field}", child_context, next_depth, node)
           end
         end
+      end
+
+      # Ruby sets a variable to nil before its first assignment, also if that assignment does not run.
+      def declares_nil?(statement)
+        names = []
+        while statement.is_a?(Prism::LocalVariableWriteNode)
+          names << statement.name
+          first ||= statement.location.start_offset
+          statement = statement.value
+        end
+        return false unless names.any? && statement.is_a?(Prism::NilNode)
+
+        start = @method.location.start_offset
+        before = @source.byteslice(start, first - start)
+        !@method.location.slice.b.match?(/\b(?:while|until|for|retry|redo)\b/n) &&
+          names.none? { |name| before.b.match?(/(?<!\w)#{Regexp.escape(name.to_s.b)}(?!\w)/n) }
       end
 
       def case_branch_condition(branch, parent)
@@ -381,7 +406,7 @@ module Ripr
         original = node.location.slice
         offset = location.start_offset - node.location.start_offset
         mutated = if definition.instrument_template == :removal then removed_statement(node)
-                  else definition.rewrite(original, replacement, offset, location.length)
+                  else definition.rewrite(original, Operators.same_base(node, replacement), offset, location.length)
                   end
         rewrite = [node.location.start_offset, node.location.end_offset, mutated]
         return if @rewrites.key?(rewrite)

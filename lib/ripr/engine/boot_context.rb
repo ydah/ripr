@@ -37,6 +37,7 @@ module Ripr
       # Ruby loads its encodings when a string first needs them, such as when Bootsnap has no cache and parses the files.
       ENCODINGS = File.join(RbConfig::CONFIG["rubyarchdir"], "enc/")
       DATABASE_COPY = File.expand_path("../integration/rails_database.rb", __dir__)
+      OWN_FILES = "#{File.expand_path('..', __dir__)}/".freeze
       CLASS_OF = Object.instance_method(:class)
       IS_A = Object.instance_method(:is_a?)
       MODULE_SUBCLASS = Module.instance_method(:<=)
@@ -58,14 +59,14 @@ module Ripr
                     else
                       "loading #{event.instruction_sequence.path}"
                     end
-        caller_locations.each do |frame|
+        frames = caller_locations.filter_map do |frame|
           path = frame.absolute_path || frame.path
-          next if path.start_with?("<", "(")
-
-          file = File.expand_path(path, root)
-          return "#{operation} at #{file.delete_prefix("#{root}/")}:#{frame.lineno}" if file.start_with?("#{root}/")
+          [File.expand_path(path, root), frame.lineno] unless path.start_with?("<", "(", OWN_FILES)
         end
-        operation
+        gem, line = frames.first
+        operation += " in #{gem[%r{.*/gems/(.+)}, 1]}:#{line}" if gem&.include?("/gems/") && !gem.start_with?("#{root}/")
+        file, line = frames.find { |path, _line| path.start_with?("#{root}/") }
+        file ? "#{operation} at #{file.delete_prefix("#{root}/")}:#{line}" : operation
       end
 
       def initialize(boot:, rails:, source_paths: [], root: Dir.pwd)
@@ -108,7 +109,7 @@ module Ripr
         end
         # Almost all events of a boot are irrelevant, so each trace drops them with one or two lookups.
         traces << TracePoint.new(:c_return) do |event|
-          next unless FILESYSTEM.key?(event.defined_class)
+          next unless FILESYSTEM.key?(event.defined_class) || event.defined_class.equal?(ISEQ.singleton_class)
 
           inspect_event(event) unless @opaque
           traces.reverse_each(&:disable) if @opaque
@@ -176,7 +177,9 @@ module Ripr
         when :script_compiled
           observe_script(event)
         when :c_return
-          observe_input(event)
+          if event.defined_class.equal?(ISEQ.singleton_class) then observe_instructions(event)
+          else observe_input(event)
+          end
         when :return
           observe_query(event) if project_invocation?(event.path)
         else
@@ -220,6 +223,13 @@ module Ripr
           file = real_file(path) if @sources[path] || project_path?(path)
           @source_files[path] = (file if @sources[file])
         end
+      end
+
+      # A gem can look up its own methods. Their code is the same in each run, unlike the instrumented code of the project.
+      def observe_instructions(event)
+        return unless event.method_id == :of
+
+        @opaque = project_path?(event.path) || project_path?(event.return_value&.path)
       end
 
       def observe_input(event)
@@ -286,7 +296,6 @@ module Ripr
       def source_inspection?(event, owner, call)
         return true if %i[set_trace_func add_trace_func].include?(call)
         return !debugger? if owner == TracePoint && %i[enable disable].include?(call)
-        return true if owner == ISEQ.singleton_class && call == :of
         return true if owner == RubyVM::AbstractSyntaxTree.singleton_class && %i[of parse_file].include?(call)
         return true if defined?(Prism) && owner == Prism.singleton_class && call.to_s.end_with?("_file")
         return false unless owner == ISEQ && INSTRUCTION_READS.include?(call) && !FORWARDABLE.include?(event.path)

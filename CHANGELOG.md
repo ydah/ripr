@@ -9,7 +9,10 @@
 - ripr keeps the results when you select other files, tests, or settings and then return. `--only` updates the selected mutations and keeps the other results. Each of these runs discarded all other results before.
 - `ripr list mutants` and `--dry-run` print only the mutations. The number of mutations goes to stderr. They printed a score of 100% before, although no mutation ran.
 - Runs whose stderr is not a terminal print a line at the start and for each tenth of the mutations.
-- `return_nil` skips a method that ends with a call of a method that always raises an exception, with `exit`, `abort`, or `throw`, or with a loop without `break`. No test could detect this mutation.
+- `return_nil` skips a method that ends with a call of a method that always raises an exception, with `exit`, `abort`, or `throw`, or with a loop without `break`. It also skips a last expression that is always `nil`, such as `raise ... unless value` or `puts value`. No test could detect these mutations.
+- `statement_removal` keeps the first `value = nil` of a variable, because Ruby sets the variable to `nil` also without it.
+- Mutations of integers such as `0o755` and `0xff` use the same base as the original.
+- With `--boot` or `--rails`, a gem that looks up the instructions of its own methods no longer prevents the reuse of results. The warning about an operation that does prevent it names the line in the gem.
 - The first line of the text report also has the number of timeouts and errors, which are a part of the score.
 - If the time budget ends before ripr compares the method exits, a warning gives the number of these mutations, and the hint of each one says so.
 - Error messages of verified mutations have at most 300 characters.

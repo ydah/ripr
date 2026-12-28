@@ -7,30 +7,55 @@ module Ripr
   module Core
     # Finds the methods that never return a value: every method with this name in the project ends with raise, or with a call of
     # such a method. A method that raises NotImplementedError does not count, because a subclass outside the project can define it.
+    # The result also has the output methods of Ruby that the project uses and does not define. They return nil.
     module RaisingMethods
       BUILT_IN = %i[exit exit! abort throw].freeze
       ITERATION = %i[next peek next_values peek_values].freeze
-      private_constant :BUILT_IN, :ITERATION
+      RETURN_NIL = %i[puts print warn].freeze
+      OUTPUTS = %w[Kernel $stdout $stderr STDOUT STDERR].freeze
+      private_constant :BUILT_IN, :ITERATION, :RETURN_NIL, :OUTPUTS
 
       module_function
 
       def call(sources)
         endings = Hash.new { |methods, name| methods[name] = [] }
         sources.each_value { |source| collect(source, endings) }
-        used = BUILT_IN.select { |name| sources.each_value.any? { |source| source.b.match?(/\b#{name}/n) } }
+        used, output = [BUILT_IN, RETURN_NIL].map do |names|
+          names.select { |name| sources.each_value.any? { |source| source.b.match?(/\b#{name}/n) } }
+        end
         names = raising(endings, used)
-        return names if names.empty?
+        return names if names.empty? && output.empty?
 
-        pattern = /\bdef\s+(?:\w+\.)?(?:#{Regexp.union(names.keys.map { |name| name.to_s.b })})(?![\w?!])/n
+        pattern = /\bdef\s+(?:\w+\.)?(?:#{Regexp.union((names.keys + output).map { |name| name.to_s.b })})(?![\w?!])/n
         (UnusedReturns.project_files.grep(UnusedReturns::RUBY_FILES) - sources.keys).each do |path|
           source = File.binread(path) if File.file?(path)
           collect(source, endings) if source&.match?(pattern)
         end
-        raising(endings, used)
+        raising(endings, used).merge((output - endings.keys).to_h { |name| [name, :nil] })
       end
 
       def raises?(node, names)
-        node.is_a?(Prism::CallNode) && (node.receiver.nil? || node.receiver.is_a?(Prism::SelfNode)) && names.key?(node.name)
+        own_call?(node) && names[node.name] == true
+      end
+
+      # Whether each branch ends with nil, output, or an exception.
+      def nil_value?(node, names)
+        case node
+        when nil, Prism::NilNode then true
+        when Prism::StatementsNode then nil_value?(node.body.last, names)
+        when Prism::ElseNode then nil_value?(node.statements, names)
+        when Prism::IfNode, Prism::UnlessNode
+          node.compact_child_nodes.all? { |child| child.equal?(node.predicate) || nil_value?(child, names) }
+        when Prism::CallNode
+          return RETURN_NIL.include?(node.name) && OUTPUTS.include?(node.receiver.location.slice) unless own_call?(node)
+
+          %i[raise fail].include?(node.name) || names.key?(node.name)
+        else false
+        end
+      end
+
+      def own_call?(node)
+        node.is_a?(Prism::CallNode) && (node.receiver.nil? || node.receiver.is_a?(Prism::SelfNode))
       end
 
       # A loop without break ends only with return or an exception. Kernel#loop also returns after StopIteration, which external
@@ -78,7 +103,7 @@ module Ripr
           found.each { |name| names[name] = true }
         end
       end
-      private_class_method :stops_iteration?, :collect, :ending, :raising
+      private_class_method :own_call?, :stops_iteration?, :collect, :ending, :raising
     end
   end
 end

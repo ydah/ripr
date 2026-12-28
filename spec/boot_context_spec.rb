@@ -428,6 +428,24 @@ RSpec.describe Ripr::Engine::BootContext do
     end
   end
 
+  it "lets a gem look up its own instructions but not those of the project, and names the gem" do
+    Dir.mktmpdir("ripr-gem") do |directory|
+      library = File.join(directory, "gems/compiler-1.0/lib/compiler.rb")
+      FileUtils.mkdir_p(File.dirname(library))
+      File.write(library, "module Compiler\n  def self.check(target) = RubyVM::InstructionSequence.of(target)\nend\n")
+      load library
+      write("setup.rb", "Compiler.check(Compiler.method(:check))\nCompiler.check(method(:puts))\n")
+      expect(fingerprint).to match(/\A[a-f0-9]{64}\z/)
+
+      write("setup.rb", "def self.own = 1\nCompiler.check(method(:own))\n")
+      context = described_class.new(boot: "setup.rb", rails: false)
+      context.observe { load File.expand_path("setup.rb") }
+      expect(context.obstacle).to eq("RubyVM::InstructionSequence.of in compiler-1.0/lib/compiler.rb:2 at setup.rb:2")
+    ensure
+      Object.send(:remove_const, :Compiler) if Object.const_defined?(:Compiler)
+    end
+  end
+
   it "refuses boot code that registers a global method tracer" do
     write("setup.rb", "set_trace_func(proc {})\n")
 

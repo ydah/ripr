@@ -77,6 +77,16 @@ module Ripr
         end
       end
 
+      # Writes the replacement of a literal such as 0o755 or 0xff in the base of the original.
+      def self.same_base(node, replacement)
+        prefix = node.location.slice.match(/\A-?(0(?:[xbo]|(?=[\d_])))/i)&.[](1) if node.is_a?(Prism::IntegerNode)
+        return replacement if prefix.nil? || replacement == "0"
+
+        base = { "x" => 16, "b" => 2 }.fetch(prefix[-1].downcase, 8)
+        value = Integer(replacement)
+        "#{'-' if value.negative?}#{prefix}#{value.abs.to_s(base)}"
+      end
+
       def self.boolean_variants(node)
         [[node, nil, node.is_a?(Prism::TrueNode) ? "false" : "true", node.location]]
       end

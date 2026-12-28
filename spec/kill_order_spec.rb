@@ -712,7 +712,10 @@ RSpec.describe "verification of probe verdicts" do
 
       report, = ripr.call("--full", "--operators", "return_nil")
       expect(report.fetch("summary")).to include("not_reached" => 1)
-      _, error = ripr.call("--full", "--operators", "return_nil,integer_literal", "--verify-killed")
+      File.write(File.join(directory, "runs"), "")
+      arguments = %w[--jobs 1 --reporter text --full --operators return_nil,integer_literal --verify-killed]
+      output, error, = Open3.capture3(RbConfig.ruby, executable, *arguments, chdir: directory)
+      expect(output).to match(/not infected\) · Error [1-9]\d* · Score/)
       expect(error.lines.map(&:size).max).to be < 500
       expect(error).to include("could not verify kill")
     end

@@ -52,6 +52,25 @@ RSpec.describe Ripr::Core::RaisingMethods do
      "loop(&list)"].each { |code| expect(returned.call(code)).to eq(1), code }
   end
 
+  it "skips a last expression that is nil in each case" do
+    mutants = lambda do |code, files = {}|
+      source = "def check(value)\n  #{code}\nend\n"
+      names = Dir.mktmpdir do |directory|
+        Dir.chdir(directory) do
+          files.each { |path, content| File.write(path, content) }
+          described_class.call("port.rb" => source)
+        end
+      end
+      Ripr::Core::Analyzer.call(source, "port.rb", operators: ["return_nil"], raising_methods: names).fetch(:mutants).size
+    end
+    ['raise ArgumentError, "bad" unless value', 'warn "odd" if value.odd?', "puts value", "$stderr.puts value", "exit 1 if value",
+     "if value then puts(1) elsif value.nil? then nil else raise end"].each { |code| expect(mutants.call(code)).to eq(0), code }
+    ["value.puts 1", "value if value", "if value then puts(1) else value end", "p value"].each do |code|
+      expect(mutants.call(code)).to eq(1), code
+    end
+    expect(mutants.call("puts value", "console.rb" => "def puts(value) = value\n")).to eq(1)
+  end
+
   it "skips the return value of a call that always raises" do
     code = "def read(x)\n  return x if x\n\n  reject(x)\nend\ndef list(x) = x.reject\n"
     skipped = []
