@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Report an execution error instead of a detected mutation when the test also fails alone on the original code, for example because it needs another test or because a test left data in a shared database. The score can drop in a project with such tests. ripr warns about them by name.
 - Count fewer mutations as detected by mistake when tests share a database, file, or port. ripr repeats such a detection a last time while no other tests run. The repeats could collide again before. Errors about database locks and duplicate values now also cause a repeat, except with `--rails`, where each worker has its own database.
 
 ## 0.8.0 — 2026-12-28

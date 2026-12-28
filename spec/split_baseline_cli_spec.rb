@@ -175,6 +175,28 @@ RSpec.describe "Baseline split across workers" do
     end
   end
 
+  it "reports an error instead of a detection when a test fails from then on without a mutation" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_name = assert_equal("hello", Sample.greeting(""))
+        def test_left_data
+          Sample.adult?(18)
+          File.write("runs", "x", mode: "a")
+          raise "duplicate key value violates unique constraint" if File.size("runs") > 1
+        end
+      end
+    RUBY
+      File.write(File.join(directory, "runs"), "")
+      _, error, status = run_ripr(directory, "--jobs", "2")
+      expect(status).to be_success, error
+      records = Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read.fetch("mutants").values
+      expect(records.to_h { |record| [record.fetch("subject"), record.fetch("status")] })
+        .to eq("Sample.adult?" => "error", "Sample.greeting" => "killed")
+      expect(records.filter_map { |record| record["error"] })
+        .to contain_exactly(start_with("SampleTest#test_left_data also fails alone without the mutation"))
+    end
+  end
+
   it "reports a failing test from the run in one process" do
     with_project(<<~RUBY) do |directory|
       class SampleTest < Minitest::Test

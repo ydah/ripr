@@ -1296,7 +1296,7 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
-  it "reports a verification discrepancy when externally stateful tests change their outcome" do
+  it "reports an error when externally stateful tests change their outcome during verification" do
     with_project do |directory|
       File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
         require "minitest/autorun"
@@ -1310,8 +1310,8 @@ RSpec.describe "incremental ripr commands" do
         end
       RUBY
       report, error = command(directory, "--verify-not-infected")
-      expect(report.fetch("summary").fetch("killed")).to eq(1)
-      expect(error).to include("verification discrepancy")
+      expect(report.fetch("summary")).to include("killed" => 0, "error" => 1)
+      expect(error).to include("unstable tests also fail without a mutation: SampleTest#test_adult")
     end
   end
 

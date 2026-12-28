@@ -155,18 +155,41 @@ module Ripr
       # The last repeat runs alone, because repeats at the same time can collide again.
       def repeat_unstable_kills(completed, unstable, adapter)
         [@config[:jobs], 1].each do |jobs|
-          doubtful = completed.filter_map do |mutant, outcome|
-            failures = outcome["failures"].to_a
-            mutant if verifiable_kill?(outcome) && failures.any? && failures.all? do |failure|
-              unstable.include?(failure["id"]) || shared_resource_error?(failure["message"].to_s)
-            end
-          end
-          break if doubtful.empty? || out_of_time?
+          doubtful = doubtful_kills(completed, unstable)
+          return completed if doubtful.empty? || out_of_time?
 
-          repeated = run_trials(doubtful, adapter, record: @profile&.method(:record_replay), jobs:).to_h
+          repeated = run_trials(doubtful.keys, adapter, record: @profile&.method(:record_replay), jobs:).to_h
           completed = completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
         end
-        completed
+        reject_broken_killers(completed, doubtful_kills(completed, unstable), adapter)
+      end
+
+      # The test that detects each of these mutations, which can also fail without the mutation.
+      def doubtful_kills(completed, unstable)
+        completed.each_with_object({}) do |(mutant, outcome), doubtful|
+          failures = outcome["failures"].to_a
+          next unless verifiable_kill?(outcome) && failures.any? && failures.all? do |failure|
+            unstable.include?(failure["id"]) || shared_resource_error?(failure["message"].to_s)
+          end
+
+          doubtful[mutant] = failures.first["id"]
+        end
+      end
+
+      # A test that needs another test, or that finds data which a collision left behind, fails with any code.
+      def reject_broken_killers(completed, doubtful, adapter)
+        replays = doubtful.uniq(&:last).filter_map { |mutant, id| mutant.merge("test_ids" => [id]) if id && !mutant["static"] }
+        broken = run_workers(replays, jobs: 1, timeout: method(:deadline), on_result: @profile&.method(:record_replay)) do |mutant, slot|
+          execute(mutant, slot, adapter, original: true)
+        end
+        broken = broken.flat_map { |_mutant, outcome| outcome["status"] ? [] : outcome["failures"].to_a.map { |failure| failure["id"] } }
+        completed.map do |mutant, outcome|
+          id = doubtful[mutant]
+          next [mutant, outcome] unless id && broken.include?(id)
+
+          [mutant, { "status" => "error", "error" => "#{id} also fails alone without the mutation; " \
+                                                     "it may need another test or find data that a test left behind" }]
+        end
       end
 
       # Rails workers have separate databases.

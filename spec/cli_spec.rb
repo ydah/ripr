@@ -758,7 +758,8 @@ RSpec.describe "ripr command" do
 
       stdout, stderr, status = command("--full", "--operators", "boolean_literal", "--reporter", "agent", directory: dir)
       expect(status.exitstatus).to eq(0), stderr
-      expect(JSON.parse(stdout).fetch("summary").fetch("killed")).to eq(2)
+      expect(JSON.parse(stdout).fetch("summary")).to include("killed" => 1, "error" => 1)
+      expect(stderr).to include("unstable tests also fail without a mutation: SampleTest#test_b_shared")
 
       stdout, stderr, status = command("--full", "--operators", "boolean_literal", "--reporter", "agent", "--verify-killed", directory: dir)
       expect(status.exitstatus).to eq(0), stderr
