@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- ripr also reuses results after an edit of a method together with an edit of a test. It tests again only the mutations that the edited method or the edited test file can change. It repeated all of them in this case before.
+
 ## 0.8.0 — 2026-12-28
 
 ### Changed

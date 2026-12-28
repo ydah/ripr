@@ -111,6 +111,7 @@ RSpec.describe Ripr::Engine::ResultCache do
 
   describe "reuse after an unrelated method changes" do
     let(:sources) { super().merge("independent.rb" => "def independent; 1; end") }
+    let(:covered) { mutant.merge("covering_tests" => [test]) }
     let(:edited_sources) { sources.merge("independent.rb" => "def independent; 2; end") }
     let(:probe) do
       { "reach" => { site => [test.fetch("id")] }, "infect" => { mutant.fetch("id") => [test.fetch("id")] },
@@ -133,9 +134,17 @@ RSpec.describe Ripr::Engine::ResultCache do
       edited = edited_cache
 
       expect(edited.env_hash).not_to eq(original.env_hash)
-      expect(edited.result_for(mutant, probe: probe)).to include("status" => "not_detected", "reused" => true)
+      expect(edited.result_for(covered, probe: probe)).to include("status" => "not_detected", "reused" => true)
       different_samples = probe.merge("samples" => { site => [[19, 18]] })
-      expect(edited.result_for(mutant, probe: different_samples)).to be_nil
+      expect(edited.result_for(covered, probe: different_samples)).to be_nil
+    end
+
+    it "reruns a mutation when an edit also changes a test that reaches it or adds one" do
+      cache(graph: original_graph).write([survivor], baseline.merge("probe" => probe), {})
+      added = covered.merge("covering_tests" => [test, test.merge("id" => "BoundaryTest#test_new")])
+      expect(edited_cache.result_for(added, probe: probe)).to be_nil
+      File.write(test.fetch("file"), "class BoundaryTest; def test_adult = nil; end\n")
+      expect(edited_cache.result_for(covered, probe: probe)).to be_nil
     end
 
     it "requires the original verdict and both mutation fingerprints to match the reuse rules" do
@@ -148,7 +157,7 @@ RSpec.describe Ripr::Engine::ResultCache do
         original.write([survivor], baseline.merge("probe" => probe), {})
         edit_snapshot { |data| data.fetch("mutants").fetch(mutant.fetch("full_id")).merge!(change) }
 
-        expect(edited_cache.result_for(mutant, probe: probe)).to be_nil, "unexpected cache hit after changing #{change.keys.first}"
+        expect(edited_cache.result_for(covered, probe: probe)).to be_nil, "unexpected cache hit after changing #{change.keys.first}"
       end
     end
 
@@ -157,7 +166,7 @@ RSpec.describe Ripr::Engine::ResultCache do
       cache(graph: original_graph).write([survivor], baseline.merge("probe" => load_probe), {})
 
       expect(cache(graph: original_graph).result_for(mutant, probe: load_probe)).to include("reused" => true)
-      expect(edited_cache.result_for(mutant, probe: load_probe)).to be_nil
+      expect(edited_cache.result_for(covered, probe: load_probe)).to be_nil
     end
   end
 

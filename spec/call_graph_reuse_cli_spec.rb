@@ -5,6 +5,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require "ripr/snapshot"
 
 RSpec.describe "call-graph reuse" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -67,6 +68,40 @@ RSpec.describe "call-graph reuse" do
       report = JSON.parse(output)
       expect(report.dig("run", "metrics")).to include("reused" => 0, "baseline_tests_run" => 2)
       expect(report.fetch("summary")).to include("killed" => 2, "not_infected" => 1, "error" => 0)
+    end
+  end
+
+  it "reuses results that neither an edited method nor an edited test can change" do
+    Dir.mktmpdir("ripr-both-edits") do |directory|
+      FileUtils.mkdir_p(%w[lib test].map { |path| File.join(directory, path) })
+      names = { "first" => 18, "second" => 20, "third" => 18 }
+      methods = names.keys.map { |name| "def self.#{name}(age)\n    age >= 18\n  end" }
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, "module Sample\n  #{methods.join("\n  ")}\nend\n")
+      names.each do |name, age|
+        File.write(File.join(directory, "test/#{name}_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/sample"
+          class #{name.capitalize}Test < Minitest::Test
+            def test_adult = assert(Sample.#{name}(#{age}))
+          end
+        RUBY
+      end
+      run = lambda do
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--operators", "comparison", "--reporter", "agent",
+                                               chdir: directory)
+        expect(status).to be_success, error
+        records = Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read.fetch("mutants").values
+        [JSON.parse(output).dig("run", "metrics", "reused"),
+         records.to_h { |record| [record.fetch("subject"), [record.fetch("status"), record["reused"]]] }]
+      end
+      expect(run.call.first).to eq(0)
+
+      File.write(source, File.read(source).sub("age >= 18", "age >= 17"))
+      test = File.join(directory, "test/second_test.rb")
+      File.write(test, File.read(test).sub("\nend\n", "\n  def test_boundary = assert(Sample.second(18))\nend\n"))
+      expect(run.call).to eq([1, { "Sample.first" => ["not_infected", nil], "Sample.second" => ["killed", nil],
+                                   "Sample.third" => ["killed", true] }])
     end
   end
 

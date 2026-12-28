@@ -68,7 +68,7 @@ module Ripr
         @env_hash = digest([@baseline_env_hash, execution])
         if cacheable && graph&.structure_hash && (load_signature = graph.signature(load_dependencies))
           @graph = graph
-          @graph_context = digest([context, execution, graph.structure_hash, load_signature.sort])
+          @graph_context = digest([context, limits, graph.structure_hash, load_signature.sort])
         end
       end
 
@@ -278,6 +278,11 @@ module Ripr
       # Whether the tests of this result still are all tests that reach the mutation. Their files are compared separately.
       def same_coverage?(record, mutant)
         return false unless valid_record?(record) && record["reuse_hash"] == @reuse_hash
+
+        same_tests?(record, mutant)
+      end
+
+      def same_tests?(record, mutant)
         return false if [record, mutant].any? { |entry| entry["load_reached"] }
 
         before, now = [record, mutant].map { |entry| entry["covering_tests"].to_a.map { |test| test.values_at("id", "file") }.sort }
@@ -342,6 +347,8 @@ module Ripr
                             record["status"] == "not_detected" || Core::ReusePlanner.reported_timeout?(record)
         return false unless record["full_id"] == mutant["full_id"] && record["method_hash"] == mutant["method_hash"]
         return false if probe.fetch("load_reached").include?(mutant.fetch("site"))
+        return false unless valid_record?(record) && same_tests?(record, mutant)
+        return false unless record["tests"].all? { |file, hash| hash && @test_hashes[file] == hash }
 
         dependencies = record["dependency_hashes"]
         dependencies.is_a?(Hash) && !dependencies.empty? && @graph.signature(dependencies.keys) == dependencies &&
