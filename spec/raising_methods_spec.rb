@@ -41,6 +41,17 @@ RSpec.describe Ripr::Core::RaisingMethods do
     expect(raising(code, "lib/shell.rb" => "class Shell\n  def exit(code) = code\nend\n")).to eq(%i[throw leave])
   end
 
+  it "skips the value of a loop that ends only with return or an exception" do
+    returned = lambda do |loop_code|
+      code = "def first(list)\n  index = 0\n  #{loop_code}\nend\n"
+      Ripr::Core::Analyzer.call(code, "lib/port.rb", operators: ["return_nil"]).fetch(:mutants).size
+    end
+    ["loop do\n return index if index > 3\n index += 1\n end", "loop { index += 1 }", "while true\n return 1\n end",
+     "until false\n return 1\n end"].each { |code| expect(returned.call(code)).to eq(0), code }
+    ["loop do\n break index if index > 3\n end", "loop do\n list.next\n end", "loop { raise StopIteration }", "list.loop { index }",
+     "loop(&list)"].each { |code| expect(returned.call(code)).to eq(1), code }
+  end
+
   it "skips the return value of a call that always raises" do
     code = "def read(x)\n  return x if x\n\n  reject(x)\nend\ndef list(x) = x.reject\n"
     skipped = []

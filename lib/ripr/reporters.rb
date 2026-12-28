@@ -24,6 +24,7 @@ module Ripr
       "not_revealed" => "Assert the changed return value or exception in the covering test.",
       "not_detected" => "Check the return value and side effects for a missed assertion. Accept only if the mutation is equivalent."
     }.freeze
+    UNDIAGNOSED_NOTE = "ripr had no time left to compare the method exits. Test this mutation again to get a diagnosis."
     LOAD_NOTE = "Reached outside a tracked test, possibly during loading or in a background thread. " \
                 "Switching cannot change effects already computed before test execution."
     STATIC_NOTE = "This mutation is active before the source loads in a fresh process."
@@ -46,7 +47,8 @@ module Ripr
         hint = if triage && mutant.key?("literal_product")
                  "Try inputs that change the parent expression's value."
                else
-                 condition ? branch_hint(condition) : propagated || HINTS.fetch(status)
+                 note = UNDIAGNOSED_NOTE if mutant["undiagnosed"]
+                 condition ? branch_hint(condition) : propagated || note || HINTS.fetch(status)
                end
         observed = mutant.fetch("observed", [])
         hint += " Observed operands: #{JSON.generate(observed)}." if status == "not_infected" && !observed.empty?
@@ -106,6 +108,7 @@ module Ripr
           end
           propagated = propagation_hint(mutant)
           reason += ". #{propagated}" if propagated
+          reason += ". #{UNDIAGNOSED_NOTE}" if mutant["undiagnosed"]
           reason += ". #{load_note(mutant)}" if mutant["load_reached"]
           { "id" => mutant.fetch("id"), "mutatorName" => mutant.fetch("operator"), "replacement" => mutant.fetch("mutated"),
             "status" => MTE_STATUSES.fetch(mutant.fetch("status")), "statusReason" => reason,
@@ -184,8 +187,9 @@ module Ripr
     def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:, critical: [])
       return results.each { |mutant| write_gap(stdout, [mutant]) } if dry_run
 
+      other = %w[timeout error].map { |status| "#{status.capitalize} #{summary[status]} · " if summary[status].positive? }.join
       stdout.puts "Killed #{summary['killed']} · Survived #{summary['survived']} " \
-                  "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
+                  "(#{summary['not_infected']} not infected) · #{other}Score #{summary['score']}%"
       stdout.puts "Reused #{metrics['reused']} · Baseline #{metrics['baseline_tests_run']} tests · " \
                   "#{summary['static']} static variants excluded"
       stdout.puts "Not tested #{summary['pending']}" if summary["pending"].positive?
@@ -229,6 +233,7 @@ module Ripr
         (propagation_message(mutant) if mutant["propagation"]),
         (branch_hint(condition) if condition),
         propagation_hint(mutant),
+        (UNDIAGNOSED_NOTE if mutant["undiagnosed"]),
         ("suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}" if suggestion),
         suggestion&.fetch(:reason, nil),
         (comparison_message(mutant) if mutant[:comparison_inputs]),

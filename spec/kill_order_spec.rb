@@ -682,6 +682,42 @@ RSpec.describe "verification of probe verdicts" do
     end
   end
 
+  it "keeps not_reached when an unrelated test fails in the replay" do
+    Dir.mktmpdir("ripr-verify-unrelated") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample\n  def self.used = 1\n  def self.unused(x) = x > 1\nend\n")
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_used
+            File.write("runs", "run\n", mode: "a")
+            assert_operator File.readlines("runs").size, :<, 2, "x" * 30_000
+            assert_equal 1, Sample.used
+          end
+        end
+      RUBY
+      ripr = lambda do |*flags|
+        FileUtils.rm_rf(File.join(directory, ".ripr"))
+        File.write(File.join(directory, "runs"), "")
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--jobs", "1", "--reporter", "agent", *flags, chdir: directory)
+        expect(status).to be_success, error
+        [JSON.parse(output), error]
+      end
+      report, = ripr.call("--full", "--operators", "comparison")
+      id = report.fetch("gaps").first.fetch("id")
+      report, error = ripr.call("--operators", "comparison", "--only", id)
+      expect(report.fetch("summary")).to include("not_reached" => 1, "error" => 0, "killed" => 0)
+      expect(error).to include("could not verify #{id}: SampleTest#test_used failed without reaching the mutation")
+
+      report, = ripr.call("--full", "--operators", "return_nil")
+      expect(report.fetch("summary")).to include("not_reached" => 1)
+      _, error = ripr.call("--full", "--operators", "return_nil,integer_literal", "--verify-killed")
+      expect(error.lines.map(&:size).max).to be < 500
+      expect(error).to include("could not verify kill")
+    end
+  end
+
   it "reports a failed replay before any mutation reach without counting a kill" do
     Dir.mktmpdir("ripr-verify-failure-without-reach") do |directory|
       FileUtils.mkdir_p(File.join(directory, "lib"))

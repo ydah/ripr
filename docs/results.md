@@ -14,7 +14,7 @@ ripr observes an unmodified test run, then runs the relevant tests against each 
 | `not_infected` | Tests ran the expression, and the mutation left its value unchanged for the observed inputs. | Add a boundary case or another input. |
 | `not_propagated` | The observed method exits stayed the same. | Try inputs that change the return value or exception. |
 | `not_revealed` | A method exit changed and the covering tests passed. | Assert the observed change in the test shown. |
-| `not_detected` | Tests passed and ripr could not reliably compare the method exits. | Check the return value and side effects for a missed assertion. |
+| `not_detected` | Tests passed and ripr could not reliably compare the method exits, or had no time left to do it. A warning gives the number of mutations without a comparison. | Check the return value and side effects for a missed assertion. |
 
 ## Other verdicts
 

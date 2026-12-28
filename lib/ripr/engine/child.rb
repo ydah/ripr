@@ -10,7 +10,8 @@ module Ripr
   module Engine
     module Child
       MEMORY_CHECK_SECONDS = 0.5
-      private_constant :MEMORY_CHECK_SECONDS
+      STOP_SIGNALS = Signal.list.values_at("INT", "TERM").freeze
+      private_constant :MEMORY_CHECK_SECONDS, :STOP_SIGNALS
 
       def self.call(timeout_ms:, &block)
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
@@ -45,7 +46,7 @@ module Ripr
             next if !state[:wait_status] && !state[:oversized] && report_ms.positive? && request_report(state, report_ms)
 
             drain(state) if state[:wait_status] && !state[:eof]
-            payload = if state[:wait_status] then decode(state.fetch(:buffer))
+            payload = if state[:wait_status] then decode(state.fetch(:buffer)).merge(stop_signal(state[:wait_status]))
                       elsif state[:oversized] then { "status" => "timeout", "oversized" => true }
                       else { "status" => "timeout" }
                       end
@@ -89,6 +90,8 @@ module Ripr
           @worker = [Process.pid, writer, Mutex.new]
           payload = begin
             yield(task, slot)
+          rescue SignalException => e
+            { "status" => "error", "error" => "#{e.class}: #{e.message}", "stopped_by_signal" => true }
           rescue Exception => e # rubocop:disable Lint/RescueException -- Test code may raise SystemExit or a framework Exception subclass.
             { "status" => "error", "error" => "#{e.class}: #{e.message}" }
           end
@@ -189,6 +192,10 @@ module Ripr
         nil
       rescue EOFError
         state[:eof] = true
+      end
+
+      def self.stop_signal(status)
+        STOP_SIGNALS.include?(status.termsig) ? { "stopped_by_signal" => true } : {}
       end
 
       def self.decode(buffer)

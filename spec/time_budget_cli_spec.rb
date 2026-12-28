@@ -114,6 +114,43 @@ RSpec.describe "Time budget" do
     end
   end
 
+  it "says which survivors were not diagnosed because the time ran out" do
+    with_fixture do |directory|
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample; def self.adult?(age) = age + 1; end\n")
+      path = File.join(directory, "test/sample_test.rb")
+      File.write(path, File.read(path).sub("sleep 0.4", "sleep 1"))
+      arguments = ["--full", "--operators", "integer_literal", "--timeout-base", "60000"]
+      complete, error = command(directory, *arguments)
+      survivors = complete.fetch("gaps").size
+      expect(survivors).to be_positive
+      expect(complete.dig("summary", "not_detected")).to eq(0)
+      expect(error).not_to include("no time was left")
+
+      report, error = command(directory, *arguments, "--time-budget", (survivors + 0.9).to_s)
+      undiagnosed = report.fetch("gaps").select { |gap| gap.fetch("stage") == "not_detected" }
+      expect(undiagnosed).not_to be_empty
+      expect(undiagnosed.map { |gap| gap.fetch("hint") }).to all(start_with("ripr had no time left to compare the method exits."))
+      expect(error).to include("time budget reached: #{undiagnosed.size} surviving mutations are not_detected because no time was left")
+    end
+  end
+
+  it "does not count a mutation whose worker got the signal that stopped the run" do
+    with_fixture do |directory|
+      path = File.join(directory, "test/sample_test.rb")
+      File.write(path, File.read(path).sub("sleep 0.4", <<~RUBY))
+        File.write("runs", ".", mode: "a")
+        raise SignalException, "TERM" if File.size("runs") == 3
+        if File.size("runs") == 4
+          Process.kill("TERM", Process.ppid)
+          sleep 30
+        end
+      RUBY
+      report, error = command(directory, "--full", exit_code: 143)
+      expect(report.fetch("summary")).to include("error" => 0, "pending" => be >= 2)
+      expect(error).to include("interrupted: #{report.dig('summary', 'pending')} mutations were not tested")
+    end
+  end
+
   it "rejects invalid budgets and sharded runs" do
     with_fixture do |directory|
       _, error = command(directory, "--time-budget", "0", exit_code: 1)

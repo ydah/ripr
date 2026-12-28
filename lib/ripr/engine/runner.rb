@@ -473,6 +473,11 @@ module Ripr
         elsif !@metrics["baseline_reach_map"]
           baseline = mark_unstable(@baseline, scheduler.unstable_tests)
           @cache.write(results, baseline, @metrics, test_load_inputs: @test_load_inputs, worker_load_inputs: scheduler.worker_load_inputs)
+          lost = @cache.lost_inputs(@test_load_inputs, scheduler.worker_load_inputs)
+          unless lost.empty?
+            @warnings << "results of this run cannot be reused: tests changed or deleted Ruby files that they loaded: " \
+                         "#{lost.first(3).map { |path| relative(path) }.join(', ')}#{', ...' if lost.size > 3}"
+          end
         end
         results
       end

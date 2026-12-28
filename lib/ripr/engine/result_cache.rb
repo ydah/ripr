@@ -4,6 +4,7 @@ require "digest"
 require "json"
 require "rbconfig"
 require "time"
+require "tmpdir"
 require_relative "../snapshot"
 require_relative "../literal_products"
 require_relative "../core/reuse_planner"
@@ -15,7 +16,11 @@ module Ripr
     class ResultCache
       RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
       SCOPE_SETTINGS = %i[include exclude tests framework operators arid_callees samples seed static boot rails].freeze
-      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS
+      STARTED_AT = Time.now
+      # Workers have their own temporary directories inside this one. A path can use the real name of the directory or a link to it.
+      TEMPORARY_DIRECTORY = File.realpath(Dir.tmpdir)
+      TEMPORARY_PREFIXES = [Dir.tmpdir, TEMPORARY_DIRECTORY].uniq.map { |path| "#{path}/" }.freeze
+      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
 
       attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context
 
@@ -30,6 +35,7 @@ module Ripr
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
         @load_inputs_stable = setup_inputs.values.all?(String)
+        @setup_inputs = setup_inputs
         @hashed_paths = (sources.keys + test_files).map { |path| File.expand_path(path) }
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
@@ -129,6 +135,11 @@ module Ripr
         @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous.fetch("shard_inputs"))
       end
 
+      # The files that make the results of this run useless for the next one, because their content at load time is unknown.
+      def lost_inputs(*inputs)
+        [@setup_inputs, *inputs].flat_map { |files| files.reject { |_path, checksum| checksum }.keys }.uniq.sort
+      end
+
       def discard_previous
         @previous = {}
       end
@@ -207,14 +218,26 @@ module Ripr
           next {} if compiled.empty? && $LOADED_FEATURES == previously_loaded
 
           features = ($LOADED_FEATURES - previously_loaded) | compiled.keys
+          features = features.reject { |path| made_by_run?(path, root) }
           current = test_load_inputs(features, root:, sources:, installed:)
-          (current.keys | compiled.keys).to_h do |path|
+          (current.keys | (compiled.keys & features)).to_h do |path|
             checksum = current[path]
             [path, checksum == compiled[path] ? checksum : nil]
           end
         end
         result, = capture_compiled_inputs(root:, fingerprint:, compiled:) { yield loaded }
         [result, loaded.call]
+      end
+
+      # A test that writes a temporary Ruby file and loads it is the only source of that file, and the cache tracks the test.
+      def self.made_by_run?(path, root)
+        prefix = TEMPORARY_PREFIXES.find { |directory| path.start_with?(directory) }
+        return false unless prefix
+        return false if File.join(TEMPORARY_DIRECTORY, path.delete_prefix(prefix)).start_with?("#{File.realpath(root)}/")
+
+        File.ctime(path) >= STARTED_AT
+      rescue Errno::ENOENT
+        true
       end
 
       def self.capture_compiled_inputs(fingerprint:, root: Dir.pwd, compiled: {}, &)
@@ -286,7 +309,7 @@ module Ripr
           []
         end.uniq
       end
-      private_class_method :installed_feature?, :installed_feature_prefixes
+      private_class_method :made_by_run?, :installed_feature?, :installed_feature_prefixes
 
       private
 

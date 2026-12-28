@@ -71,6 +71,41 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "reuses results when a test loads a temporary Ruby file, and names a deleted file of the project" do
+    with_project do |directory|
+      write_test = lambda do |path|
+        File.write(File.join(directory, "test/loader_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require "tmpdir"
+          SHARED = Dir.mktmpdir
+          Minitest.after_run { FileUtils.remove_entry(SHARED) if File.directory?(SHARED) }
+          class LoaderTest < Minitest::Test
+            def test_load
+              Dir.mktmpdir do |directory|
+                path = #{path}
+                File.write(path, "MADE = 1 unless defined?(MADE)\n")
+                load path
+                assert_equal 1, MADE
+                File.delete(path) unless path.start_with?(SHARED)
+              end
+            end
+          end
+        RUBY
+      end
+      ['File.join(directory, "made.rb")', 'File.join(SHARED, "made.rb")'].each do |path|
+        write_test.call(path)
+        _, error = command(directory, "--jobs", "1")
+        expect(error).not_to include("cannot be reused")
+        report, = command(directory, "--jobs", "1")
+        expect(report.dig("run", "metrics")).to include("reused" => be_positive, "baseline_tests_run" => 0)
+      end
+
+      write_test.call('File.expand_path("made.rb")')
+      _, error = command(directory, "--jobs", "1")
+      expect(error).to include("results of this run cannot be reused: tests changed or deleted Ruby files that they loaded: made.rb\n")
+    end
+  end
+
   it "does not keep the results of more scopes than the limit" do
     Dir.mktmpdir("ripr-scopes") do |directory|
       path = File.join(directory, "snapshot.json")

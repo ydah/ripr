@@ -121,6 +121,7 @@ module Ripr
         reason = if (discarded = discarded_return(name, singleton)) then "#{discarded} return value is discarded"
                  elsif node.is_a?(Prism::DefNode) && @unused_returns.key?(name) then "no caller uses the return value"
                  elsif RaisingMethods.raises?(last, @raising_methods) then "#{last.name} never returns"
+                 elsif RaisingMethods.endless_loop?(last) then "the loop ends only with return or an exception"
                  end
         return contextual_variants("return_nil", last, "body.return", context) unless reason
 

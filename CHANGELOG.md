@@ -9,13 +9,19 @@
 - ripr keeps the results when you select other files, tests, or settings and then return. `--only` updates the selected mutations and keeps the other results. Each of these runs discarded all other results before.
 - `ripr list mutants` and `--dry-run` print only the mutations. The number of mutations goes to stderr. They printed a score of 100% before, although no mutation ran.
 - Runs whose stderr is not a terminal print a line at the start and for each tenth of the mutations.
-- `return_nil` skips a method that ends with a call of a method that always raises an exception, or with `exit`, `abort`, or `throw`. No test could detect this mutation.
+- `return_nil` skips a method that ends with a call of a method that always raises an exception, with `exit`, `abort`, or `throw`, or with a loop without `break`. No test could detect this mutation.
+- The first line of the text report also has the number of timeouts and errors, which are a part of the score.
+- If the time budget ends before ripr compares the method exits, a warning gives the number of these mutations, and the hint of each one says so.
+- Error messages of verified mutations have at most 300 characters.
 - The text report prints the mutations of one expression on one line. Mutations of integers and strings come after the others.
 - ripr warns about new untracked files that remain after a run, including files that Git ignores. A mutation can create such files.
 - If the condition around a mutation had the same value in all tests, the hint asks for a test with the other value. It suggested an equivalent mutation before.
 
 ### Fixed
 
+- ripr reuses results when a test loads a Ruby file that it wrote to a temporary directory. If results cannot be reused because a test changed or deleted a Ruby file of the project, a warning names the file.
+- `--only` keeps `not_reached` when a test that does not reach the mutation fails. It reported an error before.
+- When a signal stops ripr and its workers, the mutations that were running are `pending`. They were errors and lowered the score before.
 - `ripr list mutants | head` and similar commands stop without an error. The exit code is 141.
 - The GitHub Action works on a branch with a comma in its name. It stopped with a cache key error before.
 

@@ -22,8 +22,9 @@ module Ripr
       SHARED_RESOURCE_ERROR = /\bErrno::E\w+| @ \w+ - |Address already in use/
       SHARED_DATABASE_ERROR = /database is locked|deadlock|lock (?:wait )?timeout|duplicate (?:key|entry)|UNIQUE constraint/i
       STOP_SIGNALS = %w[INT TERM].freeze
+      MAX_ERROR_LENGTH = 300
       private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
-                       :KILLER_REPLAYS, :SHARED_RESOURCE_ERROR, :SHARED_DATABASE_ERROR, :STOP_SIGNALS
+                       :KILLER_REPLAYS, :SHARED_RESOURCE_ERROR, :SHARED_DATABASE_ERROR, :STOP_SIGNALS, :MAX_ERROR_LENGTH
       attr_reader :worker_load_inputs, :unstable_tests
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -91,7 +92,9 @@ module Ripr
         completed, originals = rerun_alone(completed, originals, adapter, timeout) if @verify_killed && @config[:jobs] > 1
         completed = completed.reject { |mutant, outcome| verifiable_kill?(outcome) && !originals.key?(mutant) } if @verify_killed
         diagnoses = diagnose(completed, adapter)
-        results.concat(record_results(completed, originals, diagnoses), pending(ready, completed), sampled_out)
+        recorded = record_results(completed, originals, diagnoses)
+        results.concat(recorded, pending(ready, completed), sampled_out)
+        warn_undiagnosed(recorded)
         results.map { |mutant| with_lost_killer(mutant) }.sort_by { |mutant| mutant.fetch("full_id") }
       ensure
         @static_run&.close
@@ -109,6 +112,8 @@ module Ripr
         run = lambda do |trials|
           on_result = lambda do |trial, outcome, duration|
             elapsed[trial.fetch("full_id")] += duration
+            next if outcome["stopped_by_signal"]
+
             decided[trial.fetch("full_id")] = true if outcome["status"] || !(outcome["success"] || @config[:kill_matrix])
           end
           run_workers(trials, jobs:, timeout: method(:deadline), skip: ->(trial) { decided.key?(trial.fetch("full_id")) },
@@ -234,10 +239,21 @@ module Ripr
         finished = completed.to_h { |mutant, _outcome| [mutant.fetch("full_id"), true] }
         unfinished = ready.reject { |mutant| finished.key?(mutant.fetch("full_id")) }
         unless unfinished.empty?
-          reason = @interrupted_by ? "interrupted" : "time budget reached"
-          @warnings << "#{reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
+          @warnings << "#{stop_reason}: #{unfinished.size} mutations were not tested and do not count toward the score"
         end
         unfinished.map { |mutant| untested(mutant) }
+      end
+
+      def warn_undiagnosed(results)
+        count = results.count { |result| result["undiagnosed"] }
+        return if count.zero?
+
+        @warnings << "#{stop_reason}: #{count} surviving mutations are not_detected because no time was left to compare the method " \
+                     "exits; a later run tests them again"
+      end
+
+      def stop_reason
+        @interrupted_by ? "interrupted" : "time budget reached"
       end
 
       def with_lost_killer(mutant)
@@ -406,11 +422,20 @@ module Ripr
           error = outcome["error"]
           verification = mutant["verification_status"]
           verification_error = verification_error(mutant, outcome, originals[mutant])
+          unrelated = verification == "not_reached" && status == "killed" && outcome["reached_tests"]&.empty?
           if verification_error
             status = "error"
             failure = nil
             error = verification_error
+          end
+          error = "#{error[0, MAX_ERROR_LENGTH]}..." if error && error.length > MAX_ERROR_LENGTH
+          if verification_error
             @warnings << error
+          elsif unrelated
+            status = verification
+            test = failure.is_a?(Hash) ? failure["id"] : failure
+            @warnings << "could not verify #{mutant.fetch('id')}: #{test || 'a test'} failed without reaching the mutation"
+            failure = nil
           elsif verification && status == "not_detected"
             status = verification
           elsif verification && status == "killed"
@@ -422,12 +447,12 @@ module Ripr
           killers = outcome.fetch("failures", []).map { |entry| entry["id"] if entry.is_a?(Hash) } if @config[:kill_matrix]
           result["killers"] = killers if status == "killed" && killers&.all?
           result["reported"] = true if status == "timeout" && outcome["reported"]
-          result["verified"] = true if verification && (status == verification || status == "killed")
+          result["verified"] = true if verification && !unrelated && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
           value = constant_condition(mutant.fetch("site")) if result["status"] == "not_propagated"
           result["constant_condition"] = value unless value.nil?
-          result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && out_of_time?
+          result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && !mutant["load_reached"] && out_of_time?
           result
         end
       end
@@ -455,7 +480,7 @@ module Ripr
         return unless reached
 
         if status == "killed"
-          return unless reached.empty?
+          return if !reached.empty? || verification == "not_reached"
 
           failure = outcome["failures"]&.first
           test = failure.is_a?(Hash) ? failure["id"] : failure
@@ -720,7 +745,7 @@ module Ripr
           restore_traps
           block.call(task, slot)
         end
-        return Child.batch(tasks, stop:, **, &work) if @metrics["baseline_reach_map"]
+        return finished(Child.batch(tasks, stop:, **, &work)) if @metrics["baseline_reach_map"]
 
         completed = Child.batch(tasks, stop:, report_ms: REPORT_MS, memory: method(:worker_budget), **) do |task, slot|
           result, inputs = ResultCache.capture_test_load_inputs(sources: @sources) do |loaded|
@@ -735,7 +760,12 @@ module Ripr
         completed.each do |pair|
           ResultCache.merge_load_inputs!(@worker_load_inputs, pair.last.fetch("worker_load_inputs", {}))
         end
-        completed
+        finished(completed)
+      end
+
+      # The signal that stops ripr can also reach its workers. What they were testing then has no result.
+      def finished(completed)
+        @interrupted_by ? completed.reject { |_task, outcome| outcome["stopped_by_signal"] } : completed
       end
 
       def with_load_inputs(result, inputs)
