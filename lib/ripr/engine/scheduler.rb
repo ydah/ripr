@@ -17,13 +17,13 @@ module Ripr
       REPORT_MS = 500
       # Large enough to hide the start of a worker, small enough to keep all workers busy until the end.
       SLICE_MS = 2000
-      UNSTABLE_REPEATS = 2
       KILLER_REPLAYS = 3
       # Errors of the system, which tests also raise when workers use the same file or port at the same time.
       SHARED_RESOURCE_ERROR = /\bErrno::E\w+| @ \w+ - |Address already in use/
+      SHARED_DATABASE_ERROR = /database is locked|deadlock|lock (?:wait )?timeout|duplicate (?:key|entry)|UNIQUE constraint/i
       STOP_SIGNALS = %w[INT TERM].freeze
       private_constant :Trial, :ProductTrial, :MIN_EVALUATIONS, :EVALUATIONS_FACTOR, :TIMEOUT_RETRY_FACTOR, :REPORT_MS, :SLICE_MS,
-                       :UNSTABLE_REPEATS, :KILLER_REPLAYS, :SHARED_RESOURCE_ERROR, :STOP_SIGNALS
+                       :KILLER_REPLAYS, :SHARED_RESOURCE_ERROR, :SHARED_DATABASE_ERROR, :STOP_SIGNALS
       attr_reader :worker_load_inputs, :unstable_tests
 
       def initialize(config, baseline, table, cache, targets:, warnings:, metrics:, rails: nil, static_run: nil, profile: nil,
@@ -99,7 +99,7 @@ module Ripr
 
       # One worker would run all tests of a mutation that survives while the others have nothing to do. The first tests detect
       # most mutations, so only the survivors share their remaining tests among the workers.
-      def run_trials(ready, adapter, progress: nil, record: @profile&.method(:record_mutation))
+      def run_trials(ready, adapter, progress: nil, record: @profile&.method(:record_mutation), jobs: @config[:jobs])
         slices = ready.to_h do |mutant|
           tests = test_slices(mutant)
           [mutant.fetch("full_id"), tests.each_with_index.map { |ids, index| mutant.merge("test_ids" => ids, "slice" => index) }]
@@ -111,7 +111,7 @@ module Ripr
             elapsed[trial.fetch("full_id")] += duration
             decided[trial.fetch("full_id")] = true if outcome["status"] || !(outcome["success"] || @config[:kill_matrix])
           end
-          run_workers(trials, jobs: @config[:jobs], timeout: method(:deadline), skip: ->(trial) { decided.key?(trial.fetch("full_id")) },
+          run_workers(trials, jobs:, timeout: method(:deadline), skip: ->(trial) { decided.key?(trial.fetch("full_id")) },
                               on_complete: progress, on_result:) { |trial, slot| execute(trial, slot, adapter) }
         end
         completed = run.call(slices.values.map(&:first))
@@ -145,25 +145,33 @@ module Ripr
         found = originals.reject { |_mutant, outcome| outcome["status"] }.flat_map { |_mutant, outcome| outcome["failures"].to_a }
         found = found.filter_map { |failure| failure["id"] }.uniq
         names = "#{found.sort.first(3).join(', ')}#{', ...' if found.size > 3}"
-        @warnings << "unstable tests also fail without a mutation: #{names}" unless found.empty?
+        unless found.empty?
+          @warnings << "unstable tests also fail without a mutation: #{names}; if tests share files, ports, or a database, use --jobs 1"
+        end
         @unstable_tests |= found
       end
 
-      # A test that also failed without a mutation, or could not use a shared file or port, detects one only if it fails each time.
+      # A test that also failed without a mutation, or could not use a shared resource, detects one only if it fails each time.
+      # The last repeat runs alone, because repeats at the same time can collide again.
       def repeat_unstable_kills(completed, unstable, adapter)
-        UNSTABLE_REPEATS.times do
+        [@config[:jobs], 1].each do |jobs|
           doubtful = completed.filter_map do |mutant, outcome|
             failures = outcome["failures"].to_a
             mutant if verifiable_kill?(outcome) && failures.any? && failures.all? do |failure|
-              unstable.include?(failure["id"]) || SHARED_RESOURCE_ERROR.match?(failure["message"].to_s)
+              unstable.include?(failure["id"]) || shared_resource_error?(failure["message"].to_s)
             end
           end
           break if doubtful.empty? || out_of_time?
 
-          repeated = run_trials(doubtful, adapter, record: @profile&.method(:record_replay)).to_h
+          repeated = run_trials(doubtful, adapter, record: @profile&.method(:record_replay), jobs:).to_h
           completed = completed.map { |mutant, outcome| [mutant, repeated.fetch(mutant, outcome)] }
         end
         completed
+      end
+
+      # Rails workers have separate databases.
+      def shared_resource_error?(message)
+        SHARED_RESOURCE_ERROR.match?(message) || (!@rails && SHARED_DATABASE_ERROR.match?(message))
       end
 
       def test_slices(mutant)

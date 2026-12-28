@@ -4,6 +4,7 @@ require "json"
 require "open3"
 require "rbconfig"
 require "tmpdir"
+require "ripr/snapshot"
 
 RSpec.describe "Baseline split across workers" do
   let(:executable) { File.expand_path("../exe/ripr", __dir__) }
@@ -147,6 +148,30 @@ RSpec.describe "Baseline split across workers" do
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
       expect(snapshot.fetch("mutants").values.to_h { |mutant| [mutant.fetch("subject"), mutant.fetch("status")] })
         .to eq("Sample.adult?" => "not_revealed", "Sample.greeting" => "killed")
+    end
+  end
+
+  it "does not count tests that collide in each parallel run as detected mutations" do
+    with_project(<<~RUBY) do |directory|
+      class SampleTest < Minitest::Test
+        def test_shared_database
+          6.times { |index| Sample.public_send("check\#{index}", 18) }
+          begin
+            Dir.mkdir("row")
+          rescue SystemCallError
+            raise "duplicate key value violates unique constraint"
+          end
+          sleep 0.3
+          Dir.rmdir("row")
+        end
+      end
+    RUBY
+      methods = Array.new(6) { |index| "def self.check#{index}(age) = age >= 18" }
+      File.write(File.join(directory, "lib/sample.rb"), "module Sample\n#{methods.join("\n")}\nend\n")
+      _, error, status = run_ripr(directory, "--jobs", "6")
+      expect(status).to be_success, error
+      records = Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read.fetch("mutants").values
+      expect(records.map { |record| record.fetch("status") }).to all(eq("not_detected").or(eq("not_revealed")))
     end
   end
 

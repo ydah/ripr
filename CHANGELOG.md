@@ -6,6 +6,10 @@
 
 - ripr also reuses results after an edit of a method together with an edit of a test. It tests again only the mutations that the edited method or the edited test file can change. It repeated all of them in this case before.
 
+### Fixed
+
+- Count fewer mutations as detected by mistake when tests share a database, file, or port. ripr repeats such a detection a last time while no other tests run. The repeats could collide again before. Errors about database locks and duplicate values now also cause a repeat, except with `--rails`, where each worker has its own database.
+
 ## 0.8.0 — 2026-12-28
 
 ### Changed
