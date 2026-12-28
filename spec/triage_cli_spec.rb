@@ -49,6 +49,42 @@ RSpec.describe "agent diagnosis and triage" do
     raise error unless status.success?
   end
 
+  it "names a condition that had one value in all tests instead of a possible equivalent mutation" do
+    Dir.mktmpdir("ripr-constant-condition") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/frames.rb"), <<~RUBY)
+        module Frames
+          def self.check(numbers)
+            raise ArgumentError, "invalid" unless numbers.is_a?(Array) && numbers.all?(Integer)
+
+            numbers.size
+          end
+        end
+      RUBY
+      test = lambda do |inputs|
+        File.write(File.join(directory, "test/frames_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require_relative "../lib/frames"
+
+          class FramesTest < Minitest::Test
+            [[1], [1, 2], [3]].each { |numbers| define_method("test_\#{numbers.join}") { assert_equal numbers.size, Frames.check(numbers) } }
+            #{inputs}
+          end
+        RUBY
+      end
+      arguments = %w[--full --operators boolean_connector,condition_negation]
+      hint = "The condition around this mutation was always true in the tests. Add a test where it is false."
+      test.call("")
+      gap = agent_report(directory, *arguments).fetch("gaps").first
+      expect(gap).to include("operator" => "boolean_connector", "stage" => "not_propagated", "hint" => hint)
+      expect(gap).not_to have_key("equivalence_suspected")
+      expect(ripr(directory, *arguments)).to include(hint)
+
+      test.call('def test_other = assert_raises(ArgumentError) { Frames.check("x") }')
+      expect(ripr(directory, *arguments)).not_to include("The condition around")
+    end
+  end
+
   it "keeps the published agent v2 schema frozen" do
     fingerprint = "d29d1627b508fb90d59121f021060e5753afa44a6949f43b3af83f56a9b10bcd"
     message = "Keep schema/agent-v2.json as published. Add a new schema version for contract changes."

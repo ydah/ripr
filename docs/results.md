@@ -64,6 +64,10 @@ not infected lib/sample.rb:5:5 "age >= 18" → "age > 18" id=9c572228cf
 
 Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec ripr --only 9c572228cf`.
 
+## Reusing results
+
+`.ripr/snapshot.json` has the results of the last run. ripr also keeps the results of the last eight combinations of source files, test files, and settings in `.ripr/scopes`. A run of `ripr lib/a.rb` therefore does not discard the results of `ripr lib`, but each combination tests its mutations itself the first time. A run with `--only` updates the selected mutations and keeps the other results. Delete `.ripr/snapshot.json` or use `--full` to start again.
+
 ## Verifying verdicts
 
 When ripr cannot safely compare values during the baseline, it keeps the affected tests in the mutation run.

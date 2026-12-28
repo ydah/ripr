@@ -75,25 +75,61 @@ module Ripr
       Digest::SHA256.hexdigest("#{target}\0#{checksum}")
     end
 
-    def initialize(path = ".ripr/snapshot.json")
+    PATH = ".ripr/snapshot.json"
+    MAX_SCOPES = 8
+
+    # A scope identifies the selected files, tests, and settings. The path always has the results of the last run, and a directory
+    # next to it keeps the last results of each scope, so that a run with another scope does not lose them.
+    def initialize(path = PATH, scope: nil)
       @path = File.expand_path(path)
+      @scope = scope
+      @scope_path = File.join(File.dirname(@path), "scopes", "#{scope}.json") if scope
     end
 
     def read
-      return {} unless File.file?(@path)
+      data = read_file(@path)
+      other_scope = @scope && data.key?("scope") && data["scope"] != @scope
+      other_scope && File.file?(@scope_path) ? read_file(@scope_path) : data
+    end
 
-      data = JSON.parse(File.read(@path), freeze: true)
+    def write(data)
+      write_file(@scope ? { "scope" => @scope }.merge(data) : data)
+      keep_scope if @scope
+    end
+
+    private
+
+    # The two names share one file until the next run replaces the first name.
+    def keep_scope
+      directory = File.dirname(@scope_path)
+      FileUtils.mkdir_p(directory)
+      FileUtils.rm_f(@scope_path)
+      begin
+        File.link(@path, @scope_path)
+      rescue SystemCallError, NotImplementedError
+        FileUtils.cp(@path, @scope_path)
+      end
+      others = Dir.glob(File.join(directory, "*.json")) - [@scope_path]
+      FileUtils.rm_f(others.sort_by { |path| File.mtime(path) }.reverse.drop(MAX_SCOPES - 1))
+    rescue SystemCallError => e
+      warn "ripr: cannot keep the results of this scope: #{e.message}"
+    end
+
+    def read_file(path)
+      return {} unless File.file?(path)
+
+      data = JSON.parse(File.read(path), freeze: true)
       unless data.is_a?(Hash) && data["version"] == VERSION && data["mutants"].is_a?(Hash) && data["mutants"].values.all?(Hash)
-        warn "ripr: ignoring unsupported snapshot #{@path}"
+        warn "ripr: ignoring unsupported snapshot #{path}"
         return {}
       end
       SharedLists.unpack(data)
     rescue JSON::ParserError, IndexError, TypeError, NoMethodError
-      warn "ripr: ignoring corrupt snapshot #{@path}"
+      warn "ripr: ignoring corrupt snapshot #{path}"
       {}
     end
 
-    def write(data)
+    def write_file(data)
       directory = File.dirname(@path)
       FileUtils.mkdir_p(directory)
       Tempfile.create(["snapshot-", ".json"], directory) do |file|

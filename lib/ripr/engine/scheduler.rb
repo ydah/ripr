@@ -425,8 +425,22 @@ module Ripr
           result["verified"] = true if verification && (status == verification || status == "killed")
           result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
           result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
+          value = constant_condition(mutant.fetch("site")) if result["status"] == "not_propagated"
+          result["constant_condition"] = value unless value.nil?
           result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && out_of_time?
           result
+        end
+      end
+
+      # The only value that the condition around this site had in the baseline, or nil.
+      def constant_condition(site)
+        @conditions ||= @baseline.fetch("probe").fetch("conditions", {}).select { |_site, values| values.one? }
+        path = site.rpartition("::").first
+        until path.empty?
+          values = @conditions["#{path}::condition_negation"]
+          return values.first if values
+
+          path = path.rpartition(".").first
         end
       end
 

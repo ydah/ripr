@@ -398,7 +398,8 @@ module Ripr
       strings = strings.reject { |_site, pairs| pairs.empty? }
       merged = members.merge("samples" => samples, "load_reached" => snapshots.flat_map { |snapshot| snapshot.fetch("load_reached") }.uniq,
                              "evaluations" => snapshots.map { |snapshot| snapshot.fetch("evaluations") }.reduce(:merge))
-      strings.empty? ? merged : merged.merge("string_samples" => strings)
+      conditions = combine.call("conditions").transform_values(&:uniq)
+      merged.merge({ "string_samples" => strings, "conditions" => conditions }.reject { |_key, entries| entries.empty? })
     end
 
     def initialize(site_table, samples: true)
@@ -409,6 +410,7 @@ module Ripr
       @samples = {}
       @string_samples = {}
       @evaluations = Hash.new(0)
+      @conditions = {}
       @load_reached = {}
       @settled = {}
       @mutex = Lock.new
@@ -460,6 +462,14 @@ module Ripr
       end
     end
 
+    def observe_cond(site, value)
+      reach(site)
+      seen = @conditions[site]
+      return if seen&.include?(value) || !@site_table.key?(site)
+
+      @mutex.synchronize { @conditions[site] = [*@conditions[site], value].uniq }
+    end
+
     def observe_ret(site, value)
       test = R.current_test
       @evaluations[test] += 1 if test
@@ -476,6 +486,7 @@ module Ripr
         data = { "reach" => @reach.transform_values(&:keys), "infect" => @infect.transform_values(&:keys),
                  "samples" => @samples.transform_values { |pairs| pairs.map(&:dup) }, "load_reached" => @load_reached.keys,
                  "evaluations" => @evaluations.dup }
+        data["conditions"] = @conditions.dup unless @conditions.empty?
         data["string_samples"] = @string_samples.transform_values { |pairs| pairs.map(&:dup) } unless @string_samples.empty?
         data
       end
@@ -624,7 +635,7 @@ module Ripr
       end
 
       def cond(site, value)
-        @probe&.reach(site)
+        @probe&.observe_cond(site, value)
         spend
         return value unless site == @active_site
 

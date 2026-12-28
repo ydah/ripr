@@ -14,16 +14,19 @@ module Ripr
   module Engine
     class ResultCache
       RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
-      private_constant :RUBY_LIBRARY_DIRS
+      SCOPE_SETTINGS = %i[include exclude tests framework operators arid_callees samples seed static boot rails].freeze
+      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS
 
-      attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context
+      attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
-                     shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
+                     paths: [], shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
         @config = config
         @environment_hash = environment_hash
         @method_hashes = method_hashes
-        @snapshot = Snapshot.new
+        # The other hashes decide what is still valid. The scope only separates runs that cannot reuse the results of each other.
+        @scope = digest([paths.sort, config.to_h.slice(*SCOPE_SETTINGS)])
+        @snapshot = Snapshot.new(scope: @scope)
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
         @load_inputs_stable = setup_inputs.values.all?(String)
@@ -94,6 +97,7 @@ module Ripr
         if !exact && Core::Classifier::PROPAGATION.include?(result["status"])
           result.delete("propagation")
           result.delete("literal_product")
+          result.delete("constant_condition")
           result["status"] = "not_detected"
         end
         result
@@ -140,8 +144,9 @@ module Ripr
 
         records = @previous.fetch("mutants", {}).select do |id, record|
           method_hash = @method_hashes[id]
-          method_hash && valid_record?(record) && [record["env_hash"] == @env_hash, record["reuse_hash"] == @reuse_hash].any? &&
-            record["method_hash"] == method_hash
+          current = record["env_hash"] == @env_hash || record["reuse_hash"] == @reuse_hash ||
+                    (@graph_context && record["graph_context"] == @graph_context)
+          method_hash && current && record["method_hash"] == method_hash && valid_record?(record)
         end
         if !records.empty? || results.any? { |result| result["reused"] }
           worker_load_inputs = self.class.merge_load_inputs!(@previous.fetch("worker_load_inputs", {}).dup, worker_load_inputs)
@@ -166,9 +171,10 @@ module Ripr
         hashes = context.slice("env_hash", "test_hashes", "reuse_hash", "graph_context").transform_keys(&:to_sym)
         records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, baseline, **hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
-        Snapshot.new.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
-                                      "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
-                                      "worker_load_inputs" => worker_load_inputs))
+        snapshot = Snapshot.new(scope: context.fetch("scope"))
+        snapshot.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
+                                  "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
+                                  "worker_load_inputs" => worker_load_inputs))
       end
 
       def self.snapshot_record(result, baseline, env_hash:, test_hashes:, reuse_hash:, graph_context:)

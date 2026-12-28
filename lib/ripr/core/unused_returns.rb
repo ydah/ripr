@@ -18,19 +18,23 @@ module Ripr
       HOOKS = /\A(?:(?:after|before)_\w+|validate|private|protected|public|module_function|private_class_method)\z/
       TEST_BLOCKS = /\A(?:test|it|specify|setup|teardown|before|after|should|context|describe|expect|travel\w*|freeze_time|
                           assert\w*|refute\w*|perform_enqueued\w*)\z/x
-      private_constant(*constants(false))
+      private_constant(*(constants(false) - [:RUBY_FILES]))
 
       def self.call(sources)
         names = sources.flat_map { |source| source.b.scan(/\bdef\s+(?:self\.)?([a-z_]\w*[?!]?)/n).flatten }.uniq
         new.call(names.map(&:to_sym))
       end
 
+      def self.project_files
+        Dir.children(".").reject { |entry| entry.start_with?(".") || EXCLUDED.include?(entry) }.flat_map do |entry|
+          File.directory?(entry) ? Dir.glob("**/*", base: entry).map { |path| "#{entry}/#{path}" } : [entry]
+        end
+      end
+
       def call(names)
         return {} if names.empty?
 
-        files = Dir.children(".").reject { |entry| entry.start_with?(".") || EXCLUDED.include?(entry) }.flat_map do |entry|
-          File.directory?(entry) ? Dir.glob("**/*", base: entry).map { |path| "#{entry}/#{path}" } : [entry]
-        end
+        files = self.class.project_files
         ruby, other = [RUBY_FILES, OTHER_FILES].map do |pattern|
           files.grep(pattern).select { |path| File.file?(path) }.to_h { |path| [path, File.binread(path)] }
         end

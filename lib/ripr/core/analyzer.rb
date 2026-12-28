@@ -4,6 +4,7 @@ require "digest"
 require "prism"
 require_relative "instrumenter"
 require_relative "operators"
+require_relative "raising_methods"
 
 module Ripr
   module Core
@@ -15,11 +16,11 @@ module Ripr
       private_constant :CASE_LITERAL_NODES, :CLASS_CONSTRUCTORS
 
       def self.call(source, path, operators: OPERATORS, arid_callees: %w[logger.* puts pp warn], static: false, skipped: nil,
-                    unused_returns: {})
-        new(source, path, operators, arid_callees, static, skipped, unused_returns).call
+                    unused_returns: {}, raising_methods: {})
+        new(source, path, operators, arid_callees, static, skipped, unused_returns, raising_methods).call
       end
 
-      def initialize(source, path, operators, arid_callees, static, skipped, unused_returns)
+      def initialize(source, path, operators, arid_callees, static, skipped, unused_returns, raising_methods)
         @source = source
         @path = path
         @operators = operators
@@ -32,6 +33,7 @@ module Ripr
         @warnings = []
         @skipped = skipped
         @unused_returns = unused_returns
+        @raising_methods = raising_methods
         @subjects = Hash.new(0)
         @static = 0
         @disabled = {}
@@ -118,6 +120,7 @@ module Ripr
 
         reason = if (discarded = discarded_return(name, singleton)) then "#{discarded} return value is discarded"
                  elsif node.is_a?(Prism::DefNode) && @unused_returns.key?(name) then "no caller uses the return value"
+                 elsif RaisingMethods.raises?(last, @raising_methods) then "#{last.name} always raises an exception"
                  end
         return contextual_variants("return_nil", last, "body.return", context) unless reason
 

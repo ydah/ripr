@@ -67,11 +67,14 @@ module Ripr
         @plan_root = Dir.pwd
         paths = source_paths
         reject_missing_sources(paths)
-        unused_returns = @config[:operators].include?("return_nil") ? Core::UnusedReturns.call(paths.map { |path| File.binread(path) }) : {}
+        contents = @config[:operators].include?("return_nil") ? paths.to_h { |path| [path, File.binread(path)] } : {}
+        unused_returns = Core::UnusedReturns.call(contents.values)
+        raising_methods = Core::RaisingMethods.call(contents)
         paths.each do |path|
           analysis = Core::Analyzer.call(
             File.binread(path), path,
-            operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped:, unused_returns:
+            operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped:,
+            unused_returns:, raising_methods:
           )
           source = @sources[path] = analysis.fetch(:source)
           instrument_started = @profile&.now
@@ -374,7 +377,9 @@ module Ripr
       end
 
       def run_project(selection, &)
-        probe_table = @table.slice(*selection.observed.map(&:site).uniq)
+        # With --only, the baseline also observes the other mutations, so that the run can use and keep the results of a complete run.
+        observed = @config[:only].empty? || @sharding ? selection.observed : @mutants
+        probe_table = @table.slice(*observed.map(&:site).uniq)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         environment_hash = Snapshot.environment_hash
         warn_enabled_yjit
@@ -410,6 +415,7 @@ module Ripr
           build_cache = lambda do
             ResultCache.new(
               @config,
+              paths: @paths,
               sources: @sources,
               test_files: @test_files,
               framework: @framework,
@@ -507,7 +513,7 @@ module Ripr
       def cache_metadata
         return unless @cache
 
-        { "env_hash" => @cache.env_hash, "source_hash" => @cache.source_hash, "test_hashes" => @cache.test_hashes,
+        { "scope" => @cache.scope, "env_hash" => @cache.env_hash, "source_hash" => @cache.source_hash, "test_hashes" => @cache.test_hashes,
           "reuse_hash" => @cache.reuse_hash, "graph_context" => @cache.graph_context }
       end
 

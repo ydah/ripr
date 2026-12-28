@@ -49,7 +49,7 @@ bundle exec ripr list operators --operators full        # print the names
 
 ## Skipped sites
 
-ripr skips sites where a mutation cannot be applied safely, such as patterns that require their original syntax, unsupported singleton receivers, detached heredoc interpolation, and `defined?` operands. `return_nil` also skips a method if your project calls it and every call discards the return value, as in `post.notify_later` on a line of its own. ripr compares methods by name, and a use of the value in your code, views, or tests keeps the mutation. List them with their reasons:
+ripr skips sites where a mutation cannot be applied safely, such as patterns that require their original syntax, unsupported singleton receivers, detached heredoc interpolation, and `defined?` operands. `return_nil` also skips a method if your project calls it and every call discards the return value, as in `post.notify_later` on a line of its own. ripr compares methods by name, and a use of the value in your code, views, or tests keeps the mutation. It also skips a method that ends with a call of a method that always raises an exception, because that call never returns a value. List them with their reasons:
 
 ```sh
 bundle exec ripr list mutants --skipped

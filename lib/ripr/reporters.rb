@@ -41,12 +41,12 @@ module Ripr
         next unless ACTIONS.key?(kind)
 
         id = mutant.fetch("id")
-        equivalence = equivalence_hint(mutant) if triage
+        propagated = propagation_hint(mutant) if triage
         condition = branch_condition(mutant) if triage
         hint = if triage && mutant.key?("literal_product")
                  "Try inputs that change the parent expression's value."
                else
-                 condition ? branch_hint(condition) : equivalence || HINTS.fetch(status)
+                 condition ? branch_hint(condition) : propagated || HINTS.fetch(status)
                end
         observed = mutant.fetch("observed", [])
         hint += " Observed operands: #{JSON.generate(observed)}." if status == "not_infected" && !observed.empty?
@@ -68,7 +68,7 @@ module Ripr
         if triage
           gap["stage"] = status
           gap["priority"] = triage.priorities.fetch(mutant.fetch("full_id"))
-          gap["equivalence_suspected"] = true if equivalence
+          gap["equivalence_suspected"] = true if propagated && !mutant.key?("constant_condition")
           gap["comparison_inputs"] = comparison if comparison
           gap["previously_killed_by"] = mutant["previously_killed_by"] if mutant["previously_killed_by"]
         else
@@ -104,8 +104,8 @@ module Ripr
           if (condition = branch_condition(mutant))
             reason += ". #{branch_hint(condition)}"
           end
-          equivalence = equivalence_hint(mutant)
-          reason += ". #{equivalence}" if equivalence
+          propagated = propagation_hint(mutant)
+          reason += ". #{propagated}" if propagated
           reason += ". #{load_note(mutant)}" if mutant["load_reached"]
           { "id" => mutant.fetch("id"), "mutatorName" => mutant.fetch("operator"), "replacement" => mutant.fetch("mutated"),
             "status" => MTE_STATUSES.fetch(mutant.fetch("status")), "statusReason" => reason,
@@ -182,12 +182,13 @@ module Ripr
     end
 
     def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:, critical: [])
+      return results.each { |mutant| write_gap(stdout, mutant) } if dry_run
+
       stdout.puts "Killed #{summary['killed']} · Survived #{summary['survived']} " \
                   "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
       stdout.puts "Reused #{metrics['reused']} · Baseline #{metrics['baseline_tests_run']} tests · " \
                   "#{summary['static']} static variants excluded"
       stdout.puts "Not tested #{summary['pending']}" if summary["pending"].positive?
-      return results.each { |mutant| write_gap(stdout, mutant) } if dry_run
 
       unless critical.empty?
         stdout.puts "Not detected in critical files: #{critical.size}"
@@ -221,8 +222,8 @@ module Ripr
       if (condition = branch_condition(mutant))
         stdout.puts "  #{branch_hint(condition)}"
       end
-      equivalence = equivalence_hint(mutant)
-      stdout.puts "  #{equivalence}" if equivalence
+      propagated = propagation_hint(mutant)
+      stdout.puts "  #{propagated}" if propagated
       if (suggestion = input_suggestion(mutant))
         stdout.puts "  suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}"
         stdout.puts "  #{suggestion[:reason]}" if suggestion[:reason]
@@ -278,9 +279,14 @@ module Ripr
       mutant[:literal_suggestion] || Core::InputSuggestions.for(mutant)
     end
 
-    def self.equivalence_hint(mutant)
+    def self.propagation_hint(mutant)
       return unless mutant.fetch("status") == "not_propagated"
       return if mutant.key?("literal_product")
+
+      if mutant.key?("constant_condition")
+        value = mutant["constant_condition"]
+        return "The condition around this mutation was always #{value} in the tests. Add a test where it is #{!value}."
+      end
 
       count = mutant.fetch("covering_tests", []).uniq { |test| test.fetch("id") }.size
       return if count < 3
@@ -336,7 +342,7 @@ module Ripr
       [hex].pack("H*").force_encoding(encoding)
     end
 
-    private_class_method :comparison_message, :suggestion_message, :input_suggestion, :equivalence_hint, :propagation_message,
+    private_class_method :comparison_message, :suggestion_message, :input_suggestion, :propagation_hint, :propagation_message,
                          :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :lost_killer_note,
                          :write_text, :write_gap
 

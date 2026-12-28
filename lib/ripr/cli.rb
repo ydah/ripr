@@ -164,9 +164,7 @@ module Ripr
 
       runner.plan
       results = warn_changed_files(runs_tests: !config[:dry_run]) do
-        runner.call do |done, total|
-          @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}" if @stderr.tty?
-        end
+        runner.call { |done, total| print_progress(done, total) }
       end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
       report_started = runner.profile&.now
@@ -175,10 +173,23 @@ module Ripr
       runner.profile&.phase("report", report_started)
       runner.profile&.write(config[:report_dir], results.length, runner.metrics, runner.baseline)
       return runner.interrupt_code if runner.interrupt_code
-      return 0 if config[:dry_run] || command == "list"
+
+      if config[:dry_run]
+        @stderr.puts "ripr: planned mutations: #{results.length}" if config[:reporters].include?("text")
+        return 0
+      end
       return 0 if config[:shard]
 
       quality_exit(config, summary)
+    end
+
+    # A log gets one line for each tenth of the mutations, so that a long run does not look like one that hangs.
+    def print_progress(done, total)
+      if @stderr.tty?
+        @stderr.print "\rripr: mutation workers #{done}/#{total}#{"\n" if done == total}"
+      elsif total >= 10 && done * 10 / total > (done - 1) * 10 / total
+        @stderr.puts "ripr: mutation workers #{done}/#{total}"
+      end
     end
 
     # Tests that run in parallel or stop early can leave fixtures changed, and a failing baseline can be the result.

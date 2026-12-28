@@ -15,7 +15,7 @@ ripr [COMMAND] [options] [PATHS...]
 | Command | Description |
 | --- | --- |
 | `run` | Run mutation tests. This is the default when no command is given. |
-| `list mutants` | Print the planned mutations without running tests. Add `--skipped` to list excluded sites and their reasons. |
+| `list mutants` | Print the planned mutations without running tests, one per line. The number of mutations goes to stderr. Add `--skipped` to list excluded sites and their reasons. |
 | `list operators` | Print the available operators. Combine with `--operators full` to include the extended set. |
 | `init` | Write a starter `.ripr.yml`. Fails if the file already exists. |
 | `accept ID` | Record a mutation as equivalent in `ripr.accepted.yml`. Requires `--reason`. |

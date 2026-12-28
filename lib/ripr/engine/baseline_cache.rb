@@ -71,6 +71,8 @@ module Ripr
           data["tests"].key?(id) && count.is_a?(Integer) && count.positive?
         end
 
+        return false unless probe.fetch("conditions", {}).is_a?(Hash) && probe.fetch("conditions", {}).values.all?(Array)
+
         probe["samples"].is_a?(Hash) && probe["samples"].all? { |site, pairs| site.is_a?(String) && samples?(pairs) } &&
           Value.string_samples?(probe.fetch("string_samples", {}), probe.fetch("samples"))
       end
@@ -97,6 +99,7 @@ module Ripr
         members = %w[reach infect].to_h do |key|
           [key, probe.fetch(key).transform_values { |ids| ids & retained_ids }.reject { |_id, ids| ids.empty? }]
         end
+        # The conditions keep the values that only the other tests saw, so that a condition does not look constant by mistake.
         probe.merge(members, "load_reached" => outside, "evaluations" => probe.fetch("evaluations").slice(*retained_ids),
                              "samples" => probe.fetch("samples").select(&clean),
                              "string_samples" => probe.fetch("string_samples", {}).select(&clean))

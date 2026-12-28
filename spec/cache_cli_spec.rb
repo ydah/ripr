@@ -48,6 +48,68 @@ RSpec.describe "incremental ripr commands" do
     JSON.parse(JSON.generate(Ripr::Snapshot.new(File.join(directory, ".ripr/snapshot.json")).read))
   end
 
+  it "keeps the results of other files, tests, and settings when a run selects something else" do
+    with_project do |directory|
+      File.write(File.join(directory, "lib/other.rb"), "module Other\n  def self.large?(size) = size > 3\nend\n")
+      reused = lambda do |*arguments|
+        report, = command(directory, "--jobs", "1", *arguments)
+        report.fetch("run").fetch("metrics").values_at("reused", "baseline_tests_run")
+      end
+      scopes = [["lib/sample.rb"], ["lib/other.rb"], [], ["--tests", "test/*_test.rb"], ["--seed", "3"]]
+      scopes.each { |arguments| expect(reused.call(*arguments).first).to eq(0) }
+      records = scopes.map { |arguments| reused.call(*arguments) }
+      expect(records.map(&:last)).to all(eq(0))
+      expect(records.map(&:first)).to all(be_positive)
+
+      mutant = snapshot(directory).fetch("mutants").values.first
+      complete = reused.call
+      expect(reused.call("--only", mutant.fetch("id"))).to eq([0, 0])
+      expect(reused.call).to eq(complete)
+
+      File.delete(File.join(directory, ".ripr/snapshot.json"))
+      expect(reused.call.first).to eq(0)
+    end
+  end
+
+  it "does not keep the results of more scopes than the limit" do
+    Dir.mktmpdir("ripr-scopes") do |directory|
+      path = File.join(directory, "snapshot.json")
+      data = { "version" => Ripr::Snapshot::VERSION, "mutants" => {} }
+      names = (0..Ripr::Snapshot::MAX_SCOPES).map { |index| "scope#{index}" }
+      names.each_with_index do |scope, index|
+        Ripr::Snapshot.new(path, scope:).write(data.merge("name" => scope))
+        File.utime(index, index, File.join(directory, "scopes/#{scope}.json"))
+      end
+      expect(Dir.children(File.join(directory, "scopes")).sort).to eq(names.drop(1).map { |name| "#{name}.json" })
+      expect(names.last(2).map { |scope| Ripr::Snapshot.new(path, scope:).read.fetch("name") }).to eq(names.last(2))
+      expect(Ripr::Snapshot.new(path).read.fetch("name")).to eq(names.last)
+    end
+  end
+
+  it "prints the number of planned mutations and the progress of a long run outside the results" do
+    with_project do |directory|
+      flags = %w[--jobs 1 --reporter text --operators comparison]
+      output, error, = Open3.capture3(RbConfig.ruby, executable, "list", "mutants", *flags, chdir: directory)
+      expect(output.lines).to all(start_with("planned lib/"))
+      expect(error).to eq("ripr: planned mutations: #{output.lines.size}\n")
+
+      methods = (1..12).map { |index| "  def self.m#{index}(x) = x > #{index}" }
+      File.write(File.join(directory, "lib/many.rb"), "module Many\n#{methods.join("\n")}\nend\n")
+      File.write(File.join(directory, "test/many_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/many"
+        class ManyTest < Minitest::Test
+          def test_all = (1..12).each { |index| assert Many.public_send("m\#{index}", index + 1) && !Many.public_send("m\#{index}", index) }
+        end
+      RUBY
+      _, error, = Open3.capture3(RbConfig.ruby, executable, "lib/many.rb", *flags, chdir: directory)
+      progress = error.lines.grep(%r{mutation workers \d+/\d+$})
+      expect(progress.size).to eq(11)
+      expect(progress.first).to include(" 0/")
+      expect(progress.last).to match(%r{ (\d+)/\1$})
+    end
+  end
+
   it "runs mutations again when a requested reach map is missing" do
     with_project do |directory|
       source = File.join(directory, "lib/sample.rb")
