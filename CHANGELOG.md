@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `shard-plan` works when a test file opens a fixture with a block while it loads, as `YAML.load_file` does, or makes a temporary directory. It stopped with an error before. A test that opens a fixture in this way no longer runs again in each shard.
+
 ## 0.9.0 — 2026-12-29
 
 ### Changed

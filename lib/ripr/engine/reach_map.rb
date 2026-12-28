@@ -32,6 +32,10 @@ module Ripr
       FILE_OWNERS = [File, IO, File::Stat, FileTest, Dir].each_with_object({}) do |owner, owners|
         owners[owner] = owners[owner.singleton_class] = true
       end.compare_by_identity.freeze
+      # File.open with a block returns the value of the block, but initialize always has the opened file.
+      FILE_OPENERS = [File, IO].freeze
+      # Checks only that the temporary directory of the system is usable.
+      TMPDIR_PATH = Dir.method(:mktmpdir).source_location.first
       FILE_PATH = File.instance_method(:path)
       FILE_FLAGS = IO.instance_method(:fcntl)
       INSTANCE_OF = Object.instance_method(:instance_of?)
@@ -87,7 +91,7 @@ module Ripr
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
-                     "ripr" => Ripr::VERSION, "reach_observer" => 14, "environment_hash" => Snapshot.environment_hash,
+                     "ripr" => Ripr::VERSION, "reach_observer" => 15, "environment_hash" => Snapshot.environment_hash,
                      "loader" => ENV.fetch("RIPR_LOADER", nil) == "require" ? "require" : "load_iseq" }
         @settings = config.to_h.slice(*SETTINGS).transform_keys(&:to_s)
         @settings["boot"] = relative_input(@boot) if @boot
@@ -506,7 +510,9 @@ module Ripr
 
         return observe_thread(event) if !loading && event.defined_class == Thread.singleton_class && THREAD_STARTS.include?(name)
 
-        if FILE_CALLS[name] && file_owner?(event.defined_class)
+        if (FILE_CALLS[name] && file_owner?(event.defined_class)) || (name == :initialize && FILE_OPENERS.include?(event.defined_class))
+          return if event.path == TMPDIR_PATH
+
           indirect_read = CONTENT_READS.include?(name)
           # Ruby 4.0 defines Pathname in Ruby. The File and Dir calls below it are observed.
           return if event.event == :call && event.path.start_with?("<internal:pathname")
@@ -535,8 +541,10 @@ module Ripr
         returning = event.event == :c_return
         if loading && FILE_READS[name] && event.event != :call
           record_load_read(event) if returning
-        elsif name == :open && event.event != :call
-          record_opaque(event) if returning && !unchanged_fixture?(event.return_value, opened: true)
+        elsif name == :initialize
+          record_opaque(event) if returning && !unchanged_fixture?(event.self, opened: true)
+        elsif %i[new open].include?(name) && FILE_OPENERS.any? { |owner| event.defined_class == owner.singleton_class }
+          nil
         elsif !returning && (FILE_WRITES.include?(name) || !unchanged_fixture?(event.self))
           record_opaque(event)
         end

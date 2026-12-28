@@ -513,6 +513,36 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "plans shards when test loading reads a fixture and makes a temporary directory" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "test/fixtures"))
+      File.write(File.join(directory, "test/fixtures/values.yml"), "low: 5\n")
+      test = File.join(directory, "test/subject_test.rb")
+      load = <<~RUBY
+        require "tmpdir"
+        require "yaml"
+        VALUES = YAML.load_file(File.expand_path("fixtures/values.yml", __dir__))
+        WORK = Dir.mktmpdir
+        Minitest.after_run { FileUtils.remove_entry(WORK) }
+      RUBY
+      File.write(test, File.read(test).sub("\nclass", "\n#{load}\nclass").sub("low?(5)", 'low?(VALUES.fetch("low"))'))
+      commit(directory)
+      command(directory, "shard-plan", "2")
+      expect(json(directory, ".ripr/shard-plan.json").dig("identity", "opaque_replay", "tests")).to be_empty
+      command(directory, "--shard", "1/2")
+
+      File.write(File.join(directory, "test/fixtures/values.yml"), "low: 6\n")
+      commit(directory)
+      _, error = command(directory, "--shard", "1/2", exit_code: 1)
+      expect(error).to include("shard plan does not match")
+
+      File.write(test, File.read(test).sub("YAML.load_file(", "File.open(").sub("__dir__))", "__dir__), 'r+') { |file| file }"))
+      commit(directory)
+      _, error = command(directory, "shard-plan", "2", exit_code: 1)
+      expect(error).to match(%r{cannot verify boot or test loading: File\.open at test/subject_test\.rb:\d+$})
+    end
+  end
+
   it "leaves reserved outputs and existing non-plan files intact" do
     with_project do |directory|
       source = File.join(directory, "lib/subject.rb")

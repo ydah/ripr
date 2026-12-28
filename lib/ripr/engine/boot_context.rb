@@ -51,7 +51,8 @@ module Ripr
 
       # Names the operation of an event and the nearest line of the project that led to it.
       def self.describe(event, root)
-        operation = if event.event != :script_compiled
+        operation = if event.method_id == :initialize then "#{event.defined_class}.open"
+                    elsif event.event != :script_compiled
                       receiver = event.self
                       IS_A.bind_call(receiver, Module) ? "#{receiver}.#{event.method_id}" : "#{event.defined_class}##{event.method_id}"
                     elsif event.eval_script

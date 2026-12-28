@@ -75,7 +75,7 @@ RSpec.describe "ripr reach-map" do
                                "opaque_load" => false, "opaque_tests" => [])
         expect(map.fetch("runtime")).to include(
           "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION, "ripr" => Ripr::VERSION,
-          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 14
+          "environment_hash" => a_string_matching(/\A[0-9a-f]{64}\z/), "loader" => loader || "load_iseq", "reach_observer" => 15
         )
         expect(raw).not_to include(directory, "fixture-input")
         expect(map.fetch("tests")).to eq(
@@ -329,7 +329,7 @@ RSpec.describe "ripr reach-map" do
       _, error, status = capture(directory)
       expect(status.exitstatus).to eq(0), error
       map = JSON.parse(File.read(artifact(directory)))
-      map.fetch("runtime")["reach_observer"] = 13
+      map.fetch("runtime")["reach_observer"] = 14
       File.write(artifact(directory), JSON.generate(map))
       File.write(File.join(directory, "lib/sample.rb"), source.sub("1 + 2", "2 + 1"))
 
@@ -511,13 +511,16 @@ RSpec.describe "ripr reach-map" do
 
   [["test/fixtures/input.txt", "r", true], ["spec/fixtures/input.txt", "r", true],
    ["test/input.txt", "r", false], ["test/fixtures/link.txt", "r", false],
-   ["test/fixtures/input.txt", "r+", false]].each do |path, mode, trusted|
-    it "#{trusted ? 'trusts' : 'marks opaque'} a test reading #{path} through an open file in #{mode} mode" do
+   ["test/fixtures/input.txt", "r+", false]].product([false, true]).each do |(path, mode, trusted), block|
+    it "#{trusted ? 'trusts' : 'marks opaque'} a test reading #{path} through #{block ? 'a block' : 'an open file'} in #{mode} mode" do
+      open_file = "File.open(File.expand_path(#{path.inspect}), #{mode.inspect})"
+      read = if block then "content = #{open_file} { |file| file.read }"
+             else "file = #{open_file}\n    content = file.read\n    file.close"
+             end
       tests = test_code.sub("def test_calculate = assert_equal(3, Sample.calculate)", <<~RUBY.chomp)
         def test_calculate
-          file = File.open(File.expand_path(#{path.inspect}), #{mode.inspect})
-          assert_equal("fixture\\n", file.read)
-          file.close
+          #{read}
+          assert_equal("fixture\\n", content)
           assert_equal(3, Sample.calculate)
         end
       RUBY
