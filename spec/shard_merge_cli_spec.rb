@@ -7,6 +7,7 @@ require "open3"
 require "rbconfig"
 require "shellwords"
 require "tmpdir"
+require "ripr/snapshot"
 
 RSpec.describe "ripr merge" do
   let(:root) { File.expand_path("..", __dir__) }
@@ -457,6 +458,34 @@ RSpec.describe "ripr merge" do
       ordinary = ripr(directory, "--full", "--reporter", "agent-v2", "--reporter", "json", "--report-dir", ".ripr/ordinary")
       expect(merged_body(ordinary)).to eq(merged_body(merged))
       assert_mte_matches(directory, "merged", "ordinary")
+    end
+  end
+
+  it "reuses merged results after an edit like the results of one run" do
+    in_project do |directory|
+      snapshot = File.join(directory, ".ripr/snapshot.json")
+      source = File.join(directory, "lib/sample.rb")
+      edited = File.read(source).sub("price * 0.9", "price * 0.8")
+
+      ripr(directory, "shard-plan", "2")
+      parts = [1, 2].map do |index|
+        ripr(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/part-#{index}")
+        ".ripr/part-#{index}/shard.json"
+      end
+      ripr(directory, "merge", *parts)
+      merged = Ripr::Snapshot.new(snapshot).read
+      ripr(directory, "--full")
+      reports = [merged, Ripr::Snapshot.new(snapshot).read].map do |results|
+        File.write(source, edited)
+        Ripr::Snapshot.new(snapshot).write(results)
+        JSON.parse(ripr(directory, "--reporter", "agent-v2"))
+      end
+      reused = reports.map { |report| report.dig("run", "metrics", "reused") }
+      expect(reused).to all(be_positive).and(all(eq(reused.last)))
+      full = JSON.parse(ripr(directory, "--full", "--reporter", "agent-v2"))
+      merged_summary, summary = reports.map { |report| report.fetch("summary") }
+      expect(merged_summary).to eq(summary)
+      expect(summary).to include(full.fetch("summary").slice("killed", "survived", "not_reached", "error", "score"))
     end
   end
 

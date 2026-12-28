@@ -16,7 +16,7 @@ module Ripr
       RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
       private_constant :RUBY_LIBRARY_DIRS
 
-      attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph
+      attr_reader :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
                      shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
@@ -27,6 +27,7 @@ module Ripr
         @repeated_baseline = (config[:baseline_runs] || 1) > 1
         booted = config[:boot] || config[:rails]
         @load_inputs_stable = setup_inputs.values.all?(String)
+        @hashed_paths = (sources.keys + test_files).map { |path| File.expand_path(path) }
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
@@ -148,12 +149,10 @@ module Ripr
         results.each do |result|
           next if result.fetch("status") == "pending"
 
-          record = self.class.snapshot_record(result, @env_hash, @test_hashes).merge("reuse_hash" => @reuse_hash)
-          if @graph && result["dependency_hashes"]
-            record["graph_context"] = @graph_context
-            record["observation_hash"] = observation_hash(result, baseline.fetch("probe"))
-          end
-          records[result.fetch("full_id")] = record
+          records[result.fetch("full_id")] = self.class.snapshot_record(
+            result, baseline,
+            env_hash: @env_hash, test_hashes: @test_hashes, reuse_hash: @reuse_hash, graph_context: @graph_context
+          )
         end
         snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
@@ -164,19 +163,29 @@ module Ripr
       end
 
       def self.write_merged(context, results, baseline, metrics, inputs:, worker_load_inputs: {})
-        env_hash, test_hashes = context.values_at("env_hash", "test_hashes")
-        records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, env_hash, test_hashes)] }
+        hashes = context.slice("env_hash", "test_hashes", "reuse_hash", "graph_context").transform_keys(&:to_sym)
+        records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, baseline, **hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
         Snapshot.new.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
                                       "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
                                       "worker_load_inputs" => worker_load_inputs))
       end
 
-      def self.snapshot_record(result, env_hash, test_hashes)
+      def self.snapshot_record(result, baseline, env_hash:, test_hashes:, reuse_hash:, graph_context:)
         files = result.fetch("covering_tests", []).map { |test| test.fetch("file") }
-        record = result.merge("env_hash" => env_hash, "tests" => test_hashes.slice(*files), "recorded_at" => Time.now.utc.iso8601)
+        record = result.merge("env_hash" => env_hash, "reuse_hash" => reuse_hash, "tests" => test_hashes.slice(*files),
+                              "recorded_at" => Time.now.utc.iso8601)
         record.delete("branch_condition")
-        record
+        return record unless graph_context && result["dependency_hashes"]
+
+        record.merge("graph_context" => graph_context, "observation_hash" => observation_hash(result, baseline.fetch("probe")))
+      end
+
+      def self.observation_hash(mutant, probe)
+        site = mutant.fetch("site")
+        Digest::SHA256.hexdigest(JSON.generate([probe.fetch("reach").fetch(site, []).sort,
+                                                probe.fetch("infect").fetch(mutant.fetch("id"), []).sort,
+                                                probe.fetch("samples").fetch(site, []), probe.fetch("load_reached").include?(site)]))
       end
 
       # Yields a callable that returns the inputs loaded so far, for a worker that ends before the block returns.
@@ -311,8 +320,10 @@ module Ripr
       def matching_shard_inputs?(inputs)
         return false unless inputs.is_a?(Hash) && inputs["environment"] == @environment_hash
 
+        # The other hashes cover the sources and the test files, so that an edit keeps the results that it cannot change.
+        files, features = inputs.values_at("files", "features").map { |paths| paths.except(*@hashed_paths) if paths.is_a?(Hash) }
         require_relative "shard_plan"
-        ShardPlan.matching_file_inputs?(files: inputs["files"], features: inputs["features"])
+        ShardPlan.matching_file_inputs?(files:, features:)
       rescue SystemCallError, IOError
         false
       end
@@ -352,13 +363,7 @@ module Ripr
 
         dependencies = record["dependency_hashes"]
         dependencies.is_a?(Hash) && !dependencies.empty? && @graph.signature(dependencies.keys) == dependencies &&
-          record["observation_hash"] == observation_hash(mutant, probe)
-      end
-
-      def observation_hash(mutant, probe)
-        site = mutant.fetch("site")
-        digest([probe.fetch("reach").fetch(site, []).sort, probe.fetch("infect").fetch(mutant.fetch("id"), []).sort,
-                probe.fetch("samples").fetch(site, []), probe.fetch("load_reached").include?(site)])
+          record["observation_hash"] == self.class.observation_hash(mutant, probe)
       end
 
       def valid_record?(record)

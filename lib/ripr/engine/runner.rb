@@ -349,7 +349,10 @@ module Ripr
 
         probe_table = @table.slice(*selection.observed.map(&:site).uniq)
         @sharding = ShardPlan.new(@config, @sources, probe_table, index:, total:)
-        return run_project(selection, &) unless selection.observed.empty?
+        unless selection.observed.empty?
+          prepare_call_graph
+          return run_project(selection, &)
+        end
 
         @baseline = empty_baseline
         if @sharding.document
@@ -499,7 +502,10 @@ module Ripr
       end
 
       def cache_metadata
-        { "env_hash" => @cache.env_hash, "source_hash" => @cache.source_hash, "test_hashes" => @cache.test_hashes } if @cache
+        return unless @cache
+
+        { "env_hash" => @cache.env_hash, "source_hash" => @cache.source_hash, "test_hashes" => @cache.test_hashes,
+          "reuse_hash" => @cache.reuse_hash, "graph_context" => @cache.graph_context }
       end
 
       def method_targets

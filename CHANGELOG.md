@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- After `ripr merge`, the next run reuses the results that an edit cannot change, as after a run without shards. It repeated all mutations before.
+
 ### Fixed
 
 - The GitHub Action works on a branch with a comma in its name. It stopped with a cache key error before.

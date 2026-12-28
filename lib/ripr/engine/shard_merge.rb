@@ -98,6 +98,9 @@ module Ripr
         return false unless record.values_at("accepted", "invalid_reason", "error").all? { |value| value.nil? || value.is_a?(String) }
         return false unless @fingerprints.fetch(record["full_id"]) == ShardPlan.mutation_fingerprint(record)
 
+        dependencies = record.fetch("dependency_hashes", {})
+        return false unless dependencies.is_a?(Hash) && dependencies.values.all?(String)
+
         killer = record["killed_by"]
         killers = record.fetch("killers", [])
         return false unless killers.is_a?(Array) && killers.all? { |id| @tests.key?(id) }

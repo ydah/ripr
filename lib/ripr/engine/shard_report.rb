@@ -90,6 +90,7 @@ module Ripr
         context = plan.fetch("cache")
         return context if context.nil? && plan.fetch("shards").all?(&:empty?)
         return context if context.is_a?(Hash) && digest?(context["env_hash"]) && digest?(context["source_hash"]) &&
+                          digest?(context["reuse_hash"]) && (context["graph_context"].nil? || digest?(context["graph_context"])) &&
                           context["test_hashes"].is_a?(Hash) && context["test_hashes"].values.all? { |value| digest?(value) }
 
         raise ArgumentError, "invalid shard cache context"
