@@ -192,6 +192,7 @@ module Ripr
         prefix = "#{@root}/"
         $LOADED_FEATURES.any? do |path|
           next false unless path.start_with?("/") && !path.start_with?(prefix)
+          next false if ResultCache.made_by_run?(path, @root)
 
           File.realpath(path).start_with?(prefix)
         rescue SystemCallError, ArgumentError
@@ -212,6 +213,7 @@ module Ripr
         prefix = "#{@root}/"
         $LOADED_FEATURES.filter_map do |path|
           next unless path.start_with?("/") && !path.start_with?(prefix)
+          next if ResultCache.made_by_run?(path, @root)
 
           resolved = File.realpath(path)
           return nil if resolved.start_with?(prefix)
@@ -247,6 +249,7 @@ module Ripr
         prefix = "#{@root}/"
         outside = external.is_a?(Hash) ? external : {}
         inputs.all? do |path, checksum|
+          next true if ResultCache.made_by_run?(path, @root)
           next false unless checksum
 
           fingerprint = path.start_with?(prefix) ? required[path.delete_prefix(prefix)] : outside[digest(path)]

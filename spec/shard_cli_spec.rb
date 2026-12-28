@@ -675,10 +675,42 @@ RSpec.describe "ripr shared shard plan" do
           env = { "RUBYOPT" => "#{ENV.fetch('RUBYOPT', '')} -r#{hook}" }
           exit_code = phase == :setup ? 1 : 4
           _, error = command(directory, "shard-plan", "2", env:, exit_code:)
-          expect(error).to include("Ruby dependencies changed during #{phase}")
+          expect(error).to include("Ruby dependencies changed during #{phase}: .ripr/support.rb\n")
           expect(File.read(dependency)).to eq("SHARD_TEST_DEPENDENCY = 5\n")
           expect(File.binread(plan_path)).to eq(previous)
         end
+      end
+    end
+  end
+
+  it "accepts tests that write temporary Ruby files and load them" do
+    with_project do |directory|
+      Dir.mktmpdir("ripr-shard-outside") do |outside|
+        File.write(File.join(directory, "test/loader_test.rb"), <<~RUBY)
+          require "minitest/autorun"
+          require "tmpdir"
+          class LoaderTest < Minitest::Test
+            def make(path)
+              File.write(path, "MADE = 1 unless defined?(MADE)\n")
+              require path
+            end
+
+            def test_deleted = Dir.mktmpdir { |directory| assert make(File.join(directory, "made.rb")) }
+            def test_kept = assert(make(File.join(#{outside.dump}, "made-\#{Process.pid}.rb")))
+          end
+        RUBY
+        commit(directory)
+        command(directory, "shard-plan", "2")
+        fragments = [1, 2].map do |index|
+          command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/#{index}")
+          ".ripr/#{index}/shard.json"
+        end
+        output, = command(directory, "merge", *fragments, "--reporter", "agent")
+        expect(JSON.parse(output).fetch("summary")).to include("error" => 0, "killed" => be_positive)
+
+        _, error, status = Open3.capture3(RbConfig.ruby, executable, "reach-map", chdir: directory)
+        expect(status).to be_success, error
+        expect(json(directory, ".ripr/reach-map.json").fetch("external_features")).to be_a(Hash)
       end
     end
   end

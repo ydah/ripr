@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- `shard-plan` and `reach-map` work when a test loads a Ruby file that it wrote to a temporary directory. They stopped with an error before. If a file of the project changes, the error of `shard-plan` names it.
 - ripr reuses results when a test loads a Ruby file that it wrote to a temporary directory. If results cannot be reused because a test changed or deleted a Ruby file of the project, a warning names the file.
 - `--only` keeps `not_reached` when a test that does not reach the mutation fails. It reported an error before.
 - When a signal stops ripr and its workers, the mutations that were running are `pending`. They were errors and lowered the score before.

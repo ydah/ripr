@@ -235,9 +235,11 @@ module Ripr
         return false unless prefix
         return false if File.join(TEMPORARY_DIRECTORY, path.delete_prefix(prefix)).start_with?("#{File.realpath(root)}/")
 
-        File.ctime(path) >= STARTED_AT
+        File.birthtime(path) >= STARTED_AT
       rescue Errno::ENOENT
         true
+      rescue NotImplementedError
+        false
       end
 
       def self.capture_compiled_inputs(fingerprint:, root: Dir.pwd, compiled: {}, &)
@@ -309,7 +311,7 @@ module Ripr
           []
         end.uniq
       end
-      private_class_method :made_by_run?, :installed_feature?, :installed_feature_prefixes
+      private_class_method :installed_feature?, :installed_feature_prefixes
 
       private
 

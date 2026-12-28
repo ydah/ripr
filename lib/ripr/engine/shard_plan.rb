@@ -170,9 +170,9 @@ module Ripr
           raise ArgumentError, "shard plan cannot verify test inputs because the baseline observed opaque data or process state#{obstacle}"
         end
 
-        features = ($LOADED_FEATURES - existing) | compiled.keys
+        features = without_temporary(($LOADED_FEATURES - existing) | compiled.keys)
         inputs = self.class.feature_inputs(features, observed: @capture.template_inputs)
-        raise ArgumentError, "shard plan Ruby dependencies changed during baseline" unless compiled <= inputs
+        check_dependencies!(compiled, inputs, "baseline")
 
         result.merge("test_load_inputs" => inputs, "opaque_tests" => observations.fetch("opaque_tests"))
       end
@@ -186,7 +186,7 @@ module Ripr
         @loaded_paths = paths + tests.map { |test| test.fetch("file") }
         @loaded_inputs = @capture.test_inputs(@loaded_paths)
         @loaded_features = self.class.feature_inputs($LOADED_FEATURES | @compiled_inputs.keys)
-        raise ArgumentError, "shard plan Ruby dependencies changed during setup" unless @compiled_inputs <= @loaded_features
+        check_dependencies!(@compiled_inputs, @loaded_features, "setup")
 
         { "framework" => framework, "test_load_order" => paths, "discovered" => tests,
           "test_inputs" => @loaded_inputs, "database_inputs" => database,
@@ -230,10 +230,8 @@ module Ripr
             [run.dig("outcomes", id), run.fetch("reach", {}).filter_map { |site, ids| site if ids.include?(id) }.sort]
           end.uniq.length > 1
         end
-        names = changed.first(5)
-        names << "and #{changed.length - 5} more" if changed.length > 5
         raise ArgumentError, "shard plan does not match these tests, whose inputs ripr cannot track; they had another outcome or " \
-                             "reached other code in this job: #{names.join(', ')}"
+                             "reached other code in this job: #{shorten(changed)}"
       end
 
       def select(selected)
@@ -269,6 +267,24 @@ module Ripr
 
       def obstacle
         ": #{@capture.obstacle}" if @capture.obstacle
+      end
+
+      def without_temporary(paths)
+        paths.reject { |path| ResultCache.made_by_run?(path, Dir.pwd) }
+      end
+
+      def check_dependencies!(compiled, inputs, phase)
+        changed = without_temporary(compiled.keys.reject { |path| compiled[path] == inputs[path] }).sort
+        return if changed.empty?
+
+        names = shorten(changed.map { |path| path.delete_prefix("#{Dir.pwd}/") })
+        raise ArgumentError, "shard plan Ruby dependencies changed during #{phase}: #{names}"
+      end
+
+      def shorten(names)
+        shown = names.first(5)
+        shown << "and #{names.length - 5} more" if names.length > 5
+        shown.join(", ")
       end
 
       def capture_compiled_features(&)
