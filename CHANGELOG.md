@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The GitHub Action works on a branch with a comma in its name. It stopped with a cache key error before.
+
 ## 0.8.1 — 2026-12-28
 
 ### Changed

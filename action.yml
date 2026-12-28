@@ -34,14 +34,18 @@ runs:
       if: inputs.reach-map == ''
       shell: bash
       working-directory: ${{ inputs.path }}
-      run: echo "prefix=$RUNNER_OS-ripr-$(ruby -e 'print RUBY_ENGINE, RUBY_VERSION, "-", RUBY_PLATFORM')" >> "$GITHUB_OUTPUT"
+      # A cache key cannot contain commas, which are valid in a branch name.
+      run: |
+        prefix="$RUNNER_OS-ripr-$(ruby -e 'print RUBY_ENGINE, RUBY_VERSION, "-", RUBY_PLATFORM')"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "branch=$prefix-${GITHUB_REF_NAME//,/_}" >> "$GITHUB_OUTPUT"
     - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.reach-map == ''
       with:
         path: ${{ inputs.path }}/.ripr/snapshot.json
-        key: ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.cache-key.outputs.branch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
-          ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-
+          ${{ steps.cache-key.outputs.branch }}-
           ${{ steps.cache-key.outputs.prefix }}-
     - shell: bash
       if: inputs.reach-map == ''
@@ -66,7 +70,7 @@ runs:
       if: ${{ !cancelled() && inputs.reach-map == '' }}
       with:
         path: ${{ inputs.path }}/.ripr/snapshot.json
-        key: ${{ steps.cache-key.outputs.prefix }}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: ${{ steps.cache-key.outputs.branch }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     - id: reach-map
       if: inputs.reach-map != ''
       shell: bash

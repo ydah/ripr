@@ -124,6 +124,22 @@ RSpec.describe "GitHub Actions reach maps" do
     end
   end
 
+  it "saves results of a branch with a comma in its name, which a cache key cannot contain" do
+    with_checkout do |project, env, _base|
+      steps = YAML.safe_load_file(File.expand_path("../action.yml", __dir__)).dig("runs", "steps")
+      step = steps.find { |entry| entry["id"] == "cache-key" }
+      settings = env.merge("RUNNER_OS" => "Linux", "GITHUB_REF_NAME" => "fix/a,b,c")
+      _, error, status = Open3.capture3(settings, "bash", "-eo", "pipefail", "-c", step.fetch("run"), chdir: project)
+      expect(status.success?).to be(true), error
+      outputs = File.readlines(env.fetch("GITHUB_OUTPUT"), chomp: true).to_h { |line| line.split("=", 2) }
+      expect(outputs.fetch("branch")).to eq("#{outputs.fetch('prefix')}-fix/a_b_c")
+
+      keys = steps.select { |entry| entry["uses"]&.include?("cache/") }.map { |entry| entry.fetch("with").fetch("key") }
+      expect(keys.size).to eq(2)
+      expect(keys).to all(start_with("${{ steps.cache-key.outputs.branch }}-"))
+    end
+  end
+
   it "names maps by the workload environment rather than the Actions run" do
     with_checkout do |project, env|
       overrides = [{}, { "GITHUB_RUN_ID" => "5678", "GITHUB_ENV" => "/runner/step.env" }, { "APP_MODE" => "alternate" }]
