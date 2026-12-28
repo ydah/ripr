@@ -9,11 +9,14 @@
 - ripr keeps the results when you select other files, tests, or settings and then return. `--only` updates the selected mutations and keeps the other results. Each of these runs discarded all other results before.
 - `ripr list mutants` and `--dry-run` print only the mutations. The number of mutations goes to stderr. They printed a score of 100% before, although no mutation ran.
 - Runs whose stderr is not a terminal print a line at the start and for each tenth of the mutations.
-- `return_nil` skips a method that ends with a call of a method that always raises an exception. No test could detect this mutation.
+- `return_nil` skips a method that ends with a call of a method that always raises an exception, or with `exit`, `abort`, or `throw`. No test could detect this mutation.
+- The text report prints the mutations of one expression on one line. Mutations of integers and strings come after the others.
+- ripr warns about new untracked files that remain after a run, including files that Git ignores. A mutation can create such files.
 - If the condition around a mutation had the same value in all tests, the hint asks for a test with the other value. It suggested an equivalent mutation before.
 
 ### Fixed
 
+- `ripr list mutants | head` and similar commands stop without an error. The exit code is 141.
 - The GitHub Action works on a branch with a comma in its name. It stopped with a cache key error before.
 
 ## 0.8.1 — 2026-12-28

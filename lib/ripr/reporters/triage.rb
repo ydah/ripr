@@ -4,6 +4,10 @@ require_relative "../core/classifier"
 
 module Ripr
   module Reporters
+    # The numbers and texts in code such as a layout can hide the gaps in its conditions and return values.
+    LITERAL_OPERATORS = %w[integer_literal string_literal].freeze
+    private_constant :LITERAL_OPERATORS
+
     Triage = Data.define(:gaps, :priorities, :method_cards, :weak_tests) do
       def self.build(results, changed:, public_subjects:)
         gaps = results.select { |mutant| Core::Classifier::SURVIVORS.include?(mutant.fetch("status")) }
@@ -17,7 +21,8 @@ module Ripr
         end
         gaps.sort_by! do |mutant|
           location = mutant.fetch("location")
-          [-priorities.fetch(mutant.fetch("full_id")), location.fetch("file"), location.fetch("line"), mutant.fetch("full_id")]
+          literal = LITERAL_OPERATORS.include?(mutant["operator"]) ? 1 : 0
+          [literal, -priorities.fetch(mutant.fetch("full_id")), location.fetch("file"), location.fetch("line"), mutant.fetch("full_id")]
         end
         groups = gaps.group_by { |mutant| [mutant.fetch("location").fetch("file"), mutant.fetch("subject")] }
         methods = groups.map do |(file, subject), entries|

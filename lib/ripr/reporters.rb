@@ -182,7 +182,7 @@ module Ripr
     end
 
     def self.write_text(stdout, results, summary, metrics, triage, matrix, dry_run:, critical: [])
-      return results.each { |mutant| write_gap(stdout, mutant) } if dry_run
+      return results.each { |mutant| write_gap(stdout, [mutant]) } if dry_run
 
       stdout.puts "Killed #{summary['killed']} · Survived #{summary['survived']} " \
                   "(#{summary['not_infected']} not infected) · Score #{summary['score']}%"
@@ -204,7 +204,7 @@ module Ripr
         entries = groups.fetch([file, subject])
         stages = method.fetch("stages").map { |stage, count| "#{count} #{stage.tr('_', ' ')}" }.join(" · ")
         stdout.puts "#{subject} (#{file}) · #{stages} · Start with #{entries.first.fetch('id')}"
-        entries.each { |mutant| write_gap(stdout, mutant) }
+        entries.group_by { |mutant| mutant.values_at("status", "location", "original") }.each_value { |gap| write_gap(stdout, gap) }
       end
       return matrix.write_text(stdout) if matrix
       return if triage.weak_tests.empty?
@@ -213,24 +213,28 @@ module Ripr
       triage.weak_tests.each { |test| stdout.puts "  #{test.fetch('id')} (#{test.fetch('reached')} reached)" }
     end
 
-    def self.write_gap(stdout, mutant)
-      location = mutant.fetch("location")
-      stdout.puts "#{mutant['status'].tr('_', ' ')} #{location['file']}:#{location['line']}:#{location['column']} " \
-                  "#{mutant['original'].inspect} → #{mutant['mutated'].inspect} id=#{mutant['id']}"
-      stdout.puts "  observed: #{JSON.generate(mutant['observed'])}" unless mutant.fetch("observed", []).empty?
-      stdout.puts "  #{propagation_message(mutant)}" if mutant["propagation"]
-      if (condition = branch_condition(mutant))
-        stdout.puts "  #{branch_hint(condition)}"
-      end
-      propagated = propagation_hint(mutant)
-      stdout.puts "  #{propagated}" if propagated
-      if (suggestion = input_suggestion(mutant))
-        stdout.puts "  suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}"
-        stdout.puts "  #{suggestion[:reason]}" if suggestion[:reason]
-      end
-      stdout.puts "  #{comparison_message(mutant)}" if mutant[:comparison_inputs]
-      stdout.puts "  #{load_note(mutant)}" if mutant["load_reached"]
-      stdout.puts "  #{lost_killer_note(mutant)}" if mutant["previously_killed_by"]
+    # The mutants change the same expression and have the same status.
+    def self.write_gap(stdout, mutants)
+      status, original, location = mutants.first.values_at("status", "original", "location")
+      changes = mutants.map { |mutant| "#{mutant['mutated'].inspect} id=#{mutant['id']}" }.join(", ")
+      stdout.puts "#{status.tr('_', ' ')} #{location['file']}:#{location['line']}:#{location['column']} #{original.inspect} → #{changes}"
+      mutants.flat_map { |mutant| gap_notes(mutant) }.uniq.each { |note| stdout.puts "  #{note}" }
+    end
+
+    def self.gap_notes(mutant)
+      condition = branch_condition(mutant)
+      suggestion = input_suggestion(mutant)
+      [
+        ("observed: #{JSON.generate(mutant['observed'])}" unless mutant.fetch("observed", []).empty?),
+        (propagation_message(mutant) if mutant["propagation"]),
+        (branch_hint(condition) if condition),
+        propagation_hint(mutant),
+        ("suggested inputs: #{JSON.generate(suggestion.fetch(:inputs))}" if suggestion),
+        suggestion&.fetch(:reason, nil),
+        (comparison_message(mutant) if mutant[:comparison_inputs]),
+        (load_note(mutant) if mutant["load_reached"]),
+        (lost_killer_note(mutant) if mutant["previously_killed_by"])
+      ].compact
     end
 
     def self.lost_killer_note(mutant)
@@ -344,7 +348,7 @@ module Ripr
 
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :propagation_hint, :propagation_message,
                          :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :lost_killer_note,
-                         :write_text, :write_gap
+                         :write_text, :write_gap, :gap_notes
 
     def self.html(report)
       HTML.render(report)

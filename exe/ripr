@@ -26,6 +26,12 @@ else
 end
 
 # The report ends here. Output of the remaining hooks would make it invalid JSON.
-$stdout.flush
+begin
+  $stdout.flush
+rescue Errno::EPIPE
+  # Nothing reads the rest of the output. Its buffer goes to the null device.
+  status = Ripr::CLI::BROKEN_PIPE
+  IO.for_fd(1, "w", autoclose: false).reopen(File::NULL, "w")
+end
 $stdout.reopen($stderr)
 exit status

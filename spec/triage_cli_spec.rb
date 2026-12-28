@@ -85,6 +85,33 @@ RSpec.describe "agent diagnosis and triage" do
     end
   end
 
+  it "lists the mutations of one expression together and those of literals last" do
+    Dir.mktmpdir("ripr-literal-order") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/layout.rb"), <<~RUBY)
+        module Layout
+          def self.width(size)
+            padding = 12
+            size += padding
+            size > 40
+          end
+        end
+      RUBY
+      File.write(File.join(directory, "test/layout_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/layout"
+        class LayoutTest < Minitest::Test
+          def test_width = refute_nil(Layout.width(10))
+        end
+      RUBY
+      arguments = %w[--full --operators comparison,integer_literal]
+      operators = agent_report(directory, *arguments).fetch("gaps").map { |gap| gap.fetch("operator") }
+      expect(operators).to eq(operators.sort).and include("comparison", "integer_literal")
+      lines = ripr(directory, *arguments).lines.grep(/ id=/)
+      expect(lines.grep(/:3:15 "12"/)).to contain_exactly(/ "12" → "\d+" id=\h+, "\d+" id=\h+, "\d+" id=\h+$/)
+    end
+  end
+
   it "keeps the published agent v2 schema frozen" do
     fingerprint = "d29d1627b508fb90d59121f021060e5753afa44a6949f43b3af83f56a9b10bcd"
     message = "Keep schema/agent-v2.json as published. Add a new schema version for contract changes."

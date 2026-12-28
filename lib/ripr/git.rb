@@ -51,6 +51,13 @@ module Ripr
       nil
     end
 
+    # Files and directories that Git does not track, including ignored ones. Returns nil outside a repository.
+    def untracked_paths
+      path_entries("ls-files", "--others", "--directory", "--no-empty-directory", "-z")
+    rescue Error, SystemCallError
+      nil
+    end
+
     def content(base, path)
       execute("show", "#{base}:#{project_prefix}#{path}")
     end

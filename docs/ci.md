@@ -118,6 +118,7 @@ When `--include-tests-diff` finds changed tests, sharding selects all candidate 
 | 3 | Internal execution error. |
 | 4 | Baseline tests failed. |
 | 130 | Interrupted with Ctrl-C. The reports cover the finished mutations. |
+| 141 | The program that reads the output, such as `head`, ended first. |
 | 143 | Stopped with SIGTERM, for example by a CI service. The reports cover the finished mutations. |
 
 Timeouts count as detected mutations. Errors remain in the score denominator. Accepted, static, invalid, and pending mutations are excluded.

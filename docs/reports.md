@@ -31,7 +31,7 @@ For tools and coding agents, emit JSON with a suggested action for each gap. Kee
 bundle exec ripr --since origin/main --reporter agent-v2
 ```
 
-`agent-v2` follows the [published v2 schema](https://github.com/ydah/ripr/blob/main/schema/agent-v2.json), which is stable. Consumers should accept additional optional fields. The text report and v2 both prioritize gaps by changed lines, absent covering tests, missed assertions, and public methods. Each condition adds one point.
+`agent-v2` follows the [published v2 schema](https://github.com/ydah/ripr/blob/main/schema/agent-v2.json), which is stable. Consumers should accept additional optional fields. The text report and v2 both list mutations of integers and strings after the others. Within each part, they prioritize gaps by changed lines, absent covering tests, missed assertions, and public methods. Each condition adds one point.
 
 The original [v1 schema](https://github.com/ydah/ripr/blob/main/schema/agent-v1.json) remains available as `--reporter agent`.
 

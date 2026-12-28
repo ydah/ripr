@@ -35,11 +35,17 @@ RSpec.describe Ripr::Core::RaisingMethods do
     expect(raising(source, "lib/other.rb" => "def rejected = 1\nitems.reject { |item| item }\n")).to eq([:reject])
   end
 
+  it "includes methods of Ruby that never return, unless the project defines them" do
+    code = "def quit(error)\n  exit code_for(error)\nend\ndef leave = throw(:done)\n"
+    expect(raising(code)).to eq(%i[exit throw quit leave])
+    expect(raising(code, "lib/shell.rb" => "class Shell\n  def exit(code) = code\nend\n")).to eq(%i[throw leave])
+  end
+
   it "skips the return value of a call that always raises" do
     code = "def read(x)\n  return x if x\n\n  reject(x)\nend\ndef list(x) = x.reject\n"
     skipped = []
     analysis = Ripr::Core::Analyzer.call(code, "lib/port.rb", operators: ["return_nil"], skipped:, raising_methods: { reject: true })
     expect(analysis.fetch(:mutants).map { |mutant| mutant.fetch(:original) }).to eq(["x.reject"])
-    expect(skipped).to eq([["lib/port.rb", 4, 3, "reject always raises an exception"]])
+    expect(skipped).to eq([["lib/port.rb", 4, 3, "reject never returns"]])
   end
 end

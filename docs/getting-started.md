@@ -16,6 +16,21 @@ Add ripr to your project's Gemfile and run `bundle install`.
 gem "ripr", "~> 0.8", group: :test, require: false
 ```
 
+If your project also supports Ruby versions older than 3.3, keep ripr out of the main Gemfile, because `bundle install` would fail on these versions. Add a second Gemfile, for example `gemfiles/ripr.gemfile`:
+
+```ruby
+eval_gemfile "../Gemfile"
+gem "ripr", "~> 0.8", require: false
+```
+
+Then select it with `BUNDLE_GEMFILE`:
+
+```sh
+export BUNDLE_GEMFILE=gemfiles/ripr.gemfile
+bundle install
+bundle exec ripr --full
+```
+
 ## Your first run
 
 Run a full mutation test from your project's root.

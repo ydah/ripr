@@ -204,6 +204,55 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "warns about new files, including ignored ones, that a mutation leaves behind" do
+    Dir.mktmpdir("ripr-new-files") do |directory|
+      %w[lib test].each { |path| FileUtils.mkdir_p(File.join(directory, path)) }
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        def save(path, enabled)
+          return :skipped unless enabled
+
+          File.write(path, "x")
+          File.write("ignored.log", "x")
+        end
+      RUBY
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require "sample"
+        class SampleTest < Minitest::Test
+          def test_skip = assert_equal(:skipped, save("leftover.txt", false))
+        end
+      RUBY
+      File.write(File.join(directory, ".gitignore"), "*.log\n")
+      File.write(File.join(directory, "present.txt"), "before the run")
+      system("git", "-C", directory, "init", "-q", exception: true)
+
+      2.times do |index|
+        _, error, status = command("--full", directory: directory)
+        expect(status).to be_success, error
+        warning = "ripr: 2 new untracked files or directories remain after the run: ignored.log, leftover.txt\n"
+        index.zero? ? expect(error).to(include(warning)) : expect(error).not_to(include("untracked files"))
+      end
+    end
+  end
+
+  it "stops without an error when the reader of the output has ended" do
+    Dir.mktmpdir("ripr-broken-pipe") do |directory|
+      FileUtils.mkdir_p(File.join(directory, "lib"))
+      [1, 2_000].each do |count|
+        File.write(File.join(directory, "lib/sample.rb"), "def values(x)\n#{"  x > 1\n" * count}end\n")
+        reader, writer = IO.pipe
+        reader.close
+        error_path = File.join(directory, "error.txt")
+        pid = Process.spawn(RbConfig.ruby, File.expand_path("../exe/ripr", __dir__), "list", "mutants",
+                            chdir: directory, out: writer, err: error_path)
+        writer.close
+        _, status = Process.wait2(pid)
+        expect(File.read(error_path).lines.grep_v(/planned mutations/)).to be_empty
+        expect(status.exitstatus).to eq(141)
+      end
+    end
+  end
+
   it "warns when YJIT is enabled for the whole run" do
     skip "this Ruby has no YJIT" unless defined?(RubyVM::YJIT)
 

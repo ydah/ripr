@@ -12,6 +12,8 @@ module Ripr
   class CLI
     MAX_CHANGED_FILES = 10
     private_constant :MAX_CHANGED_FILES
+    # The exit code that shells report for a program that SIGPIPE stopped.
+    BROKEN_PIPE = 141
 
     def self.start(arguments = ARGV, stdout: $stdout, stderr: $stderr, retry_full_suite: false, &restart)
       new(arguments.dup, stdout, stderr, retry_full_suite: retry_full_suite, &restart).call
@@ -57,6 +59,9 @@ module Ripr
       @stderr.puts "ripr: #{e.message}"
       4
     rescue StandardError, ScriptError => e
+      # The reader of the output, such as head, has ended.
+      return BROKEN_PIPE if e.is_a?(Errno::EPIPE) && e.message.include?("<STDOUT>")
+
       @stderr.puts "ripr: #{e.class}: #{e.message}"
       @stderr.puts e.backtrace if ENV["RIPR_DEBUG"]
       3
@@ -163,7 +168,7 @@ module Ripr
       return list_skipped(runner) if @list_skipped
 
       runner.plan
-      results = warn_changed_files(runs_tests: !config[:dry_run]) do
+      results = warn_changed_files(config, runs_tests: !config[:dry_run]) do
         runner.call { |done, total| print_progress(done, total) }
       end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
@@ -193,19 +198,33 @@ module Ripr
     end
 
     # Tests that run in parallel or stop early can leave fixtures changed, and a failing baseline can be the result.
-    def warn_changed_files(runs_tests:)
+    def warn_changed_files(config, runs_tests:)
       git = Git.new
       before = git.modified_files if runs_tests
+      untracked = git.untracked_paths if runs_tests
       yield
     ensure
+      warn_new_files(git, untracked, config) if untracked
       after = git.modified_files if before
       changed = after ? (before.keys | after.keys).reject { |path| before[path] == after[path] } : []
       unless changed.empty?
-        names = changed.first(MAX_CHANGED_FILES).join(", ")
-        names += ", and #{changed.size - MAX_CHANGED_FILES} more" if changed.size > MAX_CHANGED_FILES
-        @stderr.puts "ripr: #{changed.size} tracked files changed during the run: #{names}"
+        @stderr.puts "ripr: #{changed.size} tracked files changed during the run: #{file_names(changed)}"
         @stderr.puts "Check them before you commit. Tests that share files can leave such changes; try --jobs 1"
       end
+    end
+
+    def warn_new_files(git, before, config)
+      own = [".ripr", config[:report_dir]].map { |path| "#{File.expand_path(path)}/" }
+      created = (git.untracked_paths.to_a - before).reject { |path| "#{File.expand_path(path)}/".start_with?(*own) }
+      return if created.empty?
+
+      @stderr.puts "ripr: #{created.size} new untracked files or directories remain after the run: #{file_names(created)}"
+      @stderr.puts "A mutation or a test created them, and they can make later tests fail. Delete the ones that you do not need"
+    end
+
+    def file_names(paths)
+      names = paths.first(MAX_CHANGED_FILES).join(", ")
+      paths.size > MAX_CHANGED_FILES ? "#{names}, and #{paths.size - MAX_CHANGED_FILES} more" : names
     end
 
     def watch(command, config)
