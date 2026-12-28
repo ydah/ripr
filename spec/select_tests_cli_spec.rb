@@ -25,7 +25,7 @@ RSpec.describe "ripr select-tests" do
       write(directory, ".gitignore", "/.ripr/\n")
       write(directory, "lib/sample.rb", <<~RUBY)
         module Sample
-          LIMIT = 3
+          LIMIT = 3 # 上限
           def self.sum
             3 + 2
           end

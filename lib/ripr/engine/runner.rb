@@ -195,11 +195,14 @@ module Ripr
         require_relative "reach_selection"
         raise ArgumentError, "select-tests requires --since" unless @config[:since]
 
-        plan
+        paths = source_paths
+        reject_missing_sources(paths)
+        # The analyzer also takes the source from Prism, which sets its encoding.
+        sources = paths.to_h { |path| [path, Prism.parse(File.binread(path)).source.source] }
         framework = test_framework
         files = test_file_paths(framework)
         config = Config.new(@config.to_h.merge(reach_map: @config[:reach_map] || ReachMap::PATH))
-        ReachSelection.new(config, @sources, []).affected_files(files, framework)
+        ReachSelection.new(config, sources, []).affected_files(files, framework)
       rescue ReachSelection::Unusable => e
         @warnings << "selecting every test file: #{e.message}"
         files

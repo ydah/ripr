@@ -5,6 +5,7 @@
 ### Changed
 
 - After `ripr merge`, the next run reuses the results that an edit cannot change, as after a run without shards. It repeated all mutations before.
+- `select-tests` is faster, because it no longer plans the mutations.
 
 ### Fixed
 
