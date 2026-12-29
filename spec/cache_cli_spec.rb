@@ -125,6 +125,30 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  [true, false].each do |repository|
+    it "discards the results when a data file of the code changes #{repository ? 'in' : 'outside'} a repository" do
+      with_project do |directory|
+        FileUtils.mkdir_p(File.join(directory, "config"))
+        File.write(File.join(directory, "config/limit.txt"), "18\n")
+        File.write(File.join(directory, "lib/note.txt"), "1\n")
+        source = File.join(directory, "lib/sample.rb")
+        File.write(source, File.read(source).sub("age >= 18", 'age >= File.read("config/limit.txt").to_i'))
+        FileUtils.remove_entry(File.join(directory, ".git")) unless repository
+        reused = -> { command(directory).first.dig("run", "metrics", "reused") }
+        reused.call
+        expect(reused.call).to be_positive
+
+        File.write(File.join(directory, "README.md"), "changed\n")
+        expect(reused.call).to be_positive
+
+        File.write(File.join(directory, "config/limit.txt"), "20\n")
+        expect(reused.call).to eq(0)
+        File.write(File.join(directory, "lib/note.txt"), "2\n")
+        expect(reused.call).to eq(0)
+      end
+    end
+  end
+
   it "keeps the results when RSpec updates its status file" do
     with_project do |directory|
       FileUtils.mkdir_p(File.join(directory, "spec"))

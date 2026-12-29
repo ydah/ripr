@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A change of a data file that the code reads, such as `config/locales/en.yml`, a template, or `lib/limits.json`, discards cached results. Before, ripr reported the results from before the change.
+
 ## 0.12.0 — 2026-12-29
 
 ### Added

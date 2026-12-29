@@ -19,10 +19,14 @@ module Ripr
       SCOPE_SETTINGS = %i[include exclude tests framework operators arid_callees samples seed static boot rails].freeze
       STARTED_AT = Time.now
       OUTPUT_PATHS = %r{(?:\A|/)(?:log|tmp)/|\.log\z}
+      DATA_DIRECTORIES = %w[bin config data exe locales templates].freeze
+      # Ruby files count through the sources and the loaded files. Tests of Ruby code rarely depend on front-end code.
+      NOT_DATA = %r{\.rb\z|\Aapp/(?:assets|javascript)/}
       # Workers have their own temporary directories inside this one. A path can use the real name of the directory or a link to it.
       TEMPORARY_DIRECTORY = File.realpath(Dir.tmpdir)
       TEMPORARY_PREFIXES = [Dir.tmpdir, TEMPORARY_DIRECTORY].uniq.map { |path| "#{path}/" }.freeze
-      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :OUTPUT_PATHS, :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
+      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :OUTPUT_PATHS, :DATA_DIRECTORIES, :NOT_DATA,
+                       :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
 
       attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context,
                   :changed_inputs
@@ -59,7 +63,7 @@ module Ripr
         required = self.class.required_features(project_root)
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
         files = Dir.glob("{test,spec}/**/*")
-        files -= test_outputs(files, framework)
+        files = files - test_outputs(files, framework) + data_files(sources)
         auxiliary = (files + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
@@ -391,6 +395,17 @@ module Ripr
           [name, data[name]&.transform_keys { |path| path.sub(%r{\A#{Regexp.escape(data['root'])}(?=/)}) { Dir.pwd } }]
         end
         data.slice("scope", "version", "mutants", "inputs").merge(inputs)
+      end
+
+      # Files that the code can read, such as locales and templates. A change of them has an effect without a change of the code.
+      def data_files(sources)
+        roots = (sources.keys.filter_map { |path| path[%r{\A[^/]+(?=/)}] } | DATA_DIRECTORIES).map { |root| "#{root}/" }
+        paths = begin
+          Git.new.files
+        rescue Error, SystemCallError
+          Dir.glob(roots.map { |root| "#{root}**/*" }).grep_v(OUTPUT_PATHS)
+        end
+        paths.select { |path| path.start_with?(*roots) && !path.match?(NOT_DATA) }
       end
 
       # Files that change with each test run.
