@@ -10,6 +10,10 @@
 
 - Runs with many surviving mutations are faster. In a sample project with 1,785 mutations, a complete run takes about 30% less time. Each worker process repeated work that ripr now does once.
 
+### Fixed
+
+- In a directory whose path has non-ASCII characters, ripr explains that it needs a UTF-8 locale if the locale is `C`. It stopped with an internal error before.
+
 ## 0.10.0 — 2026-12-29
 
 ### Added

@@ -1188,6 +1188,19 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "asks for a UTF-8 locale if the path of the directory needs one" do
+    Dir.mktmpdir("ripr-locale") do |root|
+      directory = File.join(root, "caf\u00e9")
+      FileUtils.cp_r(fixture, directory)
+
+      _, error, status = command(directory:, env: { "LC_ALL" => "C" })
+      expect([status.exitstatus, error]).to match([1, include("set LC_ALL to a UTF-8 locale")])
+      File.rename(directory, File.join(root, "cafe"))
+      _, error, status = command(directory: File.join(root, "cafe"), env: { "LC_ALL" => "C" })
+      expect(status.exitstatus).to eq(0), error
+    end
+  end
+
   it "accepts equivalent mutants and invalidates the acceptance after source changes" do
     Dir.mktmpdir("ripr-accept") do |dir|
       FileUtils.cp_r(File.join(fixture, "."), dir)

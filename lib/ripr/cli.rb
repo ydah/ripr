@@ -137,6 +137,11 @@ module Ripr
     end
 
     def execute(command)
+      unless Dir.pwd.ascii_only? || Encoding.default_external != Encoding::US_ASCII
+        raise ArgumentError, "the path of this directory has non-ASCII characters, but the locale allows only ASCII; " \
+                             "set LC_ALL to a UTF-8 locale, such as C.UTF-8 or en_US.UTF-8"
+      end
+
       config = Config.load(command == "list" ? @overrides.merge(dry_run: true) : @overrides)
       return watch(command, config) if @watch
 
