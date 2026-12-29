@@ -6,6 +6,10 @@
 
 - The `ripr_run` tool of the MCP server accepts `paths`, for example `["lib/price.rb:10-20"]`, so that an agent can test only the code that it changed. The bundled skill describes this selection too.
 
+### Changed
+
+- A run of other lines in the same file, such as `lib/price.rb:20` after `lib/price.rb:12`, does not run the whole test suite again if nothing changed.
+
 ## 0.13.0 — 2026-12-30
 
 ### Added

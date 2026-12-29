@@ -666,6 +666,12 @@ RSpec.describe "ripr command" do
       expect(run.call("lib/sample.rb:9:4").last).to eq([5, 9])
       expect(run.call("lib/sample.rb:10-13").last).to eq([5, 9, 13])
       expect(run.call("lib/sample.rb:1", "lib/sample.rb:5").first).to include("no mutations at lib/sample.rb:1\n")
+
+      # The baseline of another line in the same files is still valid.
+      _, _, status = Open3.capture3(RbConfig.ruby, executable, "--profile", "lib/sample.rb:9", chdir: directory)
+      expect(status).to be_success
+      expect(JSON.parse(File.read(File.join(directory, ".ripr/report/profile.json"))).dig("baseline", "tests_run")).to eq(0)
+
       expect(run.call("lib/sample.rb:1-3")).to eq(["", "ripr: no mutations at lib/sample.rb:1-3\n"])
     end
   end

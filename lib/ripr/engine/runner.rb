@@ -409,8 +409,10 @@ module Ripr
       end
 
       def run_project(selection, &)
-        # With --only, the baseline also observes the other mutations, so that the run can use and keep the results of a complete run.
-        observed = @config[:only].empty? || @sharding ? selection.observed : @mutants
+        # With IDs or lines, the baseline also observes the other mutations, so that the run can use and keep the results of a
+        # complete run.
+        part = !@config[:only].empty? || !(@line_ranges.empty? || @config[:since])
+        observed = part && !@sharding ? @mutants : selection.observed
         probe_table = @table.slice(*observed.map(&:site).uniq)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         environment = { environment_hash: Snapshot.environment_hash, environment_digests: Snapshot.environment_digests }
