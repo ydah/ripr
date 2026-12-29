@@ -164,6 +164,10 @@ RSpec.describe "Core source analysis" do
     expect(arithmetic.call(8, 0, "/")).to be_nil
     expect(arithmetic.call(8, 2, "**")).to be_nil
     expect(arithmetic.call(custom_value, 1, "+")).to be_nil
+
+    # Integer#== calls == of the other operand.
+    expect(custom_value).not_to receive(:==)
+    expect(comparison.call(1, custom_value, "==")).to be_nil
   end
 
   it "limits the native array-copy probe to addition and subtraction" do

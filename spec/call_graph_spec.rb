@@ -38,6 +38,17 @@ RSpec.describe Ripr::Core::CallGraph do
 
   after { Ripr::R.entered.clear }
 
+  it "finds a source by its real path if the project path contains a symbolic link" do
+    Dir.mktmpdir do |directory|
+      real = File.join(File.realpath(directory), "real.rb")
+      File.write(real, source)
+      link = File.join(directory, "link.rb")
+      File.symlink(real, link)
+      files = described_class.new(link => source)
+      expect([link, real].map { |file| files.source_path(file) }).to eq([link, link])
+    end
+  end
+
   it "tracks transitive calls and invalidates only dependencies with changed method bodies" do
     old_graph = graph(source)
     scope = instrumented(source)

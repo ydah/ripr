@@ -14,7 +14,14 @@ RSpec.describe "Mutations that match the displayed code" do
     expect(removed.call("  seen = 1\n  seen = nil")).to eq(["seen = 1", "seen = nil"])
     expect(removed.call("  list = nil")).to eq(["list = nil"])
     expect(removed.call("  seen = false")).to eq(["seen = false"])
+    expect(removed.call("  seen = 1\n  def last = 1\n  if list.any?\n    seen = nil\n    list.pop\n  end")).to include("seen = nil")
     expect(removed.call("  while list.any?\n    seen = nil\n    seen = list.pop\n  end")).to include("seen = nil")
+  end
+
+  it "keeps the opening of a heredoc only if its body follows the removed statement" do
+    removed = ->(body) { mutated("def read\n#{body}\n  1\nend\n", "statement_removal").map { |mutant| mutant.fetch(:mutated) } }
+    expect(removed.call("  show(<<~TEXT)\n    a\n  TEXT")).to eq(["(<<~TEXT; nil)"])
+    expect(removed.call("  show(<<~TEXT,\n    a\n  TEXT\n    2)")).to eq(["nil"])
   end
 
   it "shows a changed integer in the base of the original and keeps the mutation ID" do
