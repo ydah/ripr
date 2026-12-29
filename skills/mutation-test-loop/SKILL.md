@@ -6,6 +6,7 @@ description: Improve Ruby tests with ripr mutation diagnostics and prioritize ga
 # Improve tests with ripr
 
 Run `bundle exec ripr --since origin/main --reporter agent-v2` from the project root.
+To check only the code that you just wrote, name its lines instead: `bundle exec ripr lib/price.rb:10-20 --reporter agent-v2`.
 Use `--full` for a complete audit or when no suitable Git reference exists.
 A baseline failure must be fixed before interpreting mutation results.
 

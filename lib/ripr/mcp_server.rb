@@ -13,11 +13,14 @@ module Ripr
     CAPABILITIES = { "tools" => {} }.freeze
     PROTOCOL_KEY = "io.modelcontextprotocol/protocolVersion"
     CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+    PATHS_DESCRIPTION = "Source files or directories in the project. A file can have lines, as in lib/price.rb:12 or lib/price.rb:10-20."
     TOOLS = [
-      { "name" => "ripr_run", "description" => "Run mutation tests in the current project. Omit since to run the full suite.",
+      { "name" => "ripr_run", "description" => "Run mutation tests in the current project. Omit since and paths to run the full suite.",
         "inputSchema" => { "type" => "object", "additionalProperties" => false,
                            "properties" => { "since" => { "type" => "string", "minLength" => 1, "description" => "Git base revision" },
-                                             "scope" => { "enum" => %w[node method] } } } },
+                                             "scope" => { "enum" => %w[node method] },
+                                             "paths" => { "type" => "array", "minItems" => 1, "description" => PATHS_DESCRIPTION,
+                                                          "items" => { "type" => "string", "minLength" => 1 } } } } },
       { "name" => "ripr_recheck", "description" => "Recheck one mutation using its short ID from the ripr report.",
         "inputSchema" => { "type" => "object", "additionalProperties" => false, "required" => ["id"],
                            "properties" => { "id" => { "type" => "string", "pattern" => "^[a-f0-9]{10}$" } } } }
@@ -158,7 +161,7 @@ module Ripr
       return tool_error("Invalid arguments for #{name}") unless options
 
       executable = File.expand_path("../../exe/ripr", __dir__)
-      output, diagnostics, status = Open3.capture3(RbConfig.ruby, executable, "--reporter", "agent", *options, binmode: true)
+      output, diagnostics, status = Open3.capture3(RbConfig.ruby, executable, "run", "--reporter", "agent", *options, binmode: true)
       diagnostics = diagnostics.force_encoding(Encoding::UTF_8).scrub.strip
       @stderr.puts(diagnostics) unless diagnostics.empty?
       unless status.success? || status.exitstatus == 2
@@ -180,18 +183,29 @@ module Ripr
 
         return
       end
-      return unless (arguments.keys - %w[since scope]).empty?
+      return unless (arguments.keys - %w[since scope paths]).empty?
 
       scope = arguments["scope"]
       return if arguments.key?("scope") && !%w[node method].include?(scope)
 
       options = scope ? ["--scope=#{scope}"] : []
-      return options << "--full" unless arguments.key?("since")
+      return options << "--full" unless arguments.key?("since") || arguments.key?("paths")
 
-      since = arguments["since"]
-      return unless since.is_a?(String) && since.match?(/\A[^\x00-\x20\x7F]+\z/) && !since.start_with?("-")
+      if arguments.key?("since")
+        since = arguments["since"]
+        return unless since.is_a?(String) && since.match?(/\A[^\x00-\x20\x7F]+\z/) && !since.start_with?("-")
 
-      options << "--since=#{since}"
+        options << "--since=#{since}"
+      end
+      return options unless arguments.key?("paths")
+
+      paths = arguments["paths"]
+      options.push("--", *paths) if paths.is_a?(Array) && !paths.empty? && paths.all? { |path| project_path?(path) }
+    end
+
+    # ripr runs the tests of another project if the only path is its directory.
+    def project_path?(path)
+      path.is_a?(String) && path.match?(/\A[^\x00-\x1F\x7F]+\z/) && !path.start_with?("/", "~") && !path.split("/").include?("..")
     end
 
     def tool_error(message)

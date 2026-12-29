@@ -72,6 +72,25 @@ RSpec.describe "ripr MCP stdio" do
 
     expect(path_error.dig("result", "isError")).to be(true)
     expect(option_error.dig("result", "isError")).to be(true)
+
+    paths = [[], "lib", [1], [""], ["../other"], ["lib/../../other"], ["/etc"], ["~/other"], ["lib", "a\0b"]]
+    requests = paths.map.with_index { |value, id| modern_request(id, "tools/call", name: "ripr_run", arguments: { paths: value }) }
+    messages = exchange(fixture, *requests).map { |response| response.dig("result", "content", 0, "text") }
+    expect(messages).to eq(["Invalid arguments for ripr_run"] * paths.size)
+  end
+
+  it "runs the mutations of the given lines and never takes a path as an option or a command" do
+    Dir.mktmpdir("ripr-mcp-paths") do |directory|
+      %w[lib test].each { |path| FileUtils.cp_r(File.join(fixture, path), directory) }
+      run, option, command = [["lib/sample.rb:5"], ["--version"], ["init"]].map.with_index do |paths, id|
+        exchange(directory, modern_request(id, "tools/call", name: "ripr_run", arguments: { paths: })).first.fetch("result")
+      end
+      gaps = run.fetch("structuredContent").fetch("gaps")
+      expect(gaps.map { |gap| gap.dig("location", "line") }.uniq).to eq([5])
+      expect(option.dig("content", 0, "text")).to eq("ripr: no source files match --version")
+      expect(command.dig("content", 0, "text")).to eq("ripr: no source files match init")
+      expect(File).not_to exist(File.join(directory, ".ripr.yml"))
+    end
   end
 
   it "serves an agent report and rechecks one real mutation" do

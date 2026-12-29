@@ -79,7 +79,7 @@ Connect an MCP client by starting `bundle exec ripr mcp` over stdio with the tar
 
 | Tool | Description |
 | --- | --- |
-| `ripr_run` | Run mutation tests. Pass an optional Git base as `since`; omit it to run the full suite. |
+| `ripr_run` | Run mutation tests. Pass a Git base as `since`, or source files as `paths`, for example `["lib/price.rb:10-20"]`. Omit both to run the full suite. |
 | `ripr_recheck` | Recheck one mutation by its short ID from the report. |
 
 ## Profiling

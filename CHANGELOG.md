@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The `ripr_run` tool of the MCP server accepts `paths`, for example `["lib/price.rb:10-20"]`, so that an agent can test only the code that it changed. The bundled skill describes this selection too.
+
 ## 0.13.0 — 2026-12-30
 
 ### Added
