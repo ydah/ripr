@@ -267,19 +267,18 @@ RSpec.describe "native zero product literal diagnosis" do
     end
   end
 
-  it "drops product evidence when call-graph reuse downgrades the diagnosis" do
+  it "keeps product evidence after an edit of an unrelated method" do
     code = source.sub("def self.compute(minute)", "def self.unrelated(value) = value + 10\n  def self.compute(minute)")
     in_project(code: code) do |directory|
-      run_report(directory, "--call-graph-reuse", "--reporter", "agent-v2", full: false)
+      before = literal_gaps(JSON.parse(run_report(directory, "--call-graph-reuse", "--reporter", "agent-v2", full: false)))
       File.write(File.join(directory, "lib/sample.rb"), code.sub("value + 10", "value + 11"))
       report = JSON.parse(run_report(directory, "--call-graph-reuse", "--reporter", "agent-v2", full: false))
-      gaps = literal_gaps(report)
-      expect(gaps.map { |gap| gap.fetch("stage") }).to eq(["not_detected"] * 3)
-      expect(gaps.flat_map(&:keys)).not_to include("suggested_inputs")
+      # The tests ran again, so only their durations differ.
+      expect(literal_gaps(report).map { |gap| gap.except("covering_tests") }).to eq(before.map { |gap| gap.except("covering_tests") })
+      expect(before.map { |gap| gap.fetch("stage") }).to eq(["not_propagated"] * 3)
       snapshot = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json")))
       literals = snapshot.fetch("mutants").values.select { |entry| entry["operator"] == "integer_literal" && entry["original"] == "60" }
-      expect(literals.map { |entry| entry["reused"] }).to all(be(true))
-      expect(literals.flat_map(&:keys)).not_to include("literal_product")
+      expect(literals).to all(include("reused" => true, "literal_product" => a_kind_of(Hash)))
     end
   end
 

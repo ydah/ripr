@@ -716,8 +716,38 @@ RSpec.describe "incremental ripr commands" do
       File.write(source, File.read(source).sub("value >= 5", "value >= 4"))
       command(directory, "--call-graph-reuse")
       reused = snapshot(directory).fetch("mutants").values.select { |mutant| mutant["reused"] }
-      expect(reused).to contain_exactly(include("subject" => "Sample.adult?", "status" => "not_detected"))
-      expect(reused.first).not_to have_key("propagation")
+      expect(reused).to contain_exactly(include("subject" => "Sample.adult?", **before.slice("status", "propagation")))
+    end
+  end
+
+  it "diagnoses a survivor again when a method that only the original code runs changes" do
+    with_project do |directory|
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.bonus; 1; end
+          def self.price(value)
+            return bonus if value >= 5
+            1 + 1
+          end
+        end
+      RUBY
+      FileUtils.rm_rf(File.join(directory, "test"))
+      FileUtils.mkdir_p(File.join(directory, "test"))
+      File.write(File.join(directory, "test/sample_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/sample"
+        class SampleTest < Minitest::Test
+          def test_price = assert_operator(Sample.price(5), :>, 0)
+        end
+      RUBY
+      diagnosis = lambda do
+        command(directory)
+        snapshot(directory).fetch("mutants").values.find { |mutant| mutant["mutated"] == "value > 5" }&.slice("status", "reused")
+      end
+      expect(diagnosis.call).to eq("status" => "not_revealed")
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, File.read(source).sub("bonus; 1", "bonus; 2"))
+      expect(diagnosis.call).to eq("status" => "not_propagated")
     end
   end
 

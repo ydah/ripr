@@ -309,7 +309,7 @@ module Ripr
           cached = @cache&.result_for(data, probe: probe) unless verify || %w[accepted invalid].include?(status)
           if cached && !@unstable_tests.include?(cached["killed_by"])
             @metrics["reused"] += 1
-            cached
+            with_constant_condition(cached)
           elsif status && !verify
             @profile&.skip_mutation(status)
             data.merge("status" => status)
@@ -448,13 +448,20 @@ module Ripr
           result["killers"] = killers if status == "killed" && killers&.all?
           result["reported"] = true if status == "timeout" && outcome["reported"]
           result["verified"] = true if verification && !unrelated && (status == verification || status == "killed")
-          result["dependency_hashes"] = outcome["dependency_hashes"] if outcome["dependency_hashes"]
-          result.merge!(diagnoses.fetch(mutant.fetch("full_id"), {}))
-          value = constant_condition(mutant.fetch("site")) if result["status"] == "not_propagated"
-          result["constant_condition"] = value unless value.nil?
+          diagnosis = diagnoses.fetch(mutant.fetch("full_id"), {})
+          # A diagnosis also depends on the methods that only the original code runs.
+          dependencies = [outcome["dependency_hashes"], *diagnosis["replayed"]]
+          result["dependency_hashes"] = dependencies.reduce(:merge) if dependencies.all?
+          result = with_constant_condition(result.merge(diagnosis.except("replayed")))
           result["undiagnosed"] = true if result["status"] == "not_detected" && !mutant["static"] && !mutant["load_reached"] && out_of_time?
           result
         end
+      end
+
+      # Tests that do not reach the mutation can also reach the condition, so a reused result needs the current value.
+      def with_constant_condition(result)
+        value = constant_condition(result.fetch("site")) if result["status"] == "not_propagated"
+        value.nil? ? result.except("constant_condition") : result.merge("constant_condition" => value)
       end
 
       # The only value that the condition around this site had in the baseline, or nil.
@@ -557,7 +564,7 @@ module Ripr
               else
                 adapter.run(tests, fail_fast:, record_outcomes:)
               end
-            outcome = outcome.merge("dependency_hashes" => dependencies.call) if @cache&.graph && !original && !targets
+            outcome = outcome.merge("dependency_hashes" => dependencies.call) if @cache&.graph && (original || !targets)
             outcome["reached_tests"] = reached.keys if reached
             outcome
           end
@@ -611,6 +618,7 @@ module Ripr
         end
         return {} if survivors.empty?
 
+        @replayed = Hash.new { |replays, test_ids| replays[test_ids] = [] }
         targets = @targets.call.slice(*survivors.map { |mutant| mutant.fetch("subject") }.uniq)
         jobs = survivors.select { |mutant| targets.key?(mutant.fetch("subject")) || ImplicitReturns.site(mutant) }
         MethodExits.prepare_workers unless jobs.empty?
@@ -640,7 +648,11 @@ module Ripr
           diagnoses[mutant.fetch("full_id")] = diagnosis if diagnosis
         end
         undecided = survivors.reject { |mutant| diagnoses.key?(mutant.fetch("full_id")) }
-        diagnoses.merge(diagnose_products(undecided, adapter))
+        diagnoses.merge!(diagnose_products(undecided, adapter))
+        survivors.to_h do |mutant|
+          id = mutant.fetch("full_id")
+          [id, diagnoses.fetch(id, {}).merge("replayed" => @replayed[mutant.fetch("test_ids")])]
+        end
       end
 
       # Either run can stop before the other one.
@@ -683,10 +695,12 @@ module Ripr
         tests = mutant.fetch("test_ids")
         run = lambda do
           R.activate(mutant.fetch("site"), @table.fetch(mutant.fetch("site")).index(mutant.fetch("id")) + 1) unless original
+          children = R.child_time
           result, proof = LiteralProducts.observe(trial.products, tests, active: original ? nil : mutant) do
             adapter.run(tests, fail_fast: true)
           end
-          result.merge("literal_products" => proof)
+          dependencies = @cache&.graph&.signature(R.entered.keys) if original && R.child_time <= children
+          result.merge("literal_products" => proof, "dependency_hashes" => dependencies)
         end
         @rails ? @rails.with_worker(slot, fresh_boot: false, &run) : run.call
       end
@@ -715,6 +729,10 @@ module Ripr
           order = before.fetch("tests").keys
           next unless outcome["success"] && outcome.fetch("tests").keys == order
 
+          if @cache&.graph
+            dependencies = [before, outcome].map { |replay| replay["dependency_hashes"] }
+            @replayed[trial.mutant.fetch("test_ids")] << (dependencies.reduce(:merge) if dependencies.all?)
+          end
           stable[trial.mutant.fetch("test_ids")] = yield(before, outcome, order)
         end
       end

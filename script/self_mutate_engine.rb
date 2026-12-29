@@ -44,7 +44,7 @@ module SelfMutateEngine
       focused_spec("spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence")
     ],
     "Ripr::Engine::ResultCache#result_for" => [
-      focused_spec("spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"),
+      focused_spec("spec/literal_products_spec.rb", "keeps product evidence after an edit of an unrelated method"),
       focused_spec("spec/reach_selection_cli_spec.rb", "keeps verdicts current after an ignored Ruby helper changes \#{phase}")
     ]
   }.freeze

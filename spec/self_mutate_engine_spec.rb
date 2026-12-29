@@ -302,7 +302,7 @@ RSpec.describe "Engine and runtime self-mutation" do
     examples = {
       "valid_record?" => [["spec/literal_products_spec.rb", "reruns a cached result with malformed product evidence"]],
       "result_for" => [
-        ["spec/literal_products_spec.rb", "drops product evidence when call-graph reuse downgrades the diagnosis"],
+        ["spec/literal_products_spec.rb", "keeps product evidence after an edit of an unrelated method"],
         ["spec/reach_selection_cli_spec.rb", "keeps verdicts current after an ignored Ruby helper changes"]
       ]
     }

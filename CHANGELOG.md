@@ -10,6 +10,11 @@
 
 - A run of other lines in the same file, such as `lib/price.rb:20` after `lib/price.rb:12`, does not run the whole test suite again if nothing changed.
 
+### Fixed
+
+- A surviving mutation keeps its diagnosis, such as "the changed return value is not checked", after an edit of an unrelated method. Before, the next run showed it as a survivor without a reason.
+- The note that a condition always had the same value is now up to date when other tests change.
+
 ## 0.13.0 — 2026-12-30
 
 ### Added

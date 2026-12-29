@@ -115,12 +115,6 @@ module Ripr
 
         result = record.merge(mutant, "reused" => true)
         result.delete("branch_condition") unless mutant.key?("branch_condition")
-        if !exact && Core::Classifier::PROPAGATION.include?(result["status"])
-          result.delete("propagation")
-          result.delete("literal_product")
-          result.delete("constant_condition")
-          result["status"] = "not_detected"
-        end
         result
       end
 
