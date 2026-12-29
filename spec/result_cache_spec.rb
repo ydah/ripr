@@ -55,6 +55,18 @@ RSpec.describe Ripr::Engine::ResultCache do
     expect(cache(framework: "rspec").result_for(mutant)).to be_nil, "expected a change to #{path} to invalidate the result"
   end
 
+  it "does not count the files of Bundler as inputs if the other gems are in BUNDLE_PATH" do
+    bundler = File.join(Gem.default_dir, "gems/bundler-0.0.0/lib/bundler/lockfile_generator.rb")
+    allow(Gem).to receive(:path).and_return([File.expand_path("vendor/bundle")])
+    allow(File).to receive(:realpath).and_call_original
+    allow(File).to receive(:realpath).with(bundler).and_return(bundler)
+    $LOADED_FEATURES << bundler
+
+    expect(described_class.required_features("#{Dir.pwd}/")).not_to include(bundler)
+  ensure
+    $LOADED_FEATURES.delete(bundler)
+  end
+
   it "invalidates RSpec results after project or user option files change" do
     user_dir = File.expand_path("user")
     config_dir = File.expand_path("xdg")

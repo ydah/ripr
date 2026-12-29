@@ -206,15 +206,7 @@ module Ripr
       end
 
       def external_required_inputs
-        libraries = RbConfig::CONFIG.values_at(*%w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir])
-        libraries << File.expand_path("../..", __dir__)
-        if defined?(Gem)
-          libraries.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } })
-        end
-        installed = libraries.compact.uniq.select { |path| File.directory?(path) }.flat_map do |path|
-          ["#{File.expand_path(path)}/", "#{File.realpath(path)}/"]
-        end
-
+        installed = ResultCache.installed_feature_prefixes
         prefix = "#{@root}/"
         $LOADED_FEATURES.filter_map do |path|
           next unless path.start_with?("/") && !path.start_with?(prefix)

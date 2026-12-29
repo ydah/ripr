@@ -9,6 +9,7 @@
 ### Fixed
 
 - `shard-plan` works when a test file or helper calls `Dir.glob` with a block while it loads, for example to load all support files. It stopped with an error before.
+- After an update of `Gemfile.lock` by Bundler, only the next run repeats all mutations. If the gems were in a directory such as `vendor/bundle`, the run after it also repeated them.
 
 ## 0.11.0 — 2026-12-29
 

@@ -309,7 +309,9 @@ module Ripr
 
       def self.installed_feature_prefixes
         paths = RbConfig::CONFIG.values_at(*RUBY_LIBRARY_DIRS) + [File.expand_path("../..", __dir__)]
-        paths.concat(Gem.path.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } }) if defined?(Gem)
+        # With BUNDLE_PATH, only Bundler itself comes from the default directory. It loads more files when it updates the lockfile.
+        roots = defined?(Gem) ? [*Gem.path, Gem.default_dir] : []
+        paths.concat(roots.flat_map { |root| %w[gems extensions bundler/gems].map { |part| File.join(root, part) } })
         paths.compact.uniq.flat_map do |path|
           next [] unless File.directory?(path)
 
@@ -318,7 +320,7 @@ module Ripr
           []
         end.uniq
       end
-      private_class_method :installed_feature?, :installed_feature_prefixes
+      private_class_method :installed_feature?
 
       private
 
