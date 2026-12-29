@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Suggested inputs no longer include values that a multiplied operand cannot have. For example, ripr suggested a right operand of 100 for `100 > count * 60`.
+
 ## 0.12.1 — 2026-12-29
 
 ### Fixed

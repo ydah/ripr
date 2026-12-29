@@ -10,6 +10,7 @@ module Ripr
       BOUNDARY = %w[>= > <= <].freeze
       TO_FLOAT = Integer.instance_method(:to_f)
       TO_INTEGER = Float.instance_method(:to_i)
+      INTEGER_MODULO = Integer.instance_method(:%)
 
       def self.for(mutant)
         return unless mutant["status"] == "not_infected"
@@ -22,15 +23,14 @@ module Ripr
         observed = mutant.fetch("observed", [])
         fixed_operands = mutant.fetch("fixed_operands", [])
         samples = observed.select { |pair| pair.all? { |value| Operators.native_operand?(value, original) } }
-        right_step = 1
-        if %w[+ -].include?(original) && !samples.empty? && samples.all? { |pair| pair.all? { |value| Value::CLASS_OF.bind_call(value) == Integer } }
-          right_step = right_multiplier(mutant["original"], original) || 1
-          return if Value::INTEGER_EQ.bind_call(right_step, 0)
-        end
+        integers = samples.flatten(1).all? { |value| Value::CLASS_OF.bind_call(value) == Integer }
+        steps = integers ? multipliers(mutant["original"], original) : [1, 1]
         inputs = samples.filter_map do |sample|
-          candidates(*sample, original, right_step).find do |pair|
-            fixed_values_match = pair.each_with_index.all? { |value, index| !fixed_operands[index] || Value.same?(value, sample[index]) }
-            fixed_values_match && infection.call(*pair, original) == true
+          candidates(*sample, original, steps).find do |pair|
+            possible = pair.each_with_index.all? do |value, index|
+              Value.same?(value, sample[index]) || (!fixed_operands[index] && multiple?(value, steps[index]))
+            end
+            possible && infection.call(*pair, original) == true
           end
         end.uniq
         return if inputs.empty?
@@ -40,32 +40,36 @@ module Ripr
         { inputs: inputs, reason: reason }
       end
 
-      def self.right_multiplier(source, original)
-        return unless source
+      # For left and right, an integer that divides each value of the operand. 0 if the operand cannot change.
+      def self.multipliers(source, original)
+        node = Prism.parse(source.to_s).value.statements.body.first
+        return [1, 1] unless Operators.fetch("arithmetic").matcher.call(node, nil) && node.name.to_s == original
 
-        parsed = Prism.parse(source)
-        return if parsed.failure?
-
-        node = parsed.value.statements&.body&.first
-        matcher = Operators.fetch("arithmetic").matcher
-        return unless matcher.call(node, nil) && node.name.to_s == original
-
-        right = node.arguments.arguments.first
-        right = right.body&.body&.last while right.is_a?(Prism::ParenthesesNode)
-        return unless matcher.call(right, nil) && right.name == :*
-
-        operands = [right.receiver, right.arguments.arguments.first]
-        return 0 if operands.all?(Prism::IntegerNode)
-
-        operands.find { |operand| operand.is_a?(Prism::IntegerNode) }&.value
+        [node.receiver, node.arguments.arguments.first].map { |operand| multiplier(operand) }
       end
 
-      def self.candidates(left, right, original, right_step)
+      def self.multiplier(node)
+        node = node.body&.body&.last while node.is_a?(Prism::ParenthesesNode)
+        return 1 unless Operators.fetch("arithmetic").matcher.call(node, nil) && node.name == :*
+
+        operands = [node.receiver, node.arguments.arguments.first]
+        return 0 if operands.all?(Prism::IntegerNode)
+
+        operands.find { |operand| operand.is_a?(Prism::IntegerNode) }&.value || 1
+      end
+
+      def self.multiple?(value, step)
+        return Value::INTEGER_EQ.bind_call(step, 1) if Value::INTEGER_EQ.bind_call(step, 0) || Value::INTEGER_EQ.bind_call(step, 1)
+
+        Value::INTEGER_EQ.bind_call(INTEGER_MODULO.bind_call(value, step), 0)
+      end
+
+      def self.candidates(left, right, original, steps)
         return [[left, right]] if Operators::EQUALITY.include?(original)
         return [[as_type(right, left), right], [left, as_type(left, right)]] if BOUNDARY.include?(original)
 
-        nonzero_right = as_type(%w[+ -].include?(original) ? right_step : 2, right)
-        nonzero_left = as_type(3, left)
+        nonzero_right = as_type(%w[+ -].include?(original) ? steps.last : steps.last * 2, right)
+        nonzero_left = as_type(steps.first * 3, left)
         [[left, nonzero_right], [nonzero_left, right], [left, as_type(left, right)], [nonzero_left, nonzero_right]]
       end
 
@@ -86,7 +90,7 @@ module Ripr
         "Both operators produced the same result for each sampled pair."
       end
 
-      private_class_method :right_multiplier, :candidates, :as_type, :explanation
+      private_class_method :multipliers, :multiplier, :multiple?, :candidates, :as_type, :explanation
     end
   end
 end

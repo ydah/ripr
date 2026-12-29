@@ -69,6 +69,25 @@ RSpec.describe "suggested mutation inputs" do
     end
   end
 
+  it "suggests equal operands of a comparison only if a multiplied operand can have the value" do
+    suggested = ->(expression, pair) { gap(expression[/[<>]=?/], [pair], expression: expression)["suggested_inputs"] }
+    expect(suggested.call("limit > (count * 60)", [100, 60])).to eq([[60, 60]])
+    expect(suggested.call("100 > count * 60", [100, 60])).to be_nil
+    expect(suggested.call("count * 60 >= 100", [60, 100])).to be_nil
+    expect(suggested.call("120 > count * 60", [120, 60])).to eq([[120, 120]])
+    expect(suggested.call("count * 60 <= 2 * 60", [60, 120])).to eq([[120, 120]])
+    expect(suggested.call("total >= count * 60", [90, 60])).to eq([[60, 60]])
+    expect(suggested.call("100 > count * 60", [100, 60.5])).to eq([[100, 100.0]])
+  end
+
+  it "uses the factors of both operands for a multiplication or division" do
+    { "(left * 60) / (7 * right)" => [0, 7], "(left * 60) % (7 * right)" => [0, 7] }.each do |expression, pair|
+      inputs = gap(expression[%r{\) ([/%])}, 1], [pair], expression: expression).fetch("suggested_inputs")
+      expect(inputs).not_to be_empty
+      inputs.each { |left, right| expect([left % 60, right % 7]).to eq([0, 0]) }
+    end
+  end
+
   it "does not vary a zero or fully literal multiplication result" do
     ["left + right * 0", "left - 2 * 0"].each do |expression|
       expect(gap(expression.split[1], [[20, 0]], expression: expression)).not_to have_key("suggested_inputs")
