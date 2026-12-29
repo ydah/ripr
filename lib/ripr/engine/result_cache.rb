@@ -19,9 +19,10 @@ module Ripr
       SCOPE_SETTINGS = %i[include exclude tests framework operators arid_callees samples seed static boot rails].freeze
       STARTED_AT = Time.now
       OUTPUT_PATHS = %r{(?:\A|/)(?:log|tmp)/|\.log\z}
-      DATA_DIRECTORIES = %w[bin config data exe locales templates].freeze
-      # Ruby files count through the sources and the loaded files. Tests of Ruby code rarely depend on front-end code.
-      NOT_DATA = %r{\.rb\z|\Aapp/(?:assets|javascript)/}
+      DATA_DIRECTORIES = %w[bin config data db exe locales templates].freeze
+      # Ruby files count through the sources and the loaded files. Tests of Ruby code rarely depend on front-end code. Tests
+      # write to databases.
+      NOT_DATA = %r{\.rb\z|\Aapp/(?:assets|javascript)/|\.sqlite3?(?:-\w+)?\z}
       # Workers have their own temporary directories inside this one. A path can use the real name of the directory or a link to it.
       TEMPORARY_DIRECTORY = File.realpath(Dir.tmpdir)
       TEMPORARY_PREFIXES = [Dir.tmpdir, TEMPORARY_DIRECTORY].uniq.map { |path| "#{path}/" }.freeze
@@ -405,7 +406,7 @@ module Ripr
         rescue Error, SystemCallError
           Dir.glob(roots.map { |root| "#{root}**/*" }).grep_v(OUTPUT_PATHS)
         end
-        paths.select { |path| path.start_with?(*roots) && !path.match?(NOT_DATA) }
+        paths.select { |path| path.start_with?(*roots) && !path.match?(NOT_DATA) } + Dir.glob(".env*")
       end
 
       # Files that change with each test run.

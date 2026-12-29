@@ -128,22 +128,26 @@ RSpec.describe "incremental ripr commands" do
   [true, false].each do |repository|
     it "discards the results when a data file of the code changes #{repository ? 'in' : 'outside'} a repository" do
       with_project do |directory|
-        FileUtils.mkdir_p(File.join(directory, "config"))
+        FileUtils.mkdir_p(%w[config db].map { |name| File.join(directory, name) })
         File.write(File.join(directory, "config/limit.txt"), "18\n")
         File.write(File.join(directory, "lib/note.txt"), "1\n")
         source = File.join(directory, "lib/sample.rb")
         File.write(source, File.read(source).sub("age >= 18", 'age >= File.read("config/limit.txt").to_i'))
         FileUtils.remove_entry(File.join(directory, ".git")) unless repository
+        File.write(File.join(directory, ".gitignore"), ".env\n")
         reused = -> { command(directory).first.dig("run", "metrics", "reused") }
         reused.call
         expect(reused.call).to be_positive
 
         File.write(File.join(directory, "README.md"), "changed\n")
+        File.write(File.join(directory, "db/test.sqlite3"), "changed\n")
         expect(reused.call).to be_positive
 
         File.write(File.join(directory, "config/limit.txt"), "20\n")
         expect(reused.call).to eq(0)
         File.write(File.join(directory, "lib/note.txt"), "2\n")
+        expect(reused.call).to eq(0)
+        File.write(File.join(directory, ".env"), "LIMIT=2\n")
         expect(reused.call).to eq(0)
       end
     end

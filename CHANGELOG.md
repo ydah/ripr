@@ -5,6 +5,7 @@
 ### Fixed
 
 - Suggested inputs no longer include values that a multiplied operand cannot have. For example, ripr suggested a right operand of 100 for `100 > count * 60`.
+- A change of a `.env` file or of a data file in `db`, such as `db/structure.sql`, discards cached results.
 
 ## 0.12.1 — 2026-12-29
 
