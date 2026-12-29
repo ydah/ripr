@@ -38,13 +38,14 @@ module Ripr
       # The timeout only stops tests that hang. It is separate from the base timeout, which each endless mutation has to use up.
       MIN_BASELINE_TIMEOUT_MS = 600_000
       # The first pattern that matches gives the default Minitest files.
+      SOURCE_LINES = /\A(?<path>.+\.rb):(?<first>\d+)(?:-(?<last>\d+)|:\d+)?\z/
       MINITEST_FILES = ["test/**/*_test.rb", "test/**/{test,spec}_*.rb", "spec/**/*_spec.rb"].freeze
       private_constant :Selection, :BASELINE_SLICES_PER_JOB, :MAX_BASELINE_FAILURES, :MAX_SPLIT_FAILURES, :MIN_BASELINE_TIMEOUT_MS,
-                       :MINITEST_FILES
+                       :MINITEST_FILES, :SOURCE_LINES
 
       def initialize(config, paths = [], file_loading: nil)
         @config = config
-        @paths = paths
+        @paths, @line_ranges = split_lines(paths)
         @file_loading = file_loading
         @warnings = []
         @mutants = []
@@ -167,8 +168,8 @@ module Ripr
       def record_reach_map
         raise ArgumentError, "--baseline-runs greater than one requires run" if @config[:baseline_runs] > 1
 
-        if @config[:since] || @config[:dry_run] || !@config[:only].empty?
-          raise ArgumentError, "reach-map requires a complete baseline without --since, --only, or --dry-run"
+        if @config[:since] || @config[:dry_run] || !@config[:only].empty? || !@line_ranges.empty?
+          raise ArgumentError, "reach-map requires a complete baseline without --since, --only, --dry-run, or line numbers"
         end
 
         require_relative "reach_map"
@@ -233,6 +234,37 @@ module Ripr
 
           @warnings << "unused acceptance #{entry['id'] || full_id}: no mutation in #{file} matches it; remove it from ripr.accepted.yml"
         end
+      end
+
+      # Separates the lines from arguments such as lib/a.rb:12, lib/a.rb:12:5, and lib/a.rb:10-20.
+      def split_lines(arguments)
+        whole, located = arguments.partition { |path| File.exist?(path) || !path.match?(SOURCE_LINES) }
+        located = located.map { |path| SOURCE_LINES.match(path) }
+        ranges = located.group_by { |match| relative(match[:path]) }.except(*whole.map { |path| relative(path) })
+        ranges.transform_values! do |matches|
+          matches.map { |match| Range.new(*match.values_at(:first, :last).compact.map(&:to_i).minmax) }
+        end
+        [whole | located.map { |match| match[:path] }, ranges]
+      end
+
+      def select_lines(mutants)
+        return mutants if @line_ranges.empty?
+
+        missing = @line_ranges.flat_map { |file, ranges| ranges.map { |range| [file, range] } }
+        selected = mutants.select do |mutant|
+          location = mutant.location
+          ranges = @line_ranges.fetch(location.file) { next true }
+          matching = ranges.select { |range| range.overlap?(location.line..location.end_line) }
+          missing -= matching.map { |range| [location.file, range] }
+          matching.any?
+        end
+        return selected if missing.empty?
+
+        message = "no mutations at #{missing.map { |file, range| "#{file}:#{range.minmax.uniq.join('-')}" }.join(', ')}"
+        raise ArgumentError, message if selected.empty?
+
+        @warnings << message
+        selected
       end
 
       # A wrong path would otherwise pass with a score of 100.
@@ -300,7 +332,7 @@ module Ripr
 
       def select_mutants
         started = @profile&.now
-        candidates = select_ids(@mutants)
+        candidates = select_lines(select_ids(@mutants))
         changes = changed_lines
         @changed_source_lines = changes || {}
         selected = changes ? select_source_mutants(candidates, changes) : candidates

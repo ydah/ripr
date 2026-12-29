@@ -21,13 +21,23 @@ module Ripr
       profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze
 
+    def self.reject_unknown(kind, names, known)
+      unknown = names - known
+      return if unknown.empty?
+
+      # Ruby can run without the did_you_mean gem.
+      checker = DidYouMean::SpellChecker.new(dictionary: known) if defined?(DidYouMean::SpellChecker)
+      similar = checker ? unknown.flat_map { |name| checker.correct(name) }.uniq : []
+      suggestion = "; did you mean #{similar.join(', ')}?" unless similar.empty?
+      raise ArgumentError, "unknown #{kind}: #{unknown.join(', ')}#{suggestion}"
+    end
+
     def self.load(overrides = {}, path: ".ripr.yml")
       data = File.file?(path) ? YAML.safe_load_file(path, permitted_classes: [], aliases: false) : {}
       data ||= {}
       raise ArgumentError, "#{path} must contain a mapping" unless data.is_a?(Hash)
 
-      unknown = data.keys.map(&:to_s) - YAML_KEYS
-      raise ArgumentError, "unknown configuration keys: #{unknown.join(', ')}" unless unknown.empty?
+      reject_unknown("configuration keys", data.keys.map(&:to_s), YAML_KEYS)
 
       file_values = data.transform_keys(&:to_sym)
       values = DEFAULTS.merge(file_values).merge(overrides)
@@ -91,11 +101,8 @@ module Ripr
       unmatched = self[:critical].select { |pattern| Dir.glob(pattern).empty? }
       raise ArgumentError, "critical matches no files: #{unmatched.join(', ')}" unless unmatched.empty?
 
-      unknown = self[:operators] - Core::Operators::FULL_NAMES
-      raise ArgumentError, "unknown operators: #{unknown.join(', ')}" unless unknown.empty?
-
-      unknown = self[:reporters] - %w[text agent agent-v2 json html github]
-      raise ArgumentError, "unknown reporters: #{unknown.join(', ')}" unless unknown.empty?
+      self.class.reject_unknown("operators", self[:operators], Core::Operators::FULL_NAMES)
+      self.class.reject_unknown("reporters", self[:reporters], %w[text agent agent-v2 json html github])
 
       validate_mapping(:timeout, %w[factor base_ms])
       validate_mapping(:thresholds, %w[high low break])

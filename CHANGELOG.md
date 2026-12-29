@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `ripr lib/price.rb:12` and `ripr lib/price.rb:10-20` test only the mutations on these lines. A location from the output of ripr, such as `lib/price.rb:12:5`, also works.
+
+### Changed
+
+- A misspelled operator, reporter, or configuration key gives a suggestion. A run without any mutations to test now says so.
+
 ### Fixed
 
 - A worker with an endless loop no longer runs forever after ripr itself is killed, for example when memory runs out. The system ends it after about one minute of CPU time, or later if the timeout is longer than 6 seconds.

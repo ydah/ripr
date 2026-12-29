@@ -8,7 +8,7 @@ title: Command line
 ripr [COMMAND] [options] [PATHS...]
 ```
 
-`PATHS` limits the run to the given source files or directories. Passing a single project directory that contains `test/` or `spec/` runs ripr from that directory. Command-line flags override settings from `.ripr.yml`.
+`PATHS` limits the run to the given source files or directories. Add a line or a range to a file to select only the mutations there, for example `lib/price.rb:12` or `lib/price.rb:10-20`. Passing a single project directory that contains `test/` or `spec/` runs ripr from that directory. Command-line flags override settings from `.ripr.yml`.
 
 ## Commands
 

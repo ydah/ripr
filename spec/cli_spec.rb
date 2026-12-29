@@ -651,6 +651,37 @@ RSpec.describe "ripr command" do
     end
   end
 
+  it "tests only the mutations on the given lines and keeps the other results" do
+    Dir.mktmpdir("ripr-lines") do |directory|
+      FileUtils.cp_r(File.join(fixture, "."), directory)
+      FileUtils.rm_rf(File.join(directory, ".ripr"))
+      run = lambda do |*paths|
+        output, error, status = Open3.capture3(RbConfig.ruby, executable, "--reporter", "json", *paths, chdir: directory)
+        next [output, error] unless status.success?
+
+        mutants = JSON.parse(File.read(File.join(directory, ".ripr/snapshot.json"))).fetch("mutants")
+        [error, mutants.values.map { |mutant| mutant.dig("location", "line") }.uniq.sort]
+      end
+      expect(run.call("lib/sample.rb:5").last).to eq([5])
+      expect(run.call("lib/sample.rb:9:4").last).to eq([5, 9])
+      expect(run.call("lib/sample.rb:10-13").last).to eq([5, 9, 13])
+      expect(run.call("lib/sample.rb:1", "lib/sample.rb:5").first).to include("no mutations at lib/sample.rb:1\n")
+      expect(run.call("lib/sample.rb:1-3")).to eq(["", "ripr: no mutations at lib/sample.rb:1-3\n"])
+    end
+  end
+
+  it "suggests the correct spelling and explains a run without mutations" do
+    Dir.mktmpdir("ripr-lines") do |directory|
+      FileUtils.cp_r(File.join(fixture, "."), directory)
+      FileUtils.rm_rf(File.join(directory, ".ripr"))
+      run = ->(*arguments) { Open3.capture3(RbConfig.ruby, executable, *arguments, chdir: directory)[1] }
+      expect(run.call("--operators", "comparision")).to eq("ripr: unknown operators: comparision; did you mean comparison?\n")
+      expect(run.call("--reporter", "x")).to eq("ripr: unknown reporters: x\n")
+      File.write(File.join(directory, "lib/empty.rb"), "module Empty; end\n")
+      expect(run.call("lib/empty.rb")).to include("ripr: no mutations to test\n")
+    end
+  end
+
   it "validates options and configuration before running tests" do
     _, _, status = command("--jobs", "0")
     expect(status.exitstatus).to eq(1)

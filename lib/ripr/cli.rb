@@ -178,6 +178,10 @@ module Ripr
         runner.call { |done, total| print_progress(done, total) }
       end
       runner.warnings.each { |message| @stderr.puts "ripr: #{message}" }
+      if results.empty?
+        change = " on the lines changed since #{config[:since]}" if config[:since] && !config[:full]
+        @stderr.puts "ripr: no mutations to test#{change}"
+      end
       report_started = runner.profile&.now
       summary = Reporters.write(results, runner, config, stdout: @stdout,
                                                          string_samples: runner.baseline&.dig("probe", "string_samples") || {})
