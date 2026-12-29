@@ -381,7 +381,7 @@ module Ripr
         observed = @config[:only].empty? || @sharding ? selection.observed : @mutants
         probe_table = @table.slice(*observed.map(&:site).uniq)
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        environment_hash = Snapshot.environment_hash
+        environment = { environment_hash: Snapshot.environment_hash, environment_digests: Snapshot.environment_digests }
         warn_enabled_yjit
         if @config[:boot] || @config[:rails]
           require_relative "boot_context"
@@ -425,7 +425,7 @@ module Ripr
               graph: @call_graph,
               load_dependencies: @load_dependencies,
               shared_baseline: !@sharding.nil?,
-              environment_hash:,
+              **environment,
               boot_digest:,
               setup_inputs: inputs
             )
@@ -440,12 +440,21 @@ module Ripr
           end
           prepare_baseline(adapter, probe_table, load_reached, jobs: worker_config[:jobs], deferred_cache:)
           @profile&.phase("baseline", baseline_started)
+          warn_changed_inputs
           execute_selection(selection, adapter, worker_config, boot_ms, &)
         end
       rescue StandardError, ScriptError => e
         raise unless @narrowed_test_files && !@metrics["baseline_reach_map"]
 
         raise RetryFull, e.message
+      end
+
+      def warn_changed_inputs
+        changed = @cache&.changed_inputs.to_a
+        return if changed.empty? || !@config[:only].empty?
+
+        @warnings << "no earlier results were reused, because these inputs changed: " \
+                     "#{changed.first(5).join(', ')}#{" and #{changed.size - 5} more" if changed.size > 5}"
       end
 
       def execute_selection(selection, adapter, worker_config, boot_ms, &)

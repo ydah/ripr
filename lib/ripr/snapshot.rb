@@ -65,13 +65,24 @@ module Ripr
     end
     private_constant :SharedLists
 
-    # Paths in the project count relative to it, so that the hash is the same in each worktree.
     def self.environment_hash(root: Dir.pwd)
+      Digest::SHA256.hexdigest(Marshal.dump(environment(root).sort))
+    end
+
+    # Names the variables that change between runs. The digests are too short to find the value of a secret.
+    def self.environment_digests(root: Dir.pwd)
+      environment(root).to_h do |name, value|
+        [name.dup.force_encoding(Encoding::UTF_8).scrub, Digest::SHA256.hexdigest(value)[0, 4]]
+      end
+    end
+
+    # Paths in the project count relative to it, so that the values are the same in each worktree.
+    def self.environment(root)
       roots = [root, ENV.fetch("PWD", root)].uniq.select { |path| File.identical?(path, root) }.map { |path| Regexp.escape(path.b) }
       in_project = Regexp.new("(?:#{roots.join('|')})(?=[/:]|\\z)".b, Regexp::NOENCODING)
-      variables = ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }
-      Digest::SHA256.hexdigest(Marshal.dump(variables.transform_values { |value| value.b.gsub(in_project, ".") }.sort))
+      ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }.transform_values { |value| value.b.gsub(in_project, ".") }
     end
+    private_class_method :environment
 
     def self.feature_fingerprint(path, root: Dir.pwd, resolved: File.realpath(path), content_digest: nil)
       target = resolved.delete_prefix("#{File.realpath(root)}/")

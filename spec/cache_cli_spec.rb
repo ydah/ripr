@@ -71,6 +71,27 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "names the inputs that make the earlier results invalid, but not their values" do
+    with_project do |directory|
+      message = "no earlier results were reused, because these inputs changed: "
+      warned = lambda do |*arguments, env: {}|
+        report, error = command(directory, *arguments, env:)
+        [report.dig("run", "metrics", "reused").positive?, error[/#{message}(.*)/, 1]]
+      end
+      expect(warned.call).to eq([false, nil])
+      expect(warned.call(env: { "PROJECT_TOKEN" => "secret-value" })).to eq([false, "$PROJECT_TOKEN"])
+      expect(File.read(File.join(directory, ".ripr/snapshot.json"))).not_to include("secret-value")
+      File.write(File.join(directory, "test/helper.rb"), "VALUE = 1\n")
+      expect(warned.call).to eq([false, "$PROJECT_TOKEN, test/helper.rb"])
+      expect(warned.call("--timeout-base", "9000")).to eq([false, "--timeout-base/--timeout-factor"])
+      expect(warned.call("--timeout-base", "9000")).to eq([true, nil])
+
+      source = File.join(directory, "lib/sample.rb")
+      File.write(source, File.read(source).sub("price * 0.9", "price * 0.8"))
+      expect(warned.call("--timeout-base", "9000").last).to be_nil
+    end
+  end
+
   it "starts a new worktree with the results of the main one and runs the tests there on the original code" do
     Dir.mktmpdir("ripr-worktree") do |parent|
       with_project do |project|

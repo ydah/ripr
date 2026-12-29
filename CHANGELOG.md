@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- If ripr cannot reuse any earlier result, a warning names what changed, such as an environment variable, `Gemfile.lock`, a test helper, or a setting. The values are not shown.
+
 ## 0.10.0 — 2026-12-29
 
 ### Added

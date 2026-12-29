@@ -23,10 +23,11 @@ module Ripr
       TEMPORARY_PREFIXES = [Dir.tmpdir, TEMPORARY_DIRECTORY].uniq.map { |path| "#{path}/" }.freeze
       private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
 
-      attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context
+      attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context,
+                  :changed_inputs
 
       def initialize(config, sources:, test_files:, framework:, method_hashes:, test_ids:, probe_sites:, graph: nil, load_dependencies: nil,
-                     paths: [], shared_baseline: false, environment_hash: nil, boot_digest: nil, setup_inputs: {})
+                     paths: [], shared_baseline: false, environment_hash: nil, environment_digests: {}, boot_digest: nil, setup_inputs: {})
         @config = config
         @environment_hash = environment_hash
         @method_hashes = method_hashes
@@ -41,6 +42,7 @@ module Ripr
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
         @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : read_previous
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
+        recorded = @previous
         @previous = {} if !@previous.empty? && !self.class.current_load_inputs?(@previous["test_load_inputs"])
         discard_stale_worker_results
         @source_hash = digest(sources.sort.to_h.transform_values { |source| Digest::SHA256.hexdigest(source) })
@@ -73,6 +75,8 @@ module Ripr
         limits = [config[:timeout], config[:jobs] == 1,
                   config[:verify_not_infected], config[:verify_killed], config[:call_graph_reuse], config[:typecheck]]
         execution = [@test_hashes, test_ids.sort, *limits]
+        @inputs = named_inputs(settings, dependencies, limits, boot_digest).merge(environment_digests.transform_keys { |name| "$#{name}" })
+        @changed_inputs = changes_since(recorded)
         @baseline_env_hash = digest([context, probe_sites.sort, @source_hash])
         # Without the tests, because an edit of a test does not change the results of mutations that only other tests reach.
         @reuse_hash = digest([@baseline_env_hash, limits])
@@ -173,7 +177,8 @@ module Ripr
             env_hash: @env_hash, test_hashes: @test_hashes, reuse_hash: @reuse_hash, graph_context: @graph_context
           )
         end
-        snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "root" => Dir.pwd, "env_hash" => @env_hash,
+        snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "root" => Dir.pwd,
+                                                         "inputs" => @inputs, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
                                                          "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
@@ -337,6 +342,25 @@ module Ripr
         !now.empty? && before == now && now.all? { |_id, file| record["tests"].is_a?(Hash) && record["tests"].key?(file) }
       end
 
+      # The inputs that make all results invalid when they change, with names for the user. An edit of a source is not one of them.
+      def named_inputs(settings, dependencies, limits, boot_digest)
+        names = %w[--timeout-base/--timeout-factor --jobs --verify-not-infected --verify-killed --call-graph-reuse --typecheck]
+        { "the version of ripr" => VERSION, "the version of Ruby" => RUBY_DESCRIPTION, "the settings" => settings,
+          "the state after the boot" => boot_digest, **names.zip(limits).to_h, **dependencies, **@test_setup_inputs }
+          .transform_values { |value| digest(value)[0, 8] }
+      end
+
+      def changes_since(recorded)
+        return [] unless recorded["inputs"].is_a?(Hash) && recorded["mutants"].is_a?(Hash) && !recorded["mutants"].empty?
+        return [] if recorded.key?("scope") && recorded["scope"] != @scope
+
+        loaded = recorded.values_at("test_load_inputs", "worker_load_inputs").grep(Hash).flat_map do |files|
+          files.keys - (files.to_a & self.class.test_load_inputs(files.keys).to_a).map(&:first)
+        end
+        changed = (@inputs.keys | recorded["inputs"].keys).reject { |name| @inputs[name] == recorded["inputs"][name] }
+        (changed + loaded.map { |path| path.delete_prefix("#{Dir.pwd}/") }).uniq.sort
+      end
+
       # A new worktree starts with the results of the main one.
       def read_previous
         data = @snapshot.read
@@ -355,7 +379,7 @@ module Ripr
         inputs = %w[test_load_inputs worker_load_inputs].to_h do |name|
           [name, data[name]&.transform_keys { |path| path.sub(%r{\A#{Regexp.escape(data['root'])}(?=/)}) { Dir.pwd } }]
         end
-        data.slice("scope", "version", "mutants").merge(inputs)
+        data.slice("scope", "version", "mutants", "inputs").merge(inputs)
       end
 
       # Every part of the test files that can change the tests of other files.
