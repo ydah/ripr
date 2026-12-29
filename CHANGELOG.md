@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A worker with an endless loop no longer runs forever after ripr itself is killed, for example when memory runs out. The system ends it after about one minute of CPU time, or later if the timeout is longer than 6 seconds.
+
 ## 0.12.2 — 2026-12-30
 
 ### Fixed

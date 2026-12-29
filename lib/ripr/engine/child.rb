@@ -10,8 +10,9 @@ module Ripr
   module Engine
     module Child
       MEMORY_CHECK_SECONDS = 0.5
+      MINIMUM_CPU_SECONDS = 60
       STOP_SIGNALS = Signal.list.values_at("INT", "TERM").freeze
-      private_constant :MEMORY_CHECK_SECONDS, :STOP_SIGNALS
+      private_constant :MEMORY_CHECK_SECONDS, :MINIMUM_CPU_SECONDS, :STOP_SIGNALS
 
       def self.call(timeout_ms:, &block)
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
@@ -84,6 +85,7 @@ module Ripr
           ENV["TMPDIR"] = directory if directory
           reader.close
           Process.setpgid(0, 0)
+          limit_cpu_time(timeout_ms)
           STDIN.reopen(File::NULL) # rubocop:disable Style/GlobalStdStream -- Tests can replace $stdin.
           $stdout.reopen(File::NULL, "w")
           $stderr.reopen(File::NULL, "w")
@@ -104,6 +106,15 @@ module Ripr
           reader&.close
           FileUtils.rm_rf(directory) if directory
         end
+      end
+
+      # The system ends a worker that loops after ripr itself was killed. ripr ends the others at their deadline, long before.
+      def self.limit_cpu_time(timeout_ms)
+        soft, hard = Process.getrlimit(:CPU)
+        seconds = [timeout_ms / 100.0, MINIMUM_CPU_SECONDS].max
+        Process.setrlimit(:CPU, [soft, seconds].min.ceil, hard)
+      rescue SystemCallError, NotImplementedError
+        nil
       end
 
       # A worker ends without the finalizers that delete the temporary files of the tests, so each one gets its own directory.

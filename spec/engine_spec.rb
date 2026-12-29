@@ -77,6 +77,11 @@ RSpec.describe "mutation execution" do
     expect { Process.waitpid(worker_pid) }.to raise_error(Errno::ECHILD)
   end
 
+  it "limits the CPU time of a worker, which nothing else ends after ripr was killed" do
+    limits = [1000, 30_000].map { |timeout_ms| Ripr::Engine::Child.call(timeout_ms:) { { "limit" => Process.getrlimit(:CPU).first } } }
+    expect(limits).to eq([{ "limit" => 60 }, { "limit" => 300 }])
+  end
+
   it "assigns each concurrent worker a distinct database slot and reuses slots for pending tasks" do
     tasks = [1, 2, 3, 4].freeze
     result = Ripr::Engine::Child.batch(tasks, jobs: 2, timeout: ->(_) { 1000 }) do |_task, slot|
