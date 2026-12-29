@@ -143,6 +143,7 @@ module Ripr
       end
 
       config = Config.load(command == "list" ? @overrides.merge(dry_run: true) : @overrides)
+      Snapshot.ignored_variables = config[:ignore_env]
       return watch(command, config) if @watch
 
       if command == "merge"

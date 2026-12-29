@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `ignore_env` in `.ripr.yml` lists environment variables that do not affect the tests. A change of these variables does not discard cached results. The warning about changed inputs mentions this setting.
+
 ## 0.11.0 — 2026-12-29
 
 ### Added

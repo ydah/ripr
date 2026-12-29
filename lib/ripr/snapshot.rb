@@ -65,6 +65,11 @@ module Ripr
     end
     private_constant :SharedLists
 
+    class << self
+      # Name patterns of the variables that the project declares to have no effect on its tests.
+      attr_writer :ignored_variables
+    end
+
     def self.environment_hash(root: Dir.pwd)
       Digest::SHA256.hexdigest(Marshal.dump(environment(root).sort))
     end
@@ -80,7 +85,10 @@ module Ripr
     def self.environment(root)
       roots = [root, ENV.fetch("PWD", root)].uniq.select { |path| File.identical?(path, root) }.map { |path| Regexp.escape(path.b) }
       in_project = Regexp.new("(?:#{roots.join('|')})(?=[/:]|\\z)".b, Regexp::NOENCODING)
-      ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }.transform_values { |value| value.b.gsub(in_project, ".") }
+      variables = ENV.reject do |name, _value|
+        SESSION_VARIABLES.match?(name) || @ignored_variables&.any? { |pattern| File.fnmatch?(pattern, name) }
+      end
+      variables.transform_values { |value| value.b.gsub(in_project, ".") }
     end
     private_class_method :environment
 

@@ -454,7 +454,8 @@ module Ripr
         return if changed.empty? || !@config[:only].empty?
 
         @warnings << "no earlier results were reused, because these inputs changed: " \
-                     "#{changed.first(5).join(', ')}#{" and #{changed.size - 5} more" if changed.size > 5}"
+                     "#{changed.first(5).join(', ')}#{" and #{changed.size - 5} more" if changed.size > 5}" \
+                     "#{'; list variables that do not affect the tests in ignore_env' if changed.any? { |name| name.start_with?('$') }}"
       end
 
       def execute_selection(selection, adapter, worker_config, boot_ms, &)

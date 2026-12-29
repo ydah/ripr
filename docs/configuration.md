@@ -49,6 +49,7 @@ samples: true
 | `static` | `false` | Run supported load-time mutations. |
 | `typecheck` | none | `sorbet` or `rbs`. |
 | `skip_failing_tests` | `false` | Continue without the tests that fail in the baseline. Same as `--skip-failing-tests`. |
+| `ignore_env` | none | Names of environment variables that do not affect the tests, such as `[BUILD_LABEL, "MY_TOOL_*"]`. A change of these variables does not discard cached results. Patterns use `File.fnmatch` syntax. |
 
 Unknown keys are rejected so that typos fail fast.
 

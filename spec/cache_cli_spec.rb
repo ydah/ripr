@@ -76,7 +76,7 @@ RSpec.describe "incremental ripr commands" do
       message = "no earlier results were reused, because these inputs changed: "
       warned = lambda do |*arguments, env: {}|
         report, error = command(directory, *arguments, env:)
-        [report.dig("run", "metrics", "reused").positive?, error[/#{message}(.*)/, 1]]
+        [report.dig("run", "metrics", "reused").positive?, error[/#{message}([^;\n]*)/, 1]]
       end
       expect(warned.call).to eq([false, nil])
       expect(warned.call(env: { "PROJECT_TOKEN" => "secret-value" })).to eq([false, "$PROJECT_TOKEN"])
@@ -89,6 +89,20 @@ RSpec.describe "incremental ripr commands" do
       source = File.join(directory, "lib/sample.rb")
       File.write(source, File.read(source).sub("price * 0.9", "price * 0.8"))
       expect(warned.call("--timeout-base", "9000").last).to be_nil
+    end
+  end
+
+  it "keeps the results when a variable changes that the project ignores" do
+    with_project do |directory|
+      File.write(File.join(directory, ".ripr.yml"), "ignore_env: [MY_TOOL_*]\n")
+      command(directory)
+      report, error = command(directory, env: { "MY_TOOL_LABEL" => "1" })
+      expect(report.dig("run", "metrics")).to include("reused" => be_positive, "baseline_reused" => true)
+      expect(error).not_to include("no earlier results were reused")
+
+      report, error = command(directory, env: { "OTHER_LABEL" => "1" })
+      expect(report.dig("run", "metrics", "reused")).to eq(0)
+      expect(error).to include("inputs changed: $OTHER_LABEL; list variables that do not affect the tests in ignore_env")
     end
   end
 

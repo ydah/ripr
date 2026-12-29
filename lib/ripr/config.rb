@@ -7,7 +7,7 @@ require_relative "core/operators"
 module Ripr
   class Config
     YAML_KEYS = %w[include exclude critical framework tests scope jobs operators arid_callees thresholds timeout samples
-                   boot rails static typecheck skip_failing_tests].freeze
+                   boot rails static typecheck skip_failing_tests ignore_env].freeze
     DEFAULTS = {
       include: ["lib/**/*.rb"], exclude: ["lib/**/version.rb", "lib/generators/**/templates/**/*"], critical: [],
       framework: "auto", tests: nil,
@@ -17,7 +17,7 @@ module Ripr
       reporters: ["text"], report_dir: ".ripr/report", since: nil, only: [], full: false,
       dry_run: false, fail_on_survived: false, verify_not_infected: false, verify_killed: false, seed: 0, boot: nil, rails: false,
       include_tests_diff: false, static: false, call_graph_reuse: true, kill_matrix: false, time_budget: nil, typecheck: nil,
-      mutants_per_line: nil, skip_failing_tests: false,
+      mutants_per_line: nil, skip_failing_tests: false, ignore_env: [],
       profile: false, reach_map: nil, reach_map_files: [], baseline_runs: 1, shard: nil, shard_plan: nil
     }.freeze
 
@@ -85,7 +85,7 @@ module Ripr
         raise ArgumentError, "baseline-runs must be a positive integer"
       end
 
-      %i[include exclude critical arid_callees operators reporters only reach_map_files].each do |key|
+      %i[include exclude critical arid_callees operators reporters only reach_map_files ignore_env].each do |key|
         raise ArgumentError, "#{key} must be a list of strings" unless self[key].is_a?(Array) && self[key].all?(String)
       end
       unmatched = self[:critical].select { |pattern| Dir.glob(pattern).empty? }

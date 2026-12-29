@@ -303,6 +303,24 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "ignores the listed environment variables from the plan to the run after the merge" do
+    with_project do |directory|
+      File.write(File.join(directory, ".ripr.yml"), "ignore_env: [LABEL]\n")
+      git(directory, "add", ".ripr.yml")
+      commit(directory)
+      command(directory, "shard-plan", "2", env: { "LABEL" => "plan" })
+      %w[1 2].each do |index|
+        command(directory, "--shard", "#{index}/2", "--report-dir", ".ripr/shard-#{index}", env: { "LABEL" => index })
+      end
+      command(directory, "merge", ".ripr/shard-1/shard.json", ".ripr/shard-2/shard.json", env: { "LABEL" => "merge" })
+      output, error = command(directory, "--reporter", "agent", env: { "LABEL" => "after" })
+      expect(JSON.parse(output).dig("run", "metrics", "reused")).to be_positive, error
+
+      _, error = command(directory, "--shard", "1/2", env: { "OTHER" => "1" }, exit_code: 1)
+      expect(error).to include("shard plan does not match")
+    end
+  end
+
   it "preserves the existing merge when external RSpec options change after sharding" do
     spec = <<~RUBY
       require_relative "../lib/subject"
