@@ -6,6 +6,10 @@
 
 - `ignore_env` in `.ripr.yml` lists environment variables that do not affect the tests. A change of these variables does not discard cached results. The warning about changed inputs mentions this setting.
 
+### Fixed
+
+- `shard-plan` works when a test file or helper calls `Dir.glob` with a block while it loads, for example to load all support files. It stopped with an error before.
+
 ## 0.11.0 — 2026-12-29
 
 ### Added

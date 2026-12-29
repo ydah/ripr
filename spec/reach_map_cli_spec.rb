@@ -365,6 +365,24 @@ RSpec.describe "ripr reach-map" do
     end
   end
 
+  it "records the files that a boot glob gives to a block before the block changes them" do
+    files = { ".gitignore" => "/generated/\n", "boot.rb" => "Dir.glob('generated/*') { |path| File.delete(path) }\n",
+              "lib/sample.rb" => source, "test/sample_test.rb" => test_code }
+    with_project(files) do |directory|
+      FileUtils.mkdir_p(File.join(directory, "generated"))
+      reads = [%w[one.txt], %w[one.txt], %w[two.txt]].map do |names|
+        names.each { |name| File.write(File.join(directory, "generated", name), "") }
+        _, error, status = capture(directory, "--boot", "boot.rb")
+        expect(status.exitstatus).to eq(0), error
+        map = JSON.parse(File.read(artifact(directory)))
+        expect(map.fetch("opaque_load")).to be(false)
+        map.fetch("load_reads")
+      end
+      expect(reads[1]).to eq(reads[0])
+      expect(reads[2]).not_to eq(reads[0])
+    end
+  end
+
   it "marks boot reads that return file metadata as opaque" do
     with_project("boot.rb" => "File.stat('lib/sample.rb')\n", "lib/sample.rb" => source, "test/sample_test.rb" => test_code) do |directory|
       _, error, status = capture(directory, "--boot", "boot.rb")
@@ -375,7 +393,7 @@ RSpec.describe "ripr reach-map" do
   end
 
   {
-    "yields a match" => "Dir.glob('input.txt') { break ['value'] }",
+    "yields too many matches" => "Dir.glob(['input.txt'] * 1_025) { break ['value'] }",
     "returns too many matches" => "Dir.glob(['input.txt'] * 1_025)"
   }.each do |operation, glob|
     it "marks a boot glob that #{operation} as opaque" do

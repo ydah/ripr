@@ -103,6 +103,7 @@ module Ripr
         @compiled_ruby_inputs = {}
         @opaque_load = false
         @load_reads = Digest::SHA256.new
+        @block_globs = []
         @load_read_count = 0
         @load_bytes = 0
         @unresolved_files = $LOADED_FEATURES.filter_map { |path| @graph.source_path(path) }.to_h { |path| [path, true] }
@@ -367,8 +368,12 @@ module Ripr
         owner_thread = Thread.current
         traces = []
         queries.each do |query|
-          trace = TracePoint.new(:return) do |event|
-            observe_effect(event, loading) if Thread.current.equal?(owner_thread)
+          trace = TracePoint.new(*(loading && query.name == :glob ? %i[call return] : %i[return])) do |event|
+            next unless Thread.current.equal?(owner_thread)
+            next list_block_glob(event) if event.event == :call
+
+            @block_glob = (@block_globs.pop if event.method_id == :glob && event.return_value.nil?)
+            observe_effect(event, loading)
           end
           traces << trace
           trace.enable(target: query)
@@ -552,6 +557,7 @@ module Ripr
 
       def record_load_read(event)
         value = event.return_value
+        value = @block_glob if event.event == :return && event.method_id == :glob && value.nil?
         @load_read_count += 1
         if @load_read_count > MAX_LOAD_INPUTS || !scalar_file_value?(value) || (event.method_id == :glob && !value.is_a?(Array))
           record_opaque_load(event)
@@ -565,6 +571,16 @@ module Ripr
         else
           @load_reads << input
         end
+      end
+
+      # With a block, Dir.glob returns nil, so the same arguments list the files before the block can change them.
+      def list_block_glob(event)
+        return unless event.binding.eval("block_given?", __FILE__, __LINE__)
+
+        pattern, flags, base, sort = %i[pattern flags base sort].map { |name| event.binding.local_variable_get(name) }
+        @block_globs << Dir.glob(pattern, flags, base:, sort:)
+      rescue StandardError
+        @block_globs << nil
       end
 
       def scalar_file_value?(value)

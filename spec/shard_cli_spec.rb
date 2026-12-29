@@ -561,6 +561,28 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "compares the files that Dir.glob gives to a block during test loading" do
+    with_project do |directory|
+      FileUtils.mkdir_p([File.join(directory, "test/support"), File.join(directory, "data")])
+      File.write(File.join(directory, ".git/info/exclude"), "data/\n")
+      File.write(File.join(directory, "data/one.txt"), "")
+      File.write(File.join(directory, "test/support/helper.rb"), "LOW = 5\n")
+      test = File.join(directory, "test/subject_test.rb")
+      load = <<~RUBY
+        Dir.glob("support/**/*.rb", base: __dir__) { |path| require_relative path }
+        Dir.glob("data/*") { |path| path }
+      RUBY
+      File.write(test, File.read(test).sub("\nclass", "\n#{load}\nclass").sub("low?(5)", "low?(LOW)"))
+      commit(directory)
+      command(directory, "shard-plan", "2")
+      command(directory, "--shard", "1/2")
+
+      File.write(File.join(directory, "data/two.txt"), "")
+      _, error = command(directory, "--shard", "1/2", exit_code: 1)
+      expect(error).to include("shard plan does not match loaded tests")
+    end
+  end
+
   it "leaves reserved outputs and existing non-plan files intact" do
     with_project do |directory|
       source = File.join(directory, "lib/subject.rb")
