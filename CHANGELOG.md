@@ -10,6 +10,8 @@
 
 - `shard-plan` works when a test file or helper calls `Dir.glob` with a block while it loads, for example to load all support files. It stopped with an error before.
 - After an update of `Gemfile.lock` by Bundler, only the next run repeats all mutations. If the gems were in a directory such as `vendor/bundle`, the run after it also repeated them.
+- An RSpec status file in `spec/`, such as `spec/examples.txt`, and ignored logs and temporary files in the test directories no longer discard cached results. Before, all mutations ran again after each run of `rspec`, or in every run if the tests wrote a log. `shard-plan` and `reach-map` also work if the tests write such a log.
+- A run in a coding agent and a run in a terminal reuse the results of each other.
 
 ## 0.11.0 — 2026-12-29
 

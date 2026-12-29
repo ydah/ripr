@@ -49,6 +49,13 @@ module Ripr
       path_entries("ls-files", "--cached", "--others", "--exclude-standard", "-z")
     end
 
+    # The files in these directories that Git ignores. Empty outside a repository.
+    def ignored_files(*directories)
+      path_entries("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", *directories)
+    rescue Error, SystemCallError
+      []
+    end
+
     # The tracked files of the project with uncommitted changes, and a digest of each. Returns nil outside a repository.
     def modified_files
       path_entries("diff", "--relative", "--name-only", "-z").uniq.to_h do |path|

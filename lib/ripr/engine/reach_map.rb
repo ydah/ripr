@@ -87,7 +87,7 @@ module Ripr
 
         @sources = sources.to_h { |path, source| [relative_input(path), digest(source)] }
         @boot = config[:boot]
-        @test_inputs = glob_fingerprints(@test_patterns)
+        @test_inputs = test_fingerprints
         @boot_inputs = boot_fingerprints
         @external_inputs = self.class.external_fingerprints
         @runtime = { "ruby" => RUBY_DESCRIPTION, "platform" => RUBY_PLATFORM, "prism" => Prism::VERSION,
@@ -265,7 +265,7 @@ module Ripr
       end
 
       def stable_inputs?
-        Dir.pwd == @root && @sources == fingerprints(@sources.keys) && glob_fingerprints(@test_patterns) == @test_inputs &&
+        Dir.pwd == @root && @sources == fingerprints(@sources.keys) && test_fingerprints == @test_inputs &&
           boot_fingerprints == @boot_inputs && self.class.external_fingerprints == @external_inputs
       end
 
@@ -676,6 +676,11 @@ module Ripr
 
       def glob_fingerprints(patterns)
         fingerprints(Dir.glob(patterns, File::FNM_DOTMATCH, base: @root))
+      end
+
+      def test_fingerprints
+        files = Dir.glob(@test_patterns, File::FNM_DOTMATCH, base: @root)
+        fingerprints(files - ResultCache.ignored_logs(files))
       end
 
       def boot_fingerprints

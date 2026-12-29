@@ -18,10 +18,11 @@ module Ripr
       RUBY_LIBRARY_DIRS = %w[rubylibdir rubyarchdir sitelibdir sitearchdir vendorlibdir vendorarchdir].freeze
       SCOPE_SETTINGS = %i[include exclude tests framework operators arid_callees samples seed static boot rails].freeze
       STARTED_AT = Time.now
+      OUTPUT_PATHS = %r{(?:\A|/)(?:log|tmp)/|\.log\z}
       # Workers have their own temporary directories inside this one. A path can use the real name of the directory or a link to it.
       TEMPORARY_DIRECTORY = File.realpath(Dir.tmpdir)
       TEMPORARY_PREFIXES = [Dir.tmpdir, TEMPORARY_DIRECTORY].uniq.map { |path| "#{path}/" }.freeze
-      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
+      private_constant :RUBY_LIBRARY_DIRS, :SCOPE_SETTINGS, :STARTED_AT, :OUTPUT_PATHS, :TEMPORARY_DIRECTORY, :TEMPORARY_PREFIXES
 
       attr_reader :scope, :env_hash, :baseline_env_hash, :source_hash, :test_hashes, :previous, :graph, :reuse_hash, :graph_context,
                   :changed_inputs
@@ -57,7 +58,9 @@ module Ripr
         lockfiles << Bundler.default_lockfile.to_s.delete_prefix(project_root) if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         required = self.class.required_features(project_root)
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
-        auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
+        files = Dir.glob("{test,spec}/**/*")
+        files -= test_outputs(files, framework)
+        auxiliary = (files + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
           File.file?(path) && !test_files.include?(path)
         end
         dependencies = auxiliary.sort.to_h do |path|
@@ -288,6 +291,12 @@ module Ripr
         end.sort.to_h
       end
 
+      # Tests write these files, for example in the dummy application of a Rails engine.
+      def self.ignored_logs(files)
+        logs = files.grep(OUTPUT_PATHS)
+        logs.empty? ? logs : logs & Git.new.ignored_files("test", "spec")
+      end
+
       def self.required_features(project_root)
         installed = installed_feature_prefixes
         $LOADED_FEATURES.filter_map do |path|
@@ -382,6 +391,13 @@ module Ripr
           [name, data[name]&.transform_keys { |path| path.sub(%r{\A#{Regexp.escape(data['root'])}(?=/)}) { Dir.pwd } }]
         end
         data.slice("scope", "version", "mutants", "inputs").merge(inputs)
+      end
+
+      # Files that change with each test run.
+      def test_outputs(files, framework)
+        logs = self.class.ignored_logs(files)
+        status = ::RSpec.configuration.example_status_persistence_file_path if framework == "rspec" && defined?(::RSpec::Core)
+        status ? [*logs, File.expand_path(status).delete_prefix("#{Dir.pwd}/")] : logs
       end
 
       # Every part of the test files that can change the tests of other files.

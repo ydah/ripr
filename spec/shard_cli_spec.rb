@@ -583,6 +583,22 @@ RSpec.describe "ripr shared shard plan" do
     end
   end
 
+  it "plans and runs shards when the tests write an ignored log" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "test/log"))
+      File.write(File.join(directory, ".git/info/exclude"), "log/\n")
+      test = File.join(directory, "test/subject_test.rb")
+      setup = "def setup = File.write('test/log/test.log', rand.to_s, mode: 'a')"
+      File.write(test, File.read(test).sub("< Minitest::Test\n", "\\0  #{setup}\n"))
+      commit(directory)
+      command(directory, "shard-plan", "2")
+      command(directory, "--shard", "1/2")
+      expect(File.size(File.join(directory, "test/log/test.log"))).to be_positive
+      command(directory, "--shard", "2/2")
+      command(directory, "reach-map")
+    end
+  end
+
   it "leaves reserved outputs and existing non-plan files intact" do
     with_project do |directory|
       source = File.join(directory, "lib/subject.rb")

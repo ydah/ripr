@@ -106,6 +106,40 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "keeps the results when the tests write an ignored log, but not when a tracked file changes" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "test/log"))
+      File.write(File.join(directory, ".gitignore"), "test/log/test.log\n")
+      File.write(File.join(directory, "test/log/tracked.log"), "1\n")
+      test = File.join(directory, "test/sample_test.rb")
+      setup = "def setup = File.write('test/log/test.log', rand.to_s, mode: 'a')"
+      File.write(test, File.read(test).sub("< Minitest::Test\n", "\\0  #{setup}\n"))
+      git(directory, "add", ".")
+      reused = -> { command(directory).first.dig("run", "metrics", "reused") }
+      expect(reused.call).to eq(0)
+      expect(File.size(File.join(directory, "test/log/test.log"))).to be_positive
+      expect(reused.call).to be_positive
+
+      File.write(File.join(directory, "test/log/tracked.log"), "2\n")
+      expect(reused.call).to eq(0)
+    end
+  end
+
+  it "keeps the results when RSpec updates its status file" do
+    with_project do |directory|
+      FileUtils.mkdir_p(File.join(directory, "spec"))
+      File.write(File.join(directory, "spec/sample_spec.rb"), <<~RUBY)
+        require_relative "../lib/sample"
+        RSpec.configure { |config| config.example_status_persistence_file_path = "spec/examples.txt" }
+        RSpec.describe(Sample) { it("rejects a child") { expect(Sample.adult?(17)).to be(false) } }
+      RUBY
+      reused = -> { command(directory, "--framework", "rspec").first.dig("run", "metrics", "reused") }
+      reused.call
+      File.write(File.join(directory, "spec/examples.txt"), "example_id | status | run_time |\n")
+      expect(reused.call).to be_positive
+    end
+  end
+
   it "starts a new worktree with the results of the main one and runs the tests there on the original code" do
     Dir.mktmpdir("ripr-worktree") do |parent|
       with_project do |project|
@@ -769,7 +803,7 @@ RSpec.describe "incremental ripr commands" do
   it "reuses results when only variables of the session or CI run change" do
     with_project do |directory|
       session = lambda do |id|
-        %w[OLDPWD SHLVL TMUX_PANE GHOSTTY_SURFACE_ID TERM_SESSION_ID CLAUDE_CODE_SESSION_ID GITHUB_RUN_ID GITHUB_SHA GITHUB_ENV
+        %w[OLDPWD SHLVL TMUX_PANE GHOSTTY_SURFACE_ID TERM_SESSION_ID CLAUDE_CODE_SESSION_ID AI_AGENT GITHUB_RUN_ID GITHUB_SHA GITHUB_ENV
            ACTIONS_RUNTIME_TOKEN RUNNER_TRACKING_ID HCA_CLOUD_PROVIDER SGX_AESM_ADDR INVOCATION_ID HOSTNAME CIRCLE_BUILD_NUM
            CI_JOB_ID CI_COMMIT_SHA CI_REPOSITORY_URL GITLAB_USER_ID BUILDKITE_JOB_ID TRAVIS_BUILD_ID BUILD_NUMBER GIT_COMMIT
            RIPR_ACTION_SINCE]
