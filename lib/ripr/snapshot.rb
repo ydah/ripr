@@ -65,8 +65,12 @@ module Ripr
     end
     private_constant :SharedLists
 
-    def self.environment_hash
-      Digest::SHA256.hexdigest(Marshal.dump(ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }.sort))
+    # Paths in the project count relative to it, so that the hash is the same in each worktree.
+    def self.environment_hash(root: Dir.pwd)
+      roots = [root, ENV.fetch("PWD", root)].uniq.select { |path| File.identical?(path, root) }.map { |path| Regexp.escape(path.b) }
+      in_project = Regexp.new("(?:#{roots.join('|')})(?=[/:]|\\z)".b, Regexp::NOENCODING)
+      variables = ENV.reject { |name, _value| SESSION_VARIABLES.match?(name) }
+      Digest::SHA256.hexdigest(Marshal.dump(variables.transform_values { |value| value.b.gsub(in_project, ".") }.sort))
     end
 
     def self.feature_fingerprint(path, root: Dir.pwd, resolved: File.realpath(path), content_digest: nil)

@@ -71,6 +71,40 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "starts a new worktree with the results of the main one and runs the tests there on the original code" do
+    Dir.mktmpdir("ripr-worktree") do |parent|
+      with_project do |project|
+        directory = File.join(File.realpath(parent), "main (1)")
+        FileUtils.cp_r(project, directory)
+        test = File.join(directory, "test/sample_test.rb")
+        File.write(test, File.read(test).sub("class ", "require_relative \"support/config\"\nclass ")
+                                    .sub("< Minitest::Test", "\\0\n  def setup = File.read(\"local.txt\")"))
+        FileUtils.mkdir_p(File.join(directory, "test/support"))
+        File.write(File.join(directory, "test/support/config.rb"), "CONFIG = 1\n")
+        File.write(File.join(directory, ".gitignore"), ".ripr/\nlocal.txt\n")
+        git(directory, "add", ".")
+        git(directory, "commit", "-qm", "worktrees")
+        File.write(File.join(directory, "local.txt"), "")
+        run = lambda do |path|
+          report, = command(path, "--jobs", "1", env: { "PWD" => path, "PROJECT_HOME" => "#{path}/lib" })
+          [report.fetch("run").fetch("metrics").values_at("reused", "baseline_tests_run"), report.fetch("summary")]
+        end
+        (none, tests), summary = run.call(directory)
+        expect([none, tests]).to match([0, be_positive])
+
+        first, second = %w[first second].map do |name|
+          File.join(File.realpath(parent), name).tap { |path| git(directory, "worktree", "add", "-q", "--detach", path) }
+        end
+        FileUtils.cp(File.join(directory, "local.txt"), first)
+        expect(run.call(first)).to match([[be_positive, tests], summary])
+        expect(run.call(first)).to match([[be_positive, 0], summary])
+
+        _, error = command(second, "--jobs", "1", expected: 4)
+        expect(error).to include("local.txt")
+      end
+    end
+  end
+
   it "reuses results when a test loads a temporary Ruby file, and names a deleted file of the project" do
     with_project do |directory|
       write_test = lambda do |path|

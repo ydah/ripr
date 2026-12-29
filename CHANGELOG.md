@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- The first run in a new Git worktree reuses the results of the main worktree. It runs the tests again on the original code first. This also works after you move or copy the project directory. Runs with `--boot` or `--rails` are not included.
+
 ### Fixed
 
 - `shard-plan` works when a test file opens a fixture with a block while it loads, as `YAML.load_file` does, or makes a temporary directory. It stopped with an error before. A test that opens a fixture in this way no longer runs again in each shard.

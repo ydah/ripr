@@ -56,6 +56,8 @@ Unknown keys are rejected so that typos fail fast.
 
 Ignore `.ripr/` in Git. It holds the result cache, reports, reach maps, and shard plans. Track `ripr.accepted.yml`, which records [accepted equivalent mutations](results.md#equivalent-mutations).
 
+The first run in a new Git worktree starts with the results of the main worktree. It runs the tests again on the original code, because files that Git ignores can differ, and then reuses the results of mutations if the tests run the same code with the same values as before. Runs with `--boot` or `--rails` do not share results between worktrees.
+
 ## Inline exclusions
 
 Accept mutations on one line with a comment. List operators separated by spaces or commas, or none to cover every operator. The text after `--` is recorded as the reason.

@@ -5,6 +5,7 @@ require "json"
 require "rbconfig"
 require "time"
 require "tmpdir"
+require_relative "../git"
 require_relative "../snapshot"
 require_relative "../literal_products"
 require_relative "../core/reuse_planner"
@@ -38,7 +39,7 @@ module Ripr
         @setup_inputs = setup_inputs
         @hashed_paths = (sources.keys + test_files).map { |path| File.expand_path(path) }
         cacheable = @load_inputs_stable && (!booted || (boot_digest && !shared_baseline))
-        @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : @snapshot.read
+        @previous = config[:full] || !cacheable || shared_baseline || @repeated_baseline ? {} : read_previous
         @previous = {} if @previous.key?("shard_inputs") && !matching_shard_inputs?(@previous["shard_inputs"])
         @previous = {} if !@previous.empty? && !self.class.current_load_inputs?(@previous["test_load_inputs"])
         discard_stale_worker_results
@@ -50,8 +51,8 @@ module Ripr
           lockfiles << File.join(Dir.home, ".rspec")
           lockfiles << File.join(File.expand_path(ENV.fetch("XDG_CONFIG_HOME", "~/.config")), "rspec", "options")
         end
-        lockfiles << Bundler.default_lockfile.to_s if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         project_root = "#{Dir.pwd}/"
+        lockfiles << Bundler.default_lockfile.to_s.delete_prefix(project_root) if defined?(Bundler) && ENV["BUNDLE_GEMFILE"]
         required = self.class.required_features(project_root)
         observed = setup_inputs.transform_keys { |path| path.delete_prefix(project_root) }
         auxiliary = (Dir.glob("{test,spec}/**/*") + lockfiles + (required.keys - sources.keys) + observed.keys).uniq.select do |path|
@@ -64,7 +65,7 @@ module Ripr
           [path, checksum]
         end
         settings = config.to_h.slice(:operators, :arid_callees, :tests, :samples, :seed, :static)
-        context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Dir.pwd, Prism::VERSION, framework,
+        context = [VERSION, RUBY_ENGINE, RUBY_VERSION, RUBY_PLATFORM, Prism::VERSION, framework,
                    settings, dependencies, @test_setup_inputs, ENV.fetch("RIPR_LOADER", nil), ENV.fetch("SPEC_OPTS", nil),
                    environment_hash]
         context << boot_digest if booted && !shared_baseline
@@ -92,6 +93,8 @@ module Ripr
         return if @config[:kill_matrix] && record.is_a?(Hash) && record["status"] == "killed" && !record.key?("killers")
 
         return if record.is_a?(Hash) && record["undiagnosed"]
+
+        return if @moved && !same_observations?(record, mutant, probe)
 
         env_hash = same_coverage?(record, mutant) ? record["env_hash"] : @env_hash
         exact = Core::ReusePlanner.reusable?(record, mutant, env_hash:, test_hashes: @test_hashes)
@@ -170,7 +173,7 @@ module Ripr
             env_hash: @env_hash, test_hashes: @test_hashes, reuse_hash: @reuse_hash, graph_context: @graph_context
           )
         end
-        snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "env_hash" => @env_hash,
+        snapshot = @previous.slice("shard_inputs").merge("version" => Snapshot::VERSION, "root" => Dir.pwd, "env_hash" => @env_hash,
                                                          "source_hash" => @source_hash, "test_hashes" => @test_hashes,
                                                          "mutants" => records, "baseline" => baseline, "metrics" => metrics,
                                                          "test_load_inputs" => (@load_inputs_stable ? test_load_inputs : nil),
@@ -183,7 +186,7 @@ module Ripr
         records = results.to_h { |result| [result.fetch("full_id"), snapshot_record(result, baseline, **hashes)] }
         data = context.slice("env_hash", "source_hash", "test_hashes")
         snapshot = Snapshot.new(scope: context.fetch("scope"))
-        snapshot.write(data.merge("version" => Snapshot::VERSION, "mutants" => records, "baseline" => baseline,
+        snapshot.write(data.merge("version" => Snapshot::VERSION, "root" => Dir.pwd, "mutants" => records, "baseline" => baseline,
                                   "metrics" => metrics, "shard_inputs" => inputs, "test_load_inputs" => {},
                                   "worker_load_inputs" => worker_load_inputs))
       end
@@ -193,9 +196,8 @@ module Ripr
         record = result.merge("env_hash" => env_hash, "reuse_hash" => reuse_hash, "tests" => test_hashes.slice(*files),
                               "recorded_at" => Time.now.utc.iso8601)
         record.delete("branch_condition")
-        return record unless graph_context && result["dependency_hashes"]
-
-        record.merge("graph_context" => graph_context, "observation_hash" => observation_hash(result, baseline.fetch("probe")))
+        record["observation_hash"] = observation_hash(result, baseline["probe"]) if baseline["probe"]
+        graph_context && result["dependency_hashes"] ? record.merge("graph_context" => graph_context) : record
       end
 
       def self.observation_hash(mutant, probe)
@@ -322,11 +324,38 @@ module Ripr
         same_tests?(record, mutant)
       end
 
+      # A path can change what the code does, so the tests must also observe the same at the mutated expression.
+      def same_observations?(record, mutant, probe)
+        probe && record.is_a?(Hash) && same_tests?(record, mutant) &&
+          record["observation_hash"] == self.class.observation_hash(mutant, probe)
+      end
+
       def same_tests?(record, mutant)
         return false if [record, mutant].any? { |entry| entry["load_reached"] }
 
         before, now = [record, mutant].map { |entry| entry["covering_tests"].to_a.map { |test| test.values_at("id", "file") }.sort }
         !now.empty? && before == now && now.all? { |_id, file| record["tests"].is_a?(Hash) && record["tests"].key?(file) }
+      end
+
+      # A new worktree starts with the results of the main one.
+      def read_previous
+        data = @snapshot.read
+        if data.empty? && !File.exist?(Snapshot::PATH) && (directory = Git.new.main_worktree)
+          data = Snapshot.new(File.join(directory, Snapshot::PATH), scope: @scope).read
+        end
+        data.empty? || data["root"] == Dir.pwd ? data : move(data)
+      end
+
+      # Files that Git ignores can differ between directories, so the tests run again on the original code. Only the results of
+      # mutations stay, if the same tests reach them.
+      def move(data)
+        return {} if !data["root"].is_a?(String) || data.key?("shard_inputs")
+
+        @moved = true
+        inputs = %w[test_load_inputs worker_load_inputs].to_h do |name|
+          [name, data[name]&.transform_keys { |path| path.sub(%r{\A#{Regexp.escape(data['root'])}(?=/)}) { Dir.pwd } }]
+        end
+        data.slice("scope", "version", "mutants").merge(inputs)
       end
 
       # Every part of the test files that can change the tests of other files.
@@ -345,7 +374,7 @@ module Ripr
           contained = TestDeclarations.contained_loads(source, path:, uses:)
           contained ? loads.concat(contained) : rest[path] = Digest::SHA256.hexdigest(TestDeclarations.setup_source(source))
         end
-        inputs.merge("loads" => loads.uniq.sort)
+        inputs.merge("loads" => loads.map { |feature| feature.sub(%r{\A#{Regexp.escape(Dir.pwd)}(?=/)}, ".") }.uniq.sort)
       end
 
       def matching_shard_inputs?(inputs)

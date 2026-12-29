@@ -24,6 +24,14 @@ module Ripr
       execute("rev-parse", "--show-prefix").chomp.force_encoding(Encoding::UTF_8)
     end
 
+    # The directory of this project in the main worktree. Returns nil outside a repository.
+    def main_worktree
+      path = execute("worktree", "list", "--porcelain")[/\Aworktree (.+)$/, 1]
+      File.join(path.force_encoding(Encoding::UTF_8), project_prefix) if path
+    rescue Error, SystemCallError
+      nil
+    end
+
     def merge_base(ref)
       execute("merge-base", "--", ref, "HEAD").strip
     end
