@@ -76,6 +76,28 @@ RSpec.describe "test framework adapters" do
     expect(result.fetch("commands")).to eq(["`"])
   end
 
+  it "loads the files of RSpec before the workers start" do
+    source = <<~RUBY
+      RSpec.describe "matchers and mocks" do
+        it "passes" do
+          list = instance_double(Array, size: 2)
+          allow(list).to receive_messages(first: 1)
+          expect([list.size, list.first]).to contain_exactly(a_kind_of(Integer), be_between(1, 2))
+          expect(list).to have_received(:size)
+        end
+        it("fails") { expect([1, 2]).to eq([1, 3]) }
+      end
+    RUBY
+    result = isolated_adapter("rspec", source, <<~RUBY)
+      adapter = Ripr::Integration::RSpec.new([file]).load.tap(&:prepare_workers)
+      loaded = $LOADED_FEATURES.dup
+      outcome = adapter.run
+      puts JSON.generate("failures" => outcome.fetch("failures").size, "loaded" => $LOADED_FEATURES - loaded)
+    RUBY
+
+    expect(result).to eq("failures" => 1, "loaded" => [])
+  end
+
   it "reports RSpec failures and errors raised outside examples" do
     source = <<~RUBY
       RSpec.describe "failures" do

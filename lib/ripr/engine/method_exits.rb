@@ -99,6 +99,11 @@ module Ripr
       end
       private_class_method :resolve_target, :loaded_owner
 
+      # The first trace of :rescue makes Ruby visit all methods in memory. Without this, every forked worker does that again.
+      def self.prepare_workers
+        TracePoint.new(:rescue) { nil }.enable { nil }
+      end
+
       def self.observe(targets, &)
         return [yield, {}.freeze] if targets.empty?
 

@@ -6,6 +6,10 @@
 
 - If ripr cannot reuse any earlier result, a warning names what changed, such as an environment variable, `Gemfile.lock`, a test helper, or a setting. The values are not shown.
 
+### Changed
+
+- Runs with many surviving mutations are faster. In a sample project with 1,785 mutations, a complete run takes about 30% less time. Each worker process repeated work that ripr now does once.
+
 ## 0.10.0 — 2026-12-29
 
 ### Added

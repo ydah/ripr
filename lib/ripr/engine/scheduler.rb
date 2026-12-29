@@ -613,6 +613,7 @@ module Ripr
 
         targets = @targets.call.slice(*survivors.map { |mutant| mutant.fetch("subject") }.uniq)
         jobs = survivors.select { |mutant| targets.key?(mutant.fetch("subject")) || ImplicitReturns.site(mutant) }
+        MethodExits.prepare_workers unless jobs.empty?
         originals = stable_exits(jobs, targets, adapter)
         trials = jobs.filter_map do |mutant|
           baseline = originals[mutant.fetch("test_ids")]

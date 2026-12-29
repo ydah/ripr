@@ -72,11 +72,15 @@ module Ripr
       end
       private :summarize
 
-      # RSpec loads these on the first failure, which would happen again in every forked worker.
+      # RSpec loads these on the first use of a matcher or the first failure, which would happen again in every forked worker.
       def prepare_workers
+        require "rspec/core/profiler"
+        %w[RSpec::Mocks RSpec::Mocks::Matchers RSpec::Matchers::BuiltIn].each do |name|
+          namespace = Object.const_get(name) if Object.const_defined?(name)
+          namespace&.constants&.each { |constant| namespace.const_get(constant) if namespace.autoload?(constant) }
+        end
         return unless defined?(::RSpec::Matchers::BuiltIn)
 
-        %i[ContainExactly OperatorMatcher Eq].each { |name| ::RSpec::Matchers::BuiltIn.const_get(name) }
         %w[pp io/console rspec/support/differ rspec/support/hunk_generator].each { |feature| require feature }
       rescue LoadError, NameError
         nil
