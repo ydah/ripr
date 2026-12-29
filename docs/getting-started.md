@@ -13,14 +13,14 @@ ripr runs on CRuby 3.3 or later on Linux or macOS. Your project needs a Minitest
 Add ripr to your project's Gemfile and run `bundle install`.
 
 ```ruby
-gem "ripr", "~> 0.10", group: :test, require: false
+gem "ripr", "~> 0.11", group: :test, require: false
 ```
 
 If your project also supports Ruby versions older than 3.3, keep ripr out of the main Gemfile, because `bundle install` would fail on these versions. Add a second Gemfile, for example `gemfiles/ripr.gemfile`:
 
 ```ruby
 eval_gemfile "../Gemfile"
-gem "ripr", "~> 0.10", require: false
+gem "ripr", "~> 0.11", require: false
 ```
 
 Then select it with `BUNDLE_GEMFILE`:
