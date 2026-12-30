@@ -466,7 +466,7 @@ module Ripr
 
       # The only value that the condition around this site had in the baseline, or nil.
       def constant_condition(site)
-        @conditions ||= @baseline.fetch("probe").fetch("conditions", {}).select { |_site, values| values.one? }
+        @conditions ||= @baseline.fetch("probe").fetch("conditions", {}).select { |_site, values| values.size == 1 }
         path = site.rpartition("::").first
         until path.empty?
           values = @conditions["#{path}::condition_negation"]

@@ -13,7 +13,7 @@
 ### Fixed
 
 - A surviving mutation keeps its diagnosis, such as "the changed return value is not checked", after an edit of an unrelated method. Before, the next run showed it as a survivor without a reason.
-- The note that a condition always had the same value is now up to date when other tests change.
+- The report no longer says that a condition was always true or always false if the tests saw both values. It now also names the conditions that were always false.
 
 ## 0.13.0 — 2026-12-30
 

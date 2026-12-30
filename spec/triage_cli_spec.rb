@@ -85,6 +85,37 @@ RSpec.describe "agent diagnosis and triage" do
     end
   end
 
+  it "names only the value of a condition that is still the same in all current tests" do
+    Dir.mktmpdir("ripr-condition-values") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/sample.rb"), <<~RUBY)
+        module Sample
+          def self.price(value, member)
+            rate = 1
+            rate = value * 0 + 1 if member && value > 3
+            rate
+          end
+        end
+      RUBY
+      hints = lambda do |*members, arguments: []|
+        members.each_with_index do |member, index|
+          File.write(File.join(directory, "test/sample#{index}_test.rb"), <<~RUBY)
+            require "minitest/autorun"
+            require_relative "../lib/sample"
+            class Sample#{index}Test < Minitest::Test
+              def test_price = assert_equal(1, #{member.nil? ? 1 : "Sample.price(9, #{member})"})
+            end
+          RUBY
+        end
+        ripr(directory, *arguments).scan(/was always (\w+) in the tests/).flatten.uniq
+      end
+      expect(hints.call(true, nil)).to eq(["true"])
+      # The first test is the same, so the results of the mutations that only it reaches are reused.
+      expect(hints.call(true, false)).to be_empty
+      expect(hints.call(false, false, arguments: ["--full"])).to eq(["false"])
+    end
+  end
+
   it "lists the mutations of one expression together and those of literals last" do
     Dir.mktmpdir("ripr-literal-order") do |directory|
       %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
