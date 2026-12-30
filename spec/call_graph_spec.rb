@@ -225,6 +225,36 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(changed.call("three", "3")).to eq([true, 1])
   end
 
+  it "ignores comments between methods unless they are directives or the code reads line numbers" do
+    code = <<~RUBY
+      # frozen_string_literal: true
+
+      class Sample
+        # Doubles the value.
+        def double(value)
+          value * 2
+        end
+
+        TEXT = <<~X
+          # text
+        X
+        def last = 1
+      end
+    RUBY
+    same = lambda do |from, to, base = code|
+      edited = base.sub(from, to)
+      expect(edited).not_to eq(base)
+      before, after = [base, edited].map { |source| graph(source) }
+      [before.structure_hash == after.structure_hash, before.method_hashes == after.method_hashes]
+    end
+    { "# Doubles the value." => "# Returns twice the value.\n  # The value is a number.", "  # Doubles the value.\n" => "",
+      "  def last" => "  # \u3042\n  def last", "    value * 2" => "    # Fast.\n    value * 2", /end\n\z/ => "end\n# end\n" }
+      .each { |from, to| expect(same.call(from, to)).to eq([true, true]) }
+    [["# frozen_string_literal: true", "# frozen_string_literal: false"], ["# text", "# other"], ["# Doubles", "# ripr:disable-next-line"],
+     ["# Doubles", "X = 1 #"]].each { |from, to| expect(same.call(from, to)).to eq([false, true]) }
+    expect(same.call("  # Doubles the value.\n", "", code.sub("last = 1", "last = __LINE__")).first).to be(false)
+  end
+
   it "fingerprints bodies that can define methods or execute a detached heredoc conservatively" do
     code = <<~RUBY
       def self.busy

@@ -105,7 +105,7 @@ ripr [COMMAND] [options] [PATHS...]
 : `sorbet` or `rbs`. Check mutations in a temporary copy with `srb tc` or `steep check` and mark rejected ones as invalid. The original project must pass its check.
 
 `--no-call-graph-reuse`
-: Test all mutations again after each edit of a source file. By default, after an edit inside a method, reuse the results of the mutations whose tests did not run that method. An edit outside method bodies, or tests that start other processes, repeat the mutations as usual. Tests that read your source files as text are not detected, so use this option with them.
+: Test all mutations again after each edit of a source file. By default, after an edit inside a method, reuse the results of the mutations whose tests did not run that method. An edit of code outside method bodies, or tests that start other processes, repeat the mutations as usual. An edit of a comment on its own line does not, unless your code or tests read line numbers, for example with `__LINE__` or `caller`. Tests that read your source files as text are not detected, so use this option with them.
 
 `--reach-map FILE`
 : Select baseline tests for `--since` using a trusted reach map.

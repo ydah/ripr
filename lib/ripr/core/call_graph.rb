@@ -12,6 +12,10 @@ module Ripr
       # Code that can observe its own line numbers, so that moving a method may change its behavior.
       LINE_READS = /\b(?:__LINE__|caller|caller_locations|source_location|backtrace|backtrace_locations|lineno)\b/n
 
+      # Comments that Ruby or ripr read.
+      DIRECTIVES = /\A#!|ripr:|coding|frozen[_-]string[_-]literal|warn[_-]|shareable[_-]constant/ni
+      private_constant :DIRECTIVES
+
       attr_reader :structure_hash
 
       def initialize(sources, settings = {})
@@ -67,11 +71,12 @@ module Ripr
         @entries[path] = {}
         sections = [path]
         cursor = 0
+        comments = @line_sensitive ? [] : comment_lines(parsed)
         methods = editable_methods(parsed.value, source).sort_by { |node, _| node.location.start_offset }
         methods.each_with_index do |(node, kind, finish), index|
           location = node.body.location
           definition = node.location
-          sections << source.byteslice(cursor...location.start_offset)
+          sections << without_comments(source, comments, cursor, location.start_offset)
           sections << [definition.start_line, location.start_line, location.end_line] if @line_sensitive
           cursor = finish
           key = "#{path.bytesize}:#{path}:#{index}:#{node.name}".freeze
@@ -80,7 +85,29 @@ module Ripr
           @deferred_methods << key if kind == :deferred
           (definition.start_line..definition.end_line).each { |line| (@lines[path][line] ||= []) << key }
         end
-        sections << source.byteslice(cursor..)
+        sections << without_comments(source, comments, cursor, source.bytesize)
+      end
+
+      # The ranges of the comments that have their own lines.
+      def comment_lines(parsed)
+        parsed.comments.filter_map do |comment|
+          location = comment.location
+          indentation = location.start_line_slice
+          next if !comment.is_a?(Prism::InlineComment) || !indentation.strip.empty? || location.slice.b.match?(DIRECTIVES)
+
+          (location.start_offset - indentation.bytesize)..location.end_offset
+        end
+      end
+
+      def without_comments(source, comments, start, finish)
+        text = +"".b
+        index = comments.bsearch_index { |range| range.begin >= start } || comments.length
+        while (range = comments[index]) && range.end < finish
+          text << source.byteslice(start...range.begin).b
+          start = range.end + 1
+          index += 1
+        end
+        text << source.byteslice(start...finish).b
       end
 
       def editable_methods(root, source)
