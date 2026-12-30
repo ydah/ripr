@@ -33,5 +33,7 @@ RSpec.describe "Mutations that match the displayed code" do
     expect(shown.call("-0x1")).to eq(%w[0 -0x2])
     expect(shown.call("1_000")).to eq(%w[1001 999 0])
     expect(mutated("def mode = 0o755\n", "integer_literal").first.fetch(:full_id)).to end_with("::integer_literal::494")
+    byte = "def ascii?(byte)\n  case byte\n  when 0x80 then false\n  end\nend\n"
+    expect(mutated(byte, "case_when").map { |mutant| mutant.fetch(:mutated) }).to eq(["->(*) { false }"])
   end
 end

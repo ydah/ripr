@@ -82,8 +82,11 @@ module Ripr
         prefix = node.location.slice.match(/\A-?(0(?:[xbo]|(?=[\d_])))/i)&.[](1) if node.is_a?(Prism::IntegerNode)
         return replacement if prefix.nil? || replacement == "0"
 
+        # The replacement of a condition in a case is code.
+        value = Integer(replacement, exception: false)
+        return replacement unless value
+
         base = { "x" => 16, "b" => 2 }.fetch(prefix[-1].downcase, 8)
-        value = Integer(replacement)
         "#{'-' if value.negative?}#{prefix}#{value.abs.to_s(base)}"
       end
 
