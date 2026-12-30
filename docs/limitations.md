@@ -10,7 +10,7 @@ ripr uses `fork` and CRuby's instruction-sequence loader, so it runs on CRuby on
 
 ## What gets mutated
 
-By default, ripr instruments ordinary methods, `define_method` blocks, and class-body lambdas and procs in memory. This includes the lambda passed to a Rails scope. The skipped-site list reports unsupported singleton receivers, detached heredoc interpolation, and `defined?` operands. Run `bundle exec ripr list mutants --skipped` to see them.
+By default, ripr instruments ordinary methods, `define_method` blocks, and class-body lambdas and procs in memory. This includes the lambda passed to a Rails scope. The skipped-site list reports unsupported singleton receivers and `defined?` operands. Run `bundle exec ripr list mutants --skipped` to see them.
 
 Use `--static` when a mutation must affect a value computed during loading. ripr then starts a fresh process with each supported load-time mutation already active. A failure while loading the application is an execution error.
 

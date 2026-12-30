@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- ripr tests mutations in the interpolations of heredocs, such as `#{limit > 10 ? limit : 10}` in a SQL query or the text of a mail. Before, it excluded them with a warning.
+
 ## 0.15.0 — 2026-12-30
 
 ### Changed

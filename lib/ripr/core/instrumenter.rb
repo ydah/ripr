@@ -46,9 +46,32 @@ module Ripr
         @rendered = {}
         @entered = {}
         @by_node = sites.group_by { |site| [site[:node].location.start_offset, site[:node].location.end_offset, site[:node].type] }
-        root = Prism.parse(@source).value
+        @root ||= Prism.parse(@source).value
+        @detached ||= detached(@root).sort_by { |node| node.location.start_offset }
         # Prism excludes __END__ data and final whitespace from its root location.
-        @source.byteslice(0, root.location.start_offset) + rewrite(root) + @source.byteslice(root.location.end_offset..)
+        copy(0, @root.location.start_offset) + rewrite(@root) + copy(@root.location.end_offset, @source.bytesize)
+      end
+
+      # The location of a heredoc is its opening, so the code in its body is outside of the node.
+      def detached(node)
+        node.compact_child_nodes.flat_map do |child|
+          outside = child.location.start_offset >= node.location.end_offset
+          outside && child.is_a?(Prism::EmbeddedStatementsNode) && child.statements ? [child, *detached(child)] : detached(child)
+        end
+      end
+
+      # Copies a part of the source with the instrumented code of the heredoc bodies in it.
+      def copy(start, finish)
+        text = +""
+        index = @detached.bsearch_index { |node| node.location.start_offset >= start } || @detached.length
+        while (location = @detached[index]&.location) && location.end_offset <= finish
+          if location.start_offset >= start
+            text << @source.byteslice(start, location.start_offset - start) << rewrite(@detached[index])
+            start = location.end_offset
+          end
+          index += 1
+        end
+        text << @source.byteslice(start, finish - start)
       end
 
       def isolate(candidates, accepted)
@@ -87,12 +110,12 @@ module Ripr
           child_location = child.location
           next if child_location.start_offset < cursor || child_location.end_offset > location.end_offset
 
-          text << @source.byteslice(cursor, child_location.start_offset - cursor)
+          text << copy(cursor, child_location.start_offset)
           rendered[child.node_id] = rewrite(child)
           text << rendered.fetch(child.node_id)
           cursor = child_location.end_offset
         end
-        text << @source.byteslice(cursor, location.end_offset - cursor)
+        text << copy(cursor, location.end_offset)
         sites = @by_node.fetch([location.start_offset, location.end_offset, node.type], [])
         sites.sort_by { |site| WRAP_ORDER.index(Operators.fetch(site[:operator]).instrument_template) }.each do |site|
           text = wrap(site, node, text, rendered, Operators.fetch(site[:operator]))

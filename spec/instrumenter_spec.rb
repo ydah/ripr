@@ -422,19 +422,25 @@ RSpec.describe "source instrumentation" do
     expect(scope.run([])).to eq(["c\n"])
   end
 
-  it "does not report detached heredoc interpolation as an unreached switch" do
+  it "switches mutations in the interpolations of heredocs" do
     source = <<~'RUBY'
-      def self.run(x)
-        text = <<~TEXT
-          #{x >= 18}
-        TEXT
-        text
-      end
+      def self.run(x, log) log << <<~A << (x > 1) << <<~B end
+        a #{x > 2 ? "many" : <<~C} #{}
+          c #{x > 3}
+        C
+      A
+        b #{x > 4}
+      B
     RUBY
-    analysis, result = instrument(source)
-    mutant = analysis.fetch(:mutants).first
-    expect(result.fetch(:invalid)).to include(mutant.fetch(:id))
-    expect(result.fetch(:site_table)).not_to have_key(mutant.fetch(:site))
+    scope, analysis, result = evaluate(source, operators: %w[comparison statement_removal])
+    expect(result.fetch(:invalid)).to be_empty
+    expect(scope.run(3, [])).to eq(["a many \n", true, "b false\n"])
+    analysis.fetch(:mutants).select { |mutant| mutant.fetch(:operator) == "comparison" }.each do |mutant|
+      textual = Module.new
+      textual.module_eval(Ripr::Core::Instrumenter.mutate(source, mutant))
+      Ripr::R.activate(mutant.fetch(:site), result.fetch(:site_table).fetch(mutant.fetch(:site)).index(mutant.fetch(:id)) + 1)
+      (0..5).each { |value| expect(scope.run(value, [])).to eq(textual.run(value, [])) }
+    end
   end
 
   it "resolves relative namespace paths and excludes dynamic singleton receivers" do

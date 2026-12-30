@@ -806,24 +806,6 @@ RSpec.describe "Core source analysis" do
     expect(rewritten.fetch(:warnings)).to eq(["lib/example.rb: excluded 1 unsupported instrumentation sites"])
   end
 
-  it "omits unreachable heredoc interpolation sites from the runtime table" do
-    source = <<~'RUBY'
-      def value(input)
-        text = <<~TEXT
-          #{input >= 18}
-        TEXT
-        text
-      end
-    RUBY
-    result = analyze(source, operators: ["comparison"])
-    expect(result.fetch(:sites).length).to eq(1)
-    rewritten = instrument(source, result)
-    expect(rewritten.fetch(:site_table)).to be_empty
-    expect(rewritten.fetch(:invalid)).to eq(result.fetch(:mutants).map { |mutant| mutant.fetch(:id) })
-    expect(rewritten.fetch(:warnings)).to eq(["lib/example.rb: excluded 1 unsupported instrumentation sites"])
-    expect(rewritten.fetch(:code)).to eq(source)
-  end
-
   it "keeps unary operators outside the binary mutation interface" do
     source = "def value(input); [-input, +input, !input, ~input]; end"
     expect(Prism.parse(source)).to be_success

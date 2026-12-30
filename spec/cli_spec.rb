@@ -23,18 +23,17 @@ RSpec.describe "ripr command" do
           def active?(score) = score >= 18
         end
       RUBY
-      File.write(File.join(directory, "lib/label.rb"), <<~'RUBY')
+      File.write(File.join(directory, "lib/label.rb"), <<~RUBY)
         VERBOSE = false
-        def label(score)
-          text = <<~TEXT
-            #{score >= 18}
+        def label(text)
+          text || <<~TEXT
+            none
           TEXT
-          text
         end
       RUBY
 
-      output, error, status = command("list", "mutants", "--operators", "comparison,boolean_literal", "--reporter", "agent",
-                                      directory:)
+      output, error, status = command("list", "mutants", "--operators", "comparison,boolean_connector,boolean_literal",
+                                      "--reporter", "agent", directory:)
 
       expect(status).to be_success, error
       expect(JSON.parse(output).fetch("summary")).to include("static" => 2)
