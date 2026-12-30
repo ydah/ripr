@@ -806,6 +806,33 @@ RSpec.describe "Core source analysis" do
     expect(rewritten.fetch(:warnings)).to eq(["lib/example.rb: excluded 1 unsupported instrumentation sites"])
   end
 
+  it "counts the text of a heredoc after a definition as a part of the method" do
+    code = <<~'RUBY'
+      def one(value) = [<<~A, <<~B]
+        a #{value > 1}
+      A
+        b
+      B
+      def two(value)
+        <<~C
+          c #{value > 1}
+        C
+      end
+      def three(value) = value > 1
+    RUBY
+    methods = lambda do |source|
+      analyze(source, operators: ["comparison"]).fetch(:mutants).to_h do |mutant|
+        [mutant.fetch(:subject)[/\w+\z/], mutant.values_at(:method_start, :method_end, :method_hash)]
+      end
+    end
+    before = methods.call(code)
+    expect(before.transform_values { |values| values.first(2) }).to eq("one" => [1, 5], "two" => [6, 10], "three" => [11, 11])
+    { "a #" => "one", "  b" => "one", "c #" => "two" }.each do |text, name|
+      after = methods.call(code.sub(text, "  changed #{text}"))
+      expect(before.keys.reject { |key| before[key] == after[key] }).to eq([name])
+    end
+  end
+
   it "keeps unary operators outside the binary mutation interface" do
     source = "def value(input); [-input, +input, !input, ~input]; end"
     expect(Prism.parse(source)).to be_success

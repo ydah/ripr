@@ -13,6 +13,10 @@
 - After an edit of a method that contains a heredoc, ripr reuses the results of the other methods. Before, such an edit made it test the whole project again, and every other edit made it test the methods with heredocs again.
 - After an edit of a comment outside of a method, ripr reuses the earlier results. Before, it tested the whole project again.
 
+### Fixed
+
+- In a method such as `def label = <<~TEXT`, the text of the heredoc now belongs to the method. An edit of the text makes the acceptances of the method stale, and `--scope method` selects the method.
+
 ## 0.15.0 — 2026-12-30
 
 ### Changed

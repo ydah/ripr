@@ -114,8 +114,12 @@ module Ripr
         subject += "[#{@subjects[subject]}]" if @subjects[subject] > 1
         outer = @method
         @method = node
-        context = { subject: subject, method_hash: Digest::SHA256.hexdigest(node.location.slice),
-                    method_start: node.location.start_line, method_end: node.location.end_line }
+        location = node.location
+        # The text of a heredoc can continue after the end of the definition.
+        text_end = heredocs(node).map(&:closing_loc).select { |closing| closing.end_offset > location.end_offset }.max_by(&:end_offset)
+        source = text_end ? location.slice + @source.byteslice(location.end_offset...text_end.end_offset) : location.slice
+        context = { subject: subject, method_hash: Digest::SHA256.hexdigest(source),
+                    method_start: location.start_line, method_end: text_end&.start_line || location.end_line }
         walk(body, "body", context, 0)
         @method = outer
         last = body.body.last if body.is_a?(Prism::StatementsNode)
