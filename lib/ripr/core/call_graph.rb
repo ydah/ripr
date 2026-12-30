@@ -67,14 +67,15 @@ module Ripr
         @entries[path] = {}
         sections = [path]
         cursor = 0
-        editable_methods(parsed.value).sort_by { |node, _| node.location.start_offset }.each_with_index do |(node, kind), index|
+        methods = editable_methods(parsed.value, source).sort_by { |node, _| node.location.start_offset }
+        methods.each_with_index do |(node, kind, finish), index|
           location = node.body.location
           definition = node.location
           sections << source.byteslice(cursor...location.start_offset)
           sections << [definition.start_line, location.start_line, location.end_line] if @line_sensitive
-          cursor = location.end_offset
+          cursor = finish
           key = "#{path.bytesize}:#{path}:#{index}:#{node.name}".freeze
-          @hashes[key] = Digest::SHA256.hexdigest(location.slice).freeze
+          @hashes[key] = Digest::SHA256.hexdigest(source.byteslice(location.start_offset...finish)).freeze
           @entries[path][definition.start_offset] = key
           @deferred_methods << key if kind == :deferred
           (definition.start_line..definition.end_line).each { |line| (@lines[path][line] ||= []) << key }
@@ -82,14 +83,15 @@ module Ripr
         sections << source.byteslice(cursor..)
       end
 
-      def editable_methods(root)
+      def editable_methods(root, source)
         methods = []
         pending = [root]
         until pending.empty?
           node = pending.pop
           if node.is_a?(Prism::DefNode)
-            kind = method_body_kind(node)
-            methods << [node, kind] if kind
+            finish = body_end(node, source)
+            kind = finish && method_body_kind(node, finish)
+            methods << [node, kind, finish] if kind
           else
             pending.concat(node.compact_child_nodes)
           end
@@ -97,10 +99,30 @@ module Ripr
         methods
       end
 
-      def method_body_kind(definition)
+      # The text of a heredoc follows the location of the body. If the definition ends in the line of the opening, it even follows the
+      # definition. Then the rest of the line must be empty, because other code there can have a heredoc too.
+      def body_end(definition, source)
+        return unless definition.body
+
+        finish = definition.body.location.end_offset
+        return finish unless definition.location.slice.b.include?("<<")
+
+        definition.body.breadth_first_search do |node|
+          heredoc = node.respond_to?(:opening_loc) && node.opening_loc&.slice&.start_with?("<<")
+          finish = [finish, node.closing_loc.end_offset].max if heredoc
+          false
+        end
+        limit = definition.location.end_offset
+        return finish if finish <= limit
+
+        alone = source.byteslice(limit...finish).lines.first.strip.empty? && !definition.location.start_line_slice.include?("<<")
+        finish if alone
+      end
+
+      def method_body_kind(definition, finish)
         body = definition.body
         return if body.is_a?(Prism::BeginNode) && body.statements.nil?
-        return unless body && (definition.receiver.nil? || definition.receiver.is_a?(Prism::SelfNode))
+        return unless definition.receiver.nil? || definition.receiver.is_a?(Prism::SelfNode)
 
         location = body.location
         kind = :inline
@@ -108,8 +130,7 @@ module Ripr
         until pending.empty?
           node = pending.pop
           return if STRUCTURAL_NODES.include?(node.type) || node.location.start_offset < location.start_offset ||
-                    node.location.end_offset > location.end_offset ||
-                    (node.respond_to?(:opening_loc) && node.opening_loc&.slice&.start_with?("<<"))
+                    node.location.end_offset > finish
 
           kind = :deferred if DEFERRED_NODES.include?(node.type)
           pending.concat(node.compact_child_nodes)

@@ -167,6 +167,11 @@ RSpec.describe Ripr::Core::CallGraph do
       def self.heredoc_argument = [<<~TEXT, 1]
         text
       TEXT
+      def self.heredoc(value)
+        [<<~TEXT, endless(value)]
+          text \#{endless(value)}
+        TEXT
+      end
     RUBY
     scope = instrumented(code)
     names = ->(keys) { keys.map { |key| key.split(":").last }.sort }
@@ -175,7 +180,8 @@ RSpec.describe Ripr::Core::CallGraph do
       -> { scope.only_rescue } => [nil, []],
       -> { scope.threaded(1) } => [2, %w[endless threaded]],
       -> { scope.keywords(value: 3) { |value| value * 2 } } => [6, %w[keywords]],
-      -> { scope.heredoc_argument } => [["text\n", 1], []] }.each do |run, (expected, methods)|
+      -> { scope.heredoc(1) } => [["text 2\n", 2], %w[endless heredoc]],
+      -> { scope.heredoc_argument } => [["text\n", 1], %w[heredoc_argument]] }.each do |run, (expected, methods)|
       value, keys = entered(&run)
       expect([value, names.call(keys)]).to eq([expected, methods])
     end
@@ -195,16 +201,40 @@ RSpec.describe Ripr::Core::CallGraph do
     expect(graph(code.sub("target.label = 1", "target.label = 2")).structure_hash).not_to eq(current.structure_hash)
   end
 
+  it "separates a method with a heredoc from the other methods" do
+    code = <<~RUBY
+      def self.first
+        [<<~A, <<~B].map { |text| text.strip }
+          one
+        A
+          two
+        B
+      end
+      def self.second = 2
+      def self.shift(list) list << (<<~TEXT) end
+        three
+      TEXT
+    RUBY
+    old_graph = graph(code)
+    changed = lambda do |from, to|
+      current = graph(code.sub(from, to))
+      hashes = old_graph.method_hashes
+      [current.structure_hash == old_graph.structure_hash, hashes.keys.reject { |key| hashes[key] == current.method_hashes[key] }.size]
+    end
+    expect([%w[one 1], %w[two 2], ["text.strip", "text"], ["= 2", "= 3"]].map { |edit| changed.call(*edit) }).to all(eq([true, 1]))
+    expect(changed.call("three", "3")).to eq([true, 1])
+  end
+
   it "fingerprints bodies that can define methods or execute a detached heredoc conservatively" do
     code = <<~RUBY
       def self.busy
         def nested; 1; end
       end
-      def self.heredoc
-        <<~TEXT
+      def self.heredoc = <<~TEXT; puts <<~MORE
         original
-        TEXT
-      end
+      TEXT
+        more
+      MORE
     RUBY
     old_graph = graph(code)
     expect(graph(code.sub("nested; 1;", "nested; 2;")).structure_hash).not_to eq(old_graph.structure_hash)

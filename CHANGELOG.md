@@ -8,6 +8,10 @@
 - For a surviving mutation that swaps `&&` and `||`, the report says which test can detect it: one where only one of the two operands is true.
 - The report suggests an input for a changed integer that the code compares with a call, such as `1_000` in `subtotal >= 1_000`. Before, it did so only for variables.
 
+### Changed
+
+- After an edit of a method that contains a heredoc, ripr reuses the results of the other methods. Before, such an edit made it test the whole project again, and every other edit made it test the methods with heredocs again.
+
 ## 0.15.0 — 2026-12-30
 
 ### Changed
