@@ -47,6 +47,8 @@ bundle exec ripr list operators --operators full        # print the names
 | `case_when` | Makes a `when` condition never match. | `when :a` → `when ->(*) { false }` |
 | `case_in` | Makes an `in` pattern never match. | `in Integer` → `in Integer if false` |
 
+When `statement_removal` removes the first assignment of a local variable, the variable is still declared and has the value `nil`. If you delete the line by hand to reproduce the mutation, Ruby raises a `NameError` instead. Replace the value with `nil`.
+
 ## Skipped sites
 
 ripr skips sites where a mutation cannot be applied safely, such as patterns that require their original syntax, unsupported singleton receivers, detached heredoc interpolation, and `defined?` operands. `return_nil` also skips a method if your project calls it and every call discards the return value, as in `post.notify_later` on a line of its own. ripr compares methods by name, and a use of the value in your code, views, or tests keeps the mutation. It also skips a method that ends with a call of a method that always raises an exception, or with `exit`, `abort`, or `throw`, because such a call never returns a value. The same applies to a loop without `break` at the end of a method, and to a last expression that is always `nil`, such as `raise ArgumentError unless value` or `puts value`. `statement_removal` skips the first `value = nil` of a variable, which only declares it. List them with their reasons:
