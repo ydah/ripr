@@ -55,7 +55,7 @@ RSpec.describe "agent diagnosis and triage" do
       File.write(File.join(directory, "lib/frames.rb"), <<~RUBY)
         module Frames
           def self.check(numbers)
-            raise ArgumentError, "invalid" unless numbers.is_a?(Array) && numbers.all?(Integer)
+            raise ArgumentError, "invalid" unless numbers.size < 9
 
             numbers.size
           end
@@ -72,16 +72,33 @@ RSpec.describe "agent diagnosis and triage" do
           end
         RUBY
       end
-      arguments = %w[--full --operators boolean_connector,condition_negation]
+      arguments = %w[--full --operators integer_literal,condition_negation]
       hint = "The condition around this mutation was always true in the tests. Add a test where it is false."
       test.call("")
       gap = agent_report(directory, *arguments).fetch("gaps").first
-      expect(gap).to include("operator" => "boolean_connector", "stage" => "not_propagated", "hint" => hint)
+      expect(gap).to include("operator" => "integer_literal", "stage" => "not_propagated", "hint" => hint)
       expect(gap).not_to have_key("equivalence_suspected")
       expect(ripr(directory, *arguments)).to include(hint)
 
-      test.call('def test_other = assert_raises(ArgumentError) { Frames.check("x") }')
+      test.call("def test_other = assert_raises(ArgumentError) { Frames.check([1] * 20) }")
       expect(ripr(directory, *arguments)).not_to include("The condition around")
+    end
+  end
+
+  it "says which input separates the operators && and ||" do
+    hint = lambda do |original, tests: 1, **fields|
+      covering = Array.new(tests) { |index| { "id" => "test#{index}" } }
+      location = { "file" => "lib/sample.rb", "line" => 1, "column" => 1, "end_line" => 1, "end_column" => 2 }
+      mutant = { "id" => "a", "status" => "not_propagated", "operator" => "boolean_connector", "original" => original, "mutated" => "",
+                 "covering_tests" => covering, "location" => location, **fields }
+      Ripr::Reporters.mte([mutant], { "lib/sample.rb" => "" }, {}).dig("files", "lib/sample.rb", "mutants", 0, "statusReason")
+    end
+    pair = "Add a test where only one of `a && b.size > 1` and `!c` is true."
+    expect(hint.call("a && b.size > 1 || !c")).to eq("not_propagated. #{pair}")
+    expect(hint.call("a && b.size > 1 || !c", tests: 3, "constant_condition" => true)).to eq("not_propagated. #{pair}")
+    expect(hint.call("a &&\n  b", tests: 3)).to include("only one of `a` and `b` is true. Possible equivalent mutation.")
+    ["a && [\n1].any?", "a && #{'b' * 61}"].each do |original|
+      expect(hint.call(original)).to include("only one side of the expression is true")
     end
   end
 

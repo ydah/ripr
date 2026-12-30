@@ -70,7 +70,7 @@ module Ripr
         if triage
           gap["stage"] = status
           gap["priority"] = triage.priorities.fetch(mutant.fetch("full_id"))
-          gap["equivalence_suspected"] = true if propagated && !mutant.key?("constant_condition")
+          gap["equivalence_suspected"] = true if equivalence_suspected?(mutant)
           gap["comparison_inputs"] = comparison if comparison
           gap["previously_killed_by"] = mutant["previously_killed_by"] if mutant["previously_killed_by"]
         else
@@ -292,15 +292,37 @@ module Ripr
       return unless mutant.fetch("status") == "not_propagated"
       return if mutant.key?("literal_product")
 
-      if mutant.key?("constant_condition")
+      connector = connector_hint(mutant) if mutant["operator"] == "boolean_connector"
+      if mutant.key?("constant_condition") && !connector
         value = mutant["constant_condition"]
         return "The condition around this mutation was always #{value} in the tests. Add a test where it is #{!value}."
       end
 
-      count = mutant.fetch("covering_tests", []).uniq { |test| test.fetch("id") }.size
-      return if count < 3
+      return connector unless equivalence_suspected?(mutant)
 
-      "Possible equivalent mutation. Observed method exits matched in all #{count} covering tests. Review side effects before accepting."
+      [connector, "Possible equivalent mutation. Observed method exits matched in all #{covering_count(mutant)} covering tests.",
+       "Review side effects before accepting."].compact.join(" ")
+    end
+
+    def self.equivalence_suspected?(mutant)
+      mutant.fetch("status") == "not_propagated" && !mutant.key?("literal_product") && !mutant.key?("constant_condition") &&
+        covering_count(mutant) >= 3
+    end
+
+    def self.covering_count(mutant)
+      mutant.fetch("covering_tests", []).uniq { |test| test.fetch("id") }.size
+    end
+
+    # In a condition, && and || differ only if one operand is true and the other one is false.
+    def self.connector_hint(mutant)
+      node = Prism.parse(mutant.fetch("original")).value.statements.body.first
+      operands = [node.left, node.right].map(&:slice) if node.is_a?(Prism::AndNode) || node.is_a?(Prism::OrNode)
+      sides = if operands&.all? { |operand| operand.length <= 60 && !operand.include?("\n") }
+                "one of `#{operands.first}` and `#{operands.last}`"
+              else
+                "one side of the expression"
+              end
+      "Add a test where only #{sides} is true."
     end
 
     def self.propagation_message(mutant)
@@ -353,7 +375,7 @@ module Ripr
 
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :propagation_hint, :propagation_message,
                          :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :lost_killer_note,
-                         :write_text, :write_gap, :gap_notes
+                         :write_text, :write_gap, :gap_notes, :equivalence_suspected?, :covering_count, :connector_hint
 
     def self.html(report)
       HTML.render(report)

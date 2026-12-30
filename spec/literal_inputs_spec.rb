@@ -140,12 +140,25 @@ RSpec.describe "integer literal comparison inputs" do
     end
   end
 
-  it "requires a direct variable read for the proposed input" do
+  it "requires a variable or a call that can return the proposed input" do
     { "0 >= (2 + 3)" => [[0, 5]], "(2 + 3) <= 0" => [[5, 0]],
       "value.abs >= 0" => [[20, 0]], "value + 2 >= 0" => [[20, 0]] }.each do |expression, samples|
       expect(report_for(expression: expression, samples: samples).flat_map(&:keys)).not_to include("suggested_inputs")
     end
     expect(report_for(expression: "@value >= 0").first.fetch("suggested_inputs")).to eq([[-1, 0]])
+  end
+
+  it "suggests a result of a call without arguments, but no negative number unless a test had one" do
+    inputs = lambda do |expression, replacement, *samples|
+      report_for(expression:, replacement:, samples:).first["suggested_inputs"]
+    end
+    expect(inputs.call("total >= 1_000", "1001", [3000, 1000])).to eq([[1000, 1000]])
+    %w[999 0].each { |replacement| expect(inputs.call("cart.total >= 1_000", replacement, [3000, 1000])).to eq([[999, 1000]]) }
+    expect(inputs.call("value.to_i >= 0", "-1", [5, 0])).to be_nil
+    expect(inputs.call("value.to_i >= 0", "-1", [5, 0], [-7, 0])).to eq([[-1, 0]])
+    ["value.round(1) >= 1_000", "list.count { _1 } >= 1_000"].each do |expression|
+      expect(inputs.call(expression, "999", [3000, 1000])).to be_nil
+    end
   end
 
   it "keeps other stages and serialized suggestions generic" do

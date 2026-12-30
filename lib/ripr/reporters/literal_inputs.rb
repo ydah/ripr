@@ -78,7 +78,8 @@ module Ripr
         return unless literal.is_a?(Prism::IntegerNode)
 
         input = operands[1 - index]
-        return unless input.is_a?(Prism::LocalVariableReadNode) || input.is_a?(Prism::InstanceVariableReadNode)
+        call = input.is_a?(Prism::CallNode) && !input.arguments && !input.block
+        return unless call || input.is_a?(Prism::LocalVariableReadNode) || input.is_a?(Prism::InstanceVariableReadNode)
 
         unless literal.location.start_offset == entry.fetch("start_offset") && literal.location.end_offset == entry.fetch("end_offset")
           return
@@ -95,7 +96,10 @@ module Ripr
         return unless native.source_location.nil? && native.original_name == node.name
 
         replacement = Integer(entry.fetch("replacement"), 10)
-        values = [literal.value, replacement, literal.value - 1, literal.value + 1, replacement - 1, replacement + 1].uniq
+        # A value next to the original literal can detect several replacements.
+        values = [literal.value, literal.value - 1, literal.value + 1, replacement, replacement - 1, replacement + 1].uniq
+        # Methods such as size and abs never return a negative number.
+        values = values.reject(&:negative?) if call && samples.none? { |pair| pair[1 - index].negative? }
         values.each do |value|
           pair = samples.first.dup
           pair[1 - index] = value

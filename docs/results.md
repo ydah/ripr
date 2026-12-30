@@ -64,6 +64,8 @@ not infected lib/sample.rb:5:5 "age >= 18" → "age > 18" id=9c572228cf
 
 Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec ripr --only 9c572228cf`.
 
+The report also suggests a value when a mutation changes an integer that the code compares with a variable or with a call without arguments, such as `subtotal >= 1_000`. For a mutation that swaps `&&` and `||`, it names the two operands. Add a test where only one of them is true.
+
 ## Reusing results
 
 `.ripr/snapshot.json` has the results of the last run. ripr also keeps the results of the last eight combinations of source files, test files, and settings in `.ripr/scopes`. A run of `ripr lib/a.rb` therefore does not discard the results of `ripr lib`, but each combination tests its mutations itself the first time. A run with `--only` updates the selected mutations and keeps the other results. Delete `.ripr/snapshot.json` or use `--full` to start again.

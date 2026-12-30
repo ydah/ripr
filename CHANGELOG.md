@@ -5,6 +5,8 @@
 ### Added
 
 - ripr tests mutations in the interpolations of heredocs, such as `#{limit > 10 ? limit : 10}` in a SQL query or the text of a mail. Before, it excluded them with a warning.
+- For a surviving mutation that swaps `&&` and `||`, the report says which test can detect it: one where only one of the two operands is true.
+- The report suggests an input for a changed integer that the code compares with a call, such as `1_000` in `subtotal >= 1_000`. Before, it did so only for variables.
 
 ## 0.15.0 — 2026-12-30
 
