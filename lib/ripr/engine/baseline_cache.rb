@@ -99,8 +99,11 @@ module Ripr
         members = %w[reach infect].to_h do |key|
           [key, probe.fetch(key).transform_values { |ids| ids & retained_ids }.reject { |_id, ids| ids.empty? }]
         end
-        # The conditions keep the values that only the other tests saw, so that a condition does not look constant by mistake.
-        probe.merge(members, "load_reached" => outside, "evaluations" => probe.fetch("evaluations").slice(*retained_ids),
+        # A condition that a retained test reached keeps the values that only the other tests saw, so that it does not look
+        # constant by mistake.
+        conditions = probe.fetch("conditions", {}).slice(*members.fetch("reach").keys)
+        probe.merge(members, "conditions" => conditions, "load_reached" => outside,
+                             "evaluations" => probe.fetch("evaluations").slice(*retained_ids),
                              "samples" => probe.fetch("samples").select(&clean),
                              "string_samples" => probe.fetch("string_samples", {}).select(&clean))
       end

@@ -110,9 +110,11 @@ RSpec.describe "agent diagnosis and triage" do
         ripr(directory, *arguments).scan(/was always (\w+) in the tests/).flatten.uniq
       end
       expect(hints.call(true, nil)).to eq(["true"])
+      # Only the test that saw the other value runs again.
+      expect(hints.call(false, nil)).to eq(["false"])
+      expect(hints.call(true, nil)).to eq(["true"])
       # The first test is the same, so the results of the mutations that only it reaches are reused.
       expect(hints.call(true, false)).to be_empty
-      expect(hints.call(false, false, arguments: ["--full"])).to eq(["false"])
     end
   end
 

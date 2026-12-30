@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- After an edit of a test, the report names a condition that now always has the same value, instead of calling the mutation possibly equivalent. Before, this needed `--full`.
+
 ## 0.14.0 — 2026-12-30
 
 ### Added
