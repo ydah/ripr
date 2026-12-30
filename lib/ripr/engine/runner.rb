@@ -27,6 +27,10 @@ module Ripr
 
       class RetryFull < Ripr::Error; end
 
+      # Sources of this size take longer to analyze than a process takes to start and to return its result.
+      ANALYSIS_BYTES = 25_000
+      private_constant :ANALYSIS_BYTES
+
       Selection = Data.define(:candidates, :selected, :changed_tests) do
         def observed
           changed_tests.empty? ? selected : candidates
@@ -71,30 +75,14 @@ module Ripr
         contents = @config[:operators].include?("return_nil") ? paths.to_h { |path| [path, File.binread(path)] } : {}
         unused_returns = Core::UnusedReturns.call(contents.values)
         raising_methods = Core::RaisingMethods.call(contents)
-        paths.each do |path|
-          analysis = Core::Analyzer.call(
-            File.binread(path), path,
-            operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped:,
-            unused_returns:, raising_methods:
-          )
-          source = @sources[path] = analysis.fetch(:source)
-          instrument_started = @profile&.now
-          entries = track_methods? ? Core::CallGraph.new(path => source).entries(path) : {}
-          instrumented = Core::Instrumenter.call(source, path, analysis.fetch(:sites), entries:)
-          @profile&.phase("instrument", instrument_started)
-          @codes[File.expand_path(path)] = instrumented.fetch(:code) unless instrumented.fetch(:site_table).empty? && entries.empty?
-          @table.merge!(instrumented.fetch(:site_table))
-          unsupported = instrumented.fetch(:invalid)
-          planned = analysis.fetch(:mutants).map do |mutant|
-            reason = if mutant[:invalid] then "replacement is invalid Ruby"
-                     elsif unsupported.include?(mutant.fetch(:id)) then "unsupported instrumentation"
-                     end
-            mutant = mutant.merge(invalid_reason: reason) if reason
-            Mutant.from_analysis(mutant, invalid: reason ? true : nil)
-          end
-          @mutants.concat(planned)
-          @warnings.concat(analysis.fetch(:warnings) + instrumented.fetch(:warnings))
-          @static += analysis.fetch(:static)
+        analyze(paths, unused_returns:, raising_methods:, skipped: !skipped.nil?).each do |path, file|
+          @sources[path] = file.fetch(:source)
+          @codes[File.expand_path(path)] = file.fetch(:code) if file.fetch(:code)
+          @table.merge!(file.fetch(:table))
+          @mutants.concat(file.fetch(:mutants))
+          @warnings.concat(file.fetch(:warnings))
+          @static += file.fetch(:static)
+          skipped&.concat(file.fetch(:skipped))
         end
         acceptances = AcceptLedger.new.read.to_h { |entry| [entry.fetch("full_id"), entry] }
         @mutants.map! do |mutant|
@@ -222,6 +210,59 @@ module Ripr
       end
 
       private
+
+      # Large projects are analyzed in several processes.
+      def analyze(paths, **options)
+        started = @profile&.now
+        sizes = paths.to_h { |path| [path, File.size(path)] }
+        count = (sizes.values.sum / ANALYSIS_BYTES).clamp(1, @config[:jobs])
+        groups = Array.new(count) { [] }
+        loads = Array.new(count, 0)
+        paths.sort_by { |path| -sizes.fetch(path) }.each do |path|
+          index = loads.index(loads.min)
+          groups[index] << path
+          loads[index] += sizes.fetch(path)
+        end
+        work = ->(group) { group.to_h { |path| [path, analyze_file(path, **options)] } }
+        files = (count > 1 ? Child.map(groups, &work) : groups.map(&work)).reduce(:merge)
+        record_instrumentation(files.values, started) if @profile
+        paths.to_h { |path| [path, files.fetch(path)] }
+      end
+
+      def analyze_file(path, unused_returns:, raising_methods:, skipped:)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        skipped = [] if skipped
+        analysis = Core::Analyzer.call(
+          File.binread(path), path,
+          operators: @config[:operators], arid_callees: @config[:arid_callees], static: @config[:static], skipped: skipped || nil,
+          unused_returns:, raising_methods:
+        )
+        source = analysis.fetch(:source)
+        analyzed = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        entries = track_methods? ? Core::CallGraph.new(path => source).entries(path) : {}
+        instrumented = Core::Instrumenter.call(source, path, analysis.fetch(:sites), entries:)
+        finished = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        table, unsupported = instrumented.fetch_values(:site_table, :invalid)
+        mutants = analysis.fetch(:mutants).map do |mutant|
+          reason = if mutant[:invalid] then "replacement is invalid Ruby"
+                   elsif unsupported.include?(mutant.fetch(:id)) then "unsupported instrumentation"
+                   end
+          mutant = mutant.merge(invalid_reason: reason) if reason
+          Mutant.from_analysis(mutant, invalid: reason ? true : nil)
+        end
+        { source:, code: (instrumented.fetch(:code) unless table.empty? && entries.empty?), table:, mutants:,
+          warnings: analysis.fetch(:warnings) + instrumented.fetch(:warnings), static: analysis.fetch(:static),
+          skipped: skipped || [], seconds: [finished - started, finished - analyzed] }
+      end
+
+      # Several processes add up to more than the time that passed, so the instrumentation gets its share of that time.
+      def record_instrumentation(files, started)
+        total, instrumentation = files.map { |file| file.fetch(:seconds) }.transpose.map(&:sum)
+        return unless total&.positive?
+
+        now = @profile.now
+        @profile.phase("instrument", now - ((now - started) * instrumentation / total))
+      end
 
       def warn_missing_acceptances(acceptances)
         known = @mutants.to_h { |mutant| [mutant.full_id, true] }

@@ -18,6 +18,33 @@ module Ripr
         batch([nil], jobs: 1, timeout: ->(_) { timeout_ms }) { block.call }.first.last
       end
 
+      # Yields each group in its own process and returns the results in order. The parent repeats the work of a process that failed.
+      def self.map(groups)
+        workers = groups.map do |group|
+          reader, writer = IO.pipe(binmode: true)
+          pid = fork do
+            reader.close
+            writer.write(Marshal.dump(yield(group)))
+            writer.close
+          ensure
+            exit!
+          end
+          writer.close
+          [pid, reader]
+        end
+        dumps = workers.map { |_pid, reader| reader.read }
+        workers = workers.each { |pid, reader| [reader.close, Process.waitpid(pid)] }.clear
+        groups.zip(dumps).map { |group, dump| dump.empty? ? yield(group) : Marshal.load(dump) } # rubocop:disable Security/MarshalLoad -- Only our own process wrote it.
+      ensure
+        workers&.each do |pid, reader|
+          reader.close
+          Process.kill("KILL", pid)
+          Process.waitpid(pid)
+        rescue SystemCallError
+          nil
+        end
+      end
+
       def self.batch(tasks, jobs:, timeout:, slot_for: nil, stop: nil, skip: nil, report_ms: 0, memory: nil, on_complete: nil,
                      on_result: nil, &)
         pending = tasks.dup

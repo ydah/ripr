@@ -28,6 +28,37 @@ RSpec.describe "mutation planning" do
     end
   end
 
+  it "makes the same plan for a large project in several processes as in one" do
+    require "ripr/engine/runner"
+
+    Dir.mktmpdir("ripr-plan-processes") do |directory|
+      Dir.chdir(directory) do
+        FileUtils.mkdir_p("lib")
+        8.times do |index|
+          File.write("lib/part#{index}.rb", "# #{'x' * 50_000}\nclass Part#{index}\n  def large?(value) = value >= #{index}\nend\n")
+        end
+        File.binwrite("lib/latin.rb", "# encoding: iso-8859-1\ndef name?(value) = value == \"caf\xE9\"\n".b)
+        File.write("lib/broken.rb", "def broken(\n")
+        maps = []
+        allow(Ripr::Engine::Child).to receive(:map).and_wrap_original do |original, groups, &work|
+          maps << groups.size
+          original.call(groups, &work)
+        end
+        plans = [1, 3].map do |jobs|
+          skipped = []
+          runner = Ripr::Engine::Runner.new(Ripr::Config.load({ dry_run: true, jobs: }), [])
+          mutants = runner.plan(skipped:)
+          [mutants, runner.sources, runner.sources.values.map(&:encoding), runner.warnings, skipped,
+           runner.instance_variable_get(:@codes), runner.instance_variable_get(:@table)]
+        end
+        expect(maps).to eq([3])
+        expect(plans.last).to eq(plans.first)
+        expect(plans.first.first.map { |mutant| mutant.location.file }.uniq.size).to eq(9)
+        expect(plans.first[3]).to include(/broken\.rb/)
+      end
+    end
+  end
+
   it "does not analyze the templates of generators by default" do
     require "ripr/engine/runner"
 

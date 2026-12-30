@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- ripr analyzes the source files in several processes, up to `--jobs`. Each run of a large project starts faster, also when it reuses all earlier results.
+
 ### Fixed
 
 - After an edit of a test, the report names a condition that now always has the same value, instead of calling the mutation possibly equivalent. Before, this needed `--full`.

@@ -15,6 +15,20 @@ RSpec.describe "mutation execution" do
     Open3.capture3(RbConfig.ruby, "-I", lib, "-rripr/engine/child", "-e", code)
   end
 
+  it "maps groups in their own processes and repeats the work of a process that failed" do
+    parent = Process.pid
+    results = Ripr::Engine::Child.map([[1], [2], [3]]) do |group|
+      exit!(1) if group == [2] && Process.pid != parent
+      raise "failed" if group == [3] && Process.pid != parent
+
+      [group.sum, Process.pid == parent]
+    end
+    expect(results).to eq([[1, false], [2, true], [3, true]])
+    expect { Process.waitpid(-1) }.to raise_error(Errno::ECHILD)
+    failing = ->(value) { raise ArgumentError, "bad #{value}" }
+    expect { Ripr::Engine::Child.map([1, 2], &failing) }.to raise_error(ArgumentError, "bad 1")
+  end
+
   it "reports worker progress from the parent as each task finishes" do
     updates = []
     parent = Process.pid
