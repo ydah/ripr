@@ -64,7 +64,7 @@ not infected lib/sample.rb:5:5 "age >= 18" → "age > 18" id=9c572228cf
 
 Add age 18 to exercise the boundary. Rerun only that mutation with `bundle exec ripr --only 9c572228cf`.
 
-The report also suggests a value when a mutation changes an integer that the code compares with a variable or with a call without arguments, such as `subtotal >= 1_000`. For a mutation that swaps `&&` and `||`, it names the two operands. Add a test where only one of them is true.
+The report also suggests a value when a mutation changes an integer that the code compares with a variable or with a call without arguments, such as `subtotal >= 1_000`. It does the same for `*`, `/`, and `%`, such as `seconds / 60`, if the tests used only values that give the same result. For a mutation that swaps `&&` and `||`, it names the two operands. Add a test where only one of them is true.
 
 ## Reusing results
 

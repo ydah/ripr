@@ -8,7 +8,8 @@ module Ripr
     module LiteralInputs
       FIELDS = %i[id full_id site subject operator replacement mode original mutated method_hash start_offset end_offset
                   original_operator fixed_operands].freeze
-      private_constant :FIELDS
+      ARITHMETIC = %i[* / %].freeze
+      private_constant :FIELDS, :ARITHMETIC
 
       def self.enrich(results, sources)
         candidates = results.select do |entry|
@@ -30,7 +31,7 @@ module Ripr
           source = sources[path]
           next unless source
 
-          analysis = Core::Analyzer.call(source, path, operators: %w[comparison integer_literal], arid_callees: [])
+          analysis = Core::Analyzer.call(source, path, operators: %w[arithmetic comparison integer_literal], arid_callees: [])
           variants = analysis.fetch(:mutants).to_h { |variant| [variant.fetch(:full_id), variant] }
           sites = analysis.fetch(:sites).to_h { |site| [site.fetch(:key), site] }
           entries.each do |entry|
@@ -40,9 +41,10 @@ module Ripr
             edge = %w[receiver arguments.arguments.0].find { |field| entry.fetch("site").end_with?(".#{field}::integer_literal") }
             next unless edge
 
-            key = "#{entry.fetch('site').delete_suffix(".#{edge}::integer_literal")}::comparison"
-            site = sites[key]
+            key = entry.fetch("site").delete_suffix(".#{edge}::integer_literal")
+            site = sites["#{key}::comparison"] || sites["#{key}::arithmetic"]
             next unless site&.fetch(:pure)
+            next if site.fetch(:operator) == "arithmetic" && !ARITHMETIC.include?(site.fetch(:node).name)
 
             parent_variant = site.fetch(:variants).first
             parent = records[parent_variant.fetch(:full_id)]
@@ -53,7 +55,7 @@ module Ripr
             next unless fixed[index] && !fixed[1 - index]
 
             suggestion = suggestion(entry, site.fetch(:node), parent, index)
-            suggestions[entry.fetch("full_id")] = suggestion if suggestion
+            suggestions[entry.fetch("full_id")] ||= suggestion if suggestion
           end
         end
         return results if suggestions.empty?
@@ -96,6 +98,18 @@ module Ripr
         return unless native.source_location.nil? && native.original_name == node.name
 
         replacement = Integer(entry.fetch("replacement"), 10)
+        # The results of the original code and of the mutation, or nil for a division by zero.
+        results = lambda do |pair|
+          pairs = [pair, pair.dup.tap { |changed| changed[index] = replacement }]
+          next if %i[/ %].include?(node.name) && pairs.any? { |_, right| right.zero? }
+
+          pairs.map { |operands| native.bind_call(*operands) }
+        end
+        # If the results of an observed calculation already differ, the code after it hides the change.
+        arithmetic = ARITHMETIC.include?(node.name)
+        return if arithmetic && !samples.all? { |pair| results.call(pair)&.uniq&.one? }
+
+        kind = arithmetic ? "calculation" : "comparison"
         # A value next to the original literal can detect several replacements.
         values = [literal.value, literal.value - 1, literal.value + 1, replacement, replacement - 1, replacement + 1].uniq
         # Methods such as size and abs never return a negative number.
@@ -103,14 +117,11 @@ module Ripr
         values.each do |value|
           pair = samples.first.dup
           pair[1 - index] = value
-          changed = pair.dup
-          changed[index] = replacement
-          original_result = native.bind_call(*pair)
-          mutant_result = native.bind_call(*changed)
+          original_result, mutant_result = results.call(pair)
           next if Value::IDENTITY.bind_call(original_result, mutant_result)
 
           reason = "Make #{input.location.slice} evaluate to #{value} (Integer) in #{parent.fetch('original').inspect}. " \
-                   "The original comparison returns #{original_result}; replacing #{entry.fetch('original')} with " \
+                   "The original #{kind} returns #{original_result}; replacing #{entry.fetch('original')} with " \
                    "#{entry.fetch('replacement')} returns #{mutant_result}."
           return { inputs: [pair], reason: reason }
         end

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The report suggests an input for a changed integer in a multiplication, a division, or a remainder, such as `60` in `seconds / 60`, if the tests used only values that give the same result.
+
 ## 0.16.0 — 2027-01-01
 
 ### Added

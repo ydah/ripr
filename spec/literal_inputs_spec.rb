@@ -100,7 +100,8 @@ RSpec.describe "integer literal comparison inputs" do
   def report_for(expression: "value >= 0", replacement: "-1", samples: [[0, 0], [3600, 0], [-3600, 0]], code: nil, report_source: nil)
     code ||= "def label(value)\n  #{expression} ? '+' : '-'\nend"
     records = JSON.parse(JSON.generate(Ripr::Core::Analyzer.call(code, "lib/sample.rb").fetch(:mutants))).map do |entry|
-      entry.merge("status" => "killed", "observed" => entry.fetch("operator") == "comparison" ? samples : [], "covering_tests" => [])
+      observed = %w[arithmetic comparison].include?(entry.fetch("operator")) ? samples : []
+      entry.merge("status" => "killed", "observed" => observed, "covering_tests" => [])
     end
     target = records.find { |entry| entry.fetch("operator") == "integer_literal" && entry.fetch("replacement") == replacement }
     target["status"] = "not_propagated"
@@ -159,6 +160,20 @@ RSpec.describe "integer literal comparison inputs" do
     ["value.round(1) >= 1_000", "list.count { _1 } >= 1_000"].each do |expression|
       expect(inputs.call(expression, "999", [3000, 1000])).to be_nil
     end
+  end
+
+  it "suggests a value that changes the result of a multiplication or a division" do
+    pairs = lambda do |expression, replacement, samples|
+      report_for(code: "def label(value)\n  #{expression}\nend", replacement: replacement, samples: samples).first["suggested_inputs"]
+    end
+    expect(pairs.call("value * 3", "2", [[0, 3]])).to eq([[3, 3]])
+    expect(pairs.call("value / 60", "59", [[1, 60]])).to eq([[59, 60]])
+    expect(pairs.call("value % 25", "26", [[1, 25]])).to eq([[25, 25]])
+    expect(pairs.call("1 / value", "2", [[5, 1], [1, 5]])).to be_nil
+    expect(pairs.call("1 / value", "2", [[1, 5]])).to eq([[1, 1]])
+    expect(pairs.call("value / 1", "0", [[5, 1]])).to be_nil
+    expect(pairs.call("value * 3", "2", [[0, 3], [9, 3]])).to be_nil
+    expect(pairs.call("value + 3", "2", [[0, 3]])).to be_nil
   end
 
   it "keeps other stages and serialized suggestions generic" do
