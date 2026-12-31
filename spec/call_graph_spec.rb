@@ -254,6 +254,10 @@ RSpec.describe Ripr::Core::CallGraph do
      ["# Doubles", "X = 1 #"]].each { |from, to| expect(same.call(from, to)).to eq([false, true]) }
     expect(same.call("  # Doubles the value.\n", "", code.sub("last = 1", "last = __LINE__")).first).to be(false)
     expect(same.call("# First", "# Second", "# First\n#{code}")).to eq([true, true])
+    ["\n", "\r\n"].each do |newline|
+      continued = "LIMIT = pick 10 \\#{newline}  -9\n#{code}"
+      expect(same.call("  -9", "  # note\n  -9", continued).first).to be(false)
+    end
     expect(same.call("= 1", "= 2", "#{code}# No newline")).to eq([true, false])
   end
 

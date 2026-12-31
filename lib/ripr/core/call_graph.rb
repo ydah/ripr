@@ -71,7 +71,7 @@ module Ripr
         @entries[path] = {}
         sections = [path]
         cursor = 0
-        comments = @line_sensitive ? [] : comment_lines(parsed)
+        comments = @line_sensitive ? [] : comment_lines(parsed, source)
         methods = editable_methods(parsed.value, source).sort_by { |node, _| node.location.start_offset }
         methods.each_with_index do |(node, kind, finish), index|
           location = node.body.location
@@ -88,14 +88,15 @@ module Ripr
         sections << without_comments(source, comments, cursor, source.bytesize)
       end
 
-      # The ranges of the comments that have their own lines.
-      def comment_lines(parsed)
+      # The ranges of the comments that have their own lines. After a line that ends with a backslash, a comment ends the statement.
+      def comment_lines(parsed, source)
         parsed.comments.filter_map do |comment|
           location = comment.location
           indentation = location.start_line_slice
           next if !comment.is_a?(Prism::InlineComment) || !indentation.strip.empty? || location.slice.b.match?(DIRECTIVES)
 
-          (location.start_offset - indentation.bytesize)..location.end_offset
+          start = location.start_offset - indentation.bytesize
+          start..location.end_offset unless source.byteslice([start - 3, 0].max...start).b.match?(/\\\r?\n\z/n)
         end
       end
 
