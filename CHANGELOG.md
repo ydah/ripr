@@ -12,6 +12,7 @@
 
 - After an edit of a method that contains a heredoc, ripr reuses the results of the other methods. Before, such an edit made it test the whole project again, and every other edit made it test the methods with heredocs again.
 - After an edit of a comment outside of a method, ripr reuses the earlier results. Before, it tested the whole project again.
+- The text report shortens long code around the changed part, and lists only the first five tests without a recorded kill. The other formats still have everything.
 
 ### Fixed
 

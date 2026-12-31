@@ -22,7 +22,7 @@ RSpec.describe "agent diagnosis and triage" do
     flags = %w[--jobs 1 --reporter agent-v2 --reporter agent] + options
     output, error, status = Open3.capture3(RbConfig.ruby, File.join(root, "exe/ripr"), *flags, chdir: directory)
     expect(status).to be_success, error
-    reports = output.lines.map { |line| JSON.parse(line) }
+    reports = output.force_encoding(Encoding::UTF_8).lines.map { |line| JSON.parse(line) }
     expect(reports.map { |report| report.fetch("schema") }).to eq(%w[ripr.agent/v2 ripr.agent/v1])
     reports.zip([v2_schema_path, File.join(root, "schema/agent-v1.json")]).each do |report, path|
       schema = JSONSchemer.schema(Pathname.new(path))
@@ -86,6 +86,8 @@ RSpec.describe "agent diagnosis and triage" do
   end
 
   it "says which input separates the operators && and ||" do
+    require "ripr/reporters"
+
     hint = lambda do |original, tests: 1, **fields|
       covering = Array.new(tests) { |index| { "id" => "test#{index}" } }
       location = { "file" => "lib/sample.rb", "line" => 1, "column" => 1, "end_line" => 1, "end_column" => 2 }
@@ -159,6 +161,38 @@ RSpec.describe "agent diagnosis and triage" do
       expect(operators).to eq(operators.sort).and include("comparison", "integer_literal")
       lines = ripr(directory, *arguments).lines.grep(/ id=/)
       expect(lines.grep(/:3:15 "12"/)).to contain_exactly(/ "12" → "\d+" id=\h+, "\d+" id=\h+, "\d+" id=\h+$/)
+    end
+  end
+
+  it "shortens long code around the change and long lists of tests in the text report only" do
+    Dir.mktmpdir("ripr-long-report") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      condition = Array.new(20) { |index| "value == #{index + 10}" }.join(" || ")
+      File.binwrite(File.join(directory, "lib/long.rb"), <<~RUBY.encode("EUC-JP"))
+        # encoding: euc-jp
+        module Long
+          def self.any?(value)
+            #{condition} || value == "\u3042"
+          end
+        end
+      RUBY
+      File.write(File.join(directory, "test/long_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/long"
+        class LongTest < Minitest::Test
+          7.times { |index| define_method("test_\#{index}") { refute_nil Long.any?(index) } }
+        end
+      RUBY
+      arguments = %w[--full --operators boolean_connector,return_nil]
+      gaps = agent_report(directory, *arguments).fetch("gaps")
+      expect(gaps.map { |gap| gap.fetch("original").length }.max).to be > 300
+
+      output = ripr(directory, *arguments)
+      changes = output.scan(/"(.*)" → "(.*)" id=/)
+      expect(changes.flatten.map(&:length).max).to be < 140
+      expect(changes.map { |change| change.map { |code| code.include?(" && ") } }.uniq).to eq([[false, true]])
+      expect(output.scan(" reached)").size).to eq(5)
+      expect(output).to include("reached)\n  and 1 more. ")
     end
   end
 

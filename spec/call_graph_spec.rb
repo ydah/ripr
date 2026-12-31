@@ -253,6 +253,8 @@ RSpec.describe Ripr::Core::CallGraph do
     [["# frozen_string_literal: true", "# frozen_string_literal: false"], ["# text", "# other"], ["# Doubles", "# ripr:disable-next-line"],
      ["# Doubles", "X = 1 #"]].each { |from, to| expect(same.call(from, to)).to eq([false, true]) }
     expect(same.call("  # Doubles the value.\n", "", code.sub("last = 1", "last = __LINE__")).first).to be(false)
+    expect(same.call("# First", "# Second", "# First\n#{code}")).to eq([true, true])
+    expect(same.call("= 1", "= 2", "#{code}# No newline")).to eq([true, false])
   end
 
   it "fingerprints bodies that can define methods or execute a detached heredoc conservatively" do

@@ -28,6 +28,8 @@ module Ripr
     LOAD_NOTE = "Reached outside a tracked test, possibly during loading or in a background thread. " \
                 "Switching cannot change effects already computed before test execution."
     STATIC_NOTE = "This mutation is active before the source loads in a fresh process."
+    WEAK_TESTS = 5
+    EXCERPT = 120
     MTE_STATUSES = { "killed" => "Killed", "timeout" => "Timeout", "error" => "RuntimeError", "not_reached" => "NoCoverage",
                      "not_infected" => "Survived", "not_detected" => "Survived", "not_propagated" => "Survived",
                      "not_revealed" => "Survived", "accepted" => "Ignored",
@@ -214,15 +216,32 @@ module Ripr
       return if triage.weak_tests.empty?
 
       stdout.puts "Tests that reach mutations without a recorded kill"
-      triage.weak_tests.each { |test| stdout.puts "  #{test.fetch('id')} (#{test.fetch('reached')} reached)" }
+      triage.weak_tests.first(WEAK_TESTS).each { |test| stdout.puts "  #{test.fetch('id')} (#{test.fetch('reached')} reached)" }
+      hidden = triage.weak_tests.size - WEAK_TESTS
+      stdout.puts "  and #{hidden} more. Often another test detected the mutations first. --kill-matrix runs all tests." if hidden.positive?
     end
 
     # The mutants change the same expression and have the same status.
     def self.write_gap(stdout, mutants)
       status, original, location = mutants.first.values_at("status", "original", "location")
-      changes = mutants.map { |mutant| "#{mutant['mutated'].inspect} id=#{mutant['id']}" }.join(", ")
-      stdout.puts "#{status.tr('_', ' ')} #{location['file']}:#{location['line']}:#{location['column']} #{original.inspect} → #{changes}"
+      changes = mutants.map { |mutant| "#{excerpt(mutant['mutated'], original)} id=#{mutant['id']}" }.join(", ")
+      stdout.puts "#{status.tr('_', ' ')} #{location['file']}:#{location['line']}:#{location['column']} " \
+                  "#{excerpt(original, mutants.first['mutated'])} → #{changes}"
       mutants.flat_map { |mutant| gap_notes(mutant) }.uniq.each { |note| stdout.puts "  #{note}" }
+    end
+
+    # Shortens long code, but keeps the part that differs from the other code.
+    def self.excerpt(code, other)
+      return code.inspect if code.length <= EXCERPT
+
+      shorter = [code.length, other.length].min
+      same_start = (0...shorter).find { |index| code[index] != other[index] } || shorter
+      same_end = (1..(shorter - same_start)).find { |index| code[-index] != other[-index] }&.pred || (shorter - same_start)
+      first = [same_start - 40, 0].max
+      last = [code.length - same_end + 40, code.length].min
+      text = code[first...last]
+      text = "#{text[0, 80]} ... #{text[-40..]}" if text.length > EXCERPT
+      "#{'... ' if first.positive?}#{text}#{' ...' if last < code.length}".inspect
     end
 
     def self.gap_notes(mutant)
@@ -375,7 +394,8 @@ module Ripr
 
     private_class_method :comparison_message, :suggestion_message, :input_suggestion, :propagation_hint, :propagation_message,
                          :describe_exit, :display_value, :ruby_value, :token_bytes, :critical_gap?, :lost_killer_note,
-                         :write_text, :write_gap, :gap_notes, :equivalence_suspected?, :covering_count, :connector_hint
+                         :write_text, :write_gap, :gap_notes, :equivalence_suspected?, :covering_count, :connector_hint,
+                         :excerpt
 
     def self.html(report)
       HTML.render(report)
