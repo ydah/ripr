@@ -10,6 +10,7 @@
 ### Fixed
 
 - ripr reuses the earlier results if a program, such as an editor or an MCP client, starts it in the project but leaves another directory in `PWD`. This also applies to `ripr DIR`.
+- Variables that VS Code, terminals, and shell prompts set for each window or session, such as `VSCODE_GIT_IPC_HANDLE` and `GNOME_TERMINAL_SCREEN`, no longer discard the earlier results.
 
 ## 0.16.0 — 2027-01-01
 
