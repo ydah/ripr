@@ -7,6 +7,10 @@
 - The report suggests an input for a changed integer in a multiplication, a division, or a remainder, such as `60` in `seconds / 60`, if the tests used only values that give the same result.
 - The suggestions for changed integers also work in methods that return objects, where ripr cannot compare the method exits.
 
+### Fixed
+
+- ripr reuses the earlier results if a program, such as an editor or an MCP client, starts it in the project but leaves another directory in `PWD`. This also applies to `ripr DIR`.
+
 ## 0.16.0 — 2027-01-01
 
 ### Added

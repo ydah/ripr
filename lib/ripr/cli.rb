@@ -142,6 +142,8 @@ module Ripr
                              "set LC_ALL to a UTF-8 locale, such as C.UTF-8 or en_US.UTF-8"
       end
 
+      # A program that starts ripr in another directory can leave the old value. The tests must get the value that a shell sets.
+      ENV["PWD"] = Dir.pwd unless ENV["PWD"] && File.identical?(ENV["PWD"], Dir.pwd)
       config = Config.load(command == "list" ? @overrides.merge(dry_run: true) : @overrides)
       Snapshot.ignored_variables = config[:ignore_env]
       return watch(command, config) if @watch

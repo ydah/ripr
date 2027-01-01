@@ -858,6 +858,16 @@ RSpec.describe "incremental ripr commands" do
     end
   end
 
+  it "reuses results when the program that starts ripr leaves another directory in PWD" do
+    with_project do |directory|
+      command(directory, env: { "PWD" => directory })
+      [Dir.tmpdir, nil].each do |value|
+        warm, = command(directory, env: { "PWD" => value })
+        expect(warm.dig("run", "metrics")).to include("baseline_tests_run" => 0, "reused" => 1)
+      end
+    end
+  end
+
   it "reuses results when only variables of the session or CI run change" do
     with_project do |directory|
       session = lambda do |id|
