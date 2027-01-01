@@ -104,7 +104,6 @@ RSpec.describe "native zero product literal diagnosis" do
   {
     "an opaque nonzero product" => "def test_nonzero = assert_instance_of(Sample::Outcome, Sample.compute(3))",
     "a non-Integer zero" => "def test_float = assert_equal(0.0, Sample.compute(0.0).seconds)",
-    "a call beyond the complete per-test budget" => "def test_many; 33.times { assert_equal(0, Sample.compute(0).seconds) }; end",
     "a later nonzero call" => "def test_later; 3.times { assert_equal(0, Sample.compute(0).seconds) }; " \
                               "assert_instance_of(Sample::Outcome, Sample.compute(3)); end"
   }.each do |description, body|
@@ -115,6 +114,15 @@ RSpec.describe "native zero product literal diagnosis" do
         expect(gaps.map { |gap| gap.fetch("stage") }).to eq(["not_detected"] * 3)
         expect(gaps.flat_map(&:keys)).not_to include("suggested_inputs", "equivalence_suspected")
       end
+    end
+  end
+
+  it "leaves a call beyond the complete per-test budget undiagnosed, but suggests an input" do
+    in_project(test_body: "def test_many; 33.times { assert_equal(0, Sample.compute(0).seconds) }; end") do |directory|
+      gaps = literal_gaps(JSON.parse(run_report(directory, "--reporter", "agent-v2")))
+      expect(gaps.map { |gap| gap.fetch("stage") }).to eq(["not_detected"] * 3)
+      expect(gaps.map { |gap| gap["suggested_inputs"] }).to eq([[[60, 60]]] * 3)
+      expect(gaps.flat_map(&:keys)).not_to include("equivalence_suspected")
     end
   end
 
@@ -134,7 +142,6 @@ RSpec.describe "native zero product literal diagnosis" do
       gaps = literal_gaps(JSON.parse(run_report(directory, "--reporter", "agent-v2")))
       expect(gaps.size).to eq(3)
       expect(gaps.map { |gap| gap.fetch("stage") }).to eq(["not_detected"] * 3)
-      expect(gaps.flat_map(&:keys)).not_to include("suggested_inputs")
     end
   end
 
@@ -176,7 +183,6 @@ RSpec.describe "native zero product literal diagnosis" do
     in_project(test_body: body) do |directory|
       gaps = literal_gaps(JSON.parse(run_report(directory, "--reporter", "agent-v2")))
       expect(gaps.map { |gap| gap.fetch("stage") }).to eq(["not_detected"] * 3)
-      expect(gaps.flat_map(&:keys)).not_to include("suggested_inputs")
     end
   end
 

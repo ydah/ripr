@@ -9,11 +9,12 @@ module Ripr
       FIELDS = %i[id full_id site subject operator replacement mode original mutated method_hash start_offset end_offset
                   original_operator fixed_operands].freeze
       ARITHMETIC = %i[* / %].freeze
-      private_constant :FIELDS, :ARITHMETIC
+      STATUSES = %w[not_propagated not_detected].freeze
+      private_constant :FIELDS, :ARITHMETIC, :STATUSES
 
       def self.enrich(results, sources)
         candidates = results.select do |entry|
-          entry["status"] == "not_propagated" && entry["operator"] == "integer_literal" && entry["location"].is_a?(Hash)
+          STATUSES.include?(entry["status"]) && entry["operator"] == "integer_literal" && entry["location"].is_a?(Hash)
         end
         return results if candidates.empty?
 
@@ -105,11 +106,12 @@ module Ripr
 
           pairs.map { |operands| native.bind_call(*operands) }
         end
-        # If the results of an observed calculation already differ, the code after it hides the change.
-        arithmetic = ARITHMETIC.include?(node.name)
-        return if arithmetic && !samples.all? { |pair| results.call(pair)&.uniq&.one? }
+        # If the results of an observed pair already differ, another input does not help. ripr keeps only the first pairs, so without a
+        # comparison of the method exits, a full list can lack such a pair.
+        return if entry["status"] == "not_detected" && samples.size >= Probe::MAX_SAMPLES
+        return unless samples.all? { |pair| results.call(pair)&.uniq&.size == 1 }
 
-        kind = arithmetic ? "calculation" : "comparison"
+        kind = ARITHMETIC.include?(node.name) ? "calculation" : "comparison"
         # A value next to the original literal can detect several replacements.
         values = [literal.value, literal.value - 1, literal.value + 1, replacement, replacement - 1, replacement + 1].uniq
         # Methods such as size and abs never return a negative number.

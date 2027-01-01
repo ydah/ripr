@@ -176,8 +176,17 @@ RSpec.describe "integer literal comparison inputs" do
     expect(pairs.call("value + 3", "2", [[0, 3]])).to be_nil
   end
 
+  it "suggests an input without a comparison of the method exits, unless an observed input already changes the result" do
+    suggested = lambda do |samples|
+      report_for(samples: samples) { |_records, target| target["status"] = "not_detected" }.first["suggested_inputs"]
+    end
+    expect(suggested.call([[0, 0], [3600, 0]])).to eq([[-1, 0]])
+    expect(suggested.call([[0, 0], [-1, 0]])).to be_nil
+    expect(suggested.call([[0, 0], [3600, 0], [1, 0]])).to be_nil
+  end
+
   it "keeps other stages and serialized suggestions generic" do
-    %w[not_reached not_infected not_detected not_revealed killed accepted].each do |stage|
+    %w[not_reached not_infected not_revealed killed accepted].each do |stage|
       gaps = report_for do |_records, target|
         target["status"] = stage
         target["literal_suggestion"] = { "inputs" => [[-1, 0]], "reason" => "untrusted hint" }
