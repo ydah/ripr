@@ -85,6 +85,55 @@ RSpec.describe "agent diagnosis and triage" do
     end
   end
 
+  it "names the condition that skipped a removed statement in all tests" do
+    Dir.mktmpdir("ripr-skipped-statement") do |directory|
+      %w[lib test].each { |name| FileUtils.mkdir_p(File.join(directory, name)) }
+      File.write(File.join(directory, "lib/plan.rb"), <<~RUBY)
+        class Plan
+          def self.build(count)
+            return new if count.nil?
+            count = 9 unless count < 9
+            @last = count if count > 1
+            if count > 2
+              @size = 1
+            else
+              @size = 2
+            end
+            new
+          end
+
+          def self.size(count)
+            return 0 if count.nil?
+
+            count + 1
+          end
+        end
+      RUBY
+      File.write(File.join(directory, "test/plan_test.rb"), <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/plan"
+
+        class PlanTest < Minitest::Test
+          def test_build = assert_kind_of(Plan, Plan.build(5))
+          3.times { |index| define_method("test_size_\#{index}") { assert_equal index + 1, Plan.size(index) } }
+        end
+      RUBY
+      arguments = %w[--operators statement_removal,condition_negation]
+      hints = lambda do |*flags|
+        agent_report(directory, *arguments, *flags).fetch("gaps").select { |gap| gap["operator"] == "statement_removal" }
+                                                   .to_h { |gap| [gap.fetch("original").lines.first.chomp, gap] }
+      end
+      gaps = hints.call("--full")
+      values = gaps.transform_values { |gap| gap.fetch("hint")[/\AThe condition of this statement was always (\w+) in the tests/, 1] }
+      expect(values).to include("return new if count.nil?" => "false", "count = 9 unless count < 9" => "true",
+                                "return 0 if count.nil?" => "false", "@last = count if count > 1" => nil, "if count > 2" => nil)
+      expect(gaps.fetch("return 0 if count.nil?")).to include("stage" => "not_propagated")
+      expect(gaps.fetch("return new if count.nil?")).to include("stage" => "not_detected")
+      expect(gaps.values.flat_map(&:keys)).not_to include("equivalence_suspected")
+      expect(hints.call).to eq(gaps)
+    end
+  end
+
   it "says which input separates the operators && and ||" do
     require "ripr/reporters"
 

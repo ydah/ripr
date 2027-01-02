@@ -6,6 +6,7 @@
 
 - The report suggests an input for a changed integer in a multiplication, a division, or a remainder, such as `60` in `seconds / 60`, if the tests used only values that give the same result.
 - The suggestions for changed integers also work in methods that return objects, where ripr cannot compare the method exits.
+- For a removed statement such as `return 0 if items.nil?`, the report says if its condition was never true in the tests. Before, it had no hint or called the mutation possibly equivalent.
 
 ### Fixed
 

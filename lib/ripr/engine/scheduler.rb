@@ -460,16 +460,32 @@ module Ripr
 
       # Tests that do not reach the mutation can also reach the condition, so a reused result needs the current value.
       def with_constant_condition(result)
-        value = constant_condition(result.fetch("site")) if result["status"] == "not_propagated"
+        value = skipped_statement_condition(result) if %w[not_propagated not_detected].include?(result["status"])
+        value = constant_condition(result.fetch("site")) if value.nil? && result["status"] == "not_propagated"
         value.nil? ? result.except("constant_condition") : result.merge("constant_condition" => value)
+      end
+
+      # The value of the condition that skipped a statement such as "return if done?" in all tests, or nil.
+      def skipped_statement_condition(result)
+        return unless result["operator"] == "statement_removal"
+
+        value = constant_conditions["#{result.fetch('site').rpartition('::').first}.predicate::condition_negation"]&.first
+        return if value.nil?
+
+        node = Prism.parse(result.fetch("original")).value.statements.body.first
+        # Without an else, the only children are the condition and the statements.
+        value if node.is_a?(value ? Prism::UnlessNode : Prism::IfNode) && node.compact_child_nodes.size == 2
+      end
+
+      def constant_conditions
+        @constant_conditions ||= @baseline.fetch("probe").fetch("conditions", {}).select { |_site, values| values.size == 1 }
       end
 
       # The only value that the condition around this site had in the baseline, or nil.
       def constant_condition(site)
-        @conditions ||= @baseline.fetch("probe").fetch("conditions", {}).select { |_site, values| values.size == 1 }
         path = site.rpartition("::").first
         until path.empty?
-          values = @conditions["#{path}::condition_negation"]
+          values = constant_conditions["#{path}::condition_negation"]
           return values.first if values
 
           path = path.rpartition(".").first

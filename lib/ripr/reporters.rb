@@ -308,13 +308,14 @@ module Ripr
     end
 
     def self.propagation_hint(mutant)
-      return unless mutant.fetch("status") == "not_propagated"
+      return unless mutant.fetch("status") == "not_propagated" || mutant.key?("constant_condition")
       return if mutant.key?("literal_product")
 
       connector = connector_hint(mutant) if mutant["operator"] == "boolean_connector"
       if mutant.key?("constant_condition") && !connector
         value = mutant["constant_condition"]
-        return "The condition around this mutation was always #{value} in the tests. Add a test where it is #{!value}."
+        place = mutant["operator"] == "statement_removal" ? "of this statement" : "around this mutation"
+        return "The condition #{place} was always #{value} in the tests. Add a test where it is #{!value}."
       end
 
       return connector unless equivalence_suspected?(mutant)
